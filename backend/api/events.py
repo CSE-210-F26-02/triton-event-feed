@@ -57,8 +57,10 @@ def _visible_cutoff(now: datetime, settings: Settings) -> datetime:
     :param now: the current time.
     :param settings: supplies expiry_grace_seconds, how long an event stays
         visible after it ends.
+
     :returns: now minus the grace period.
     """
+
     return now - timedelta(seconds=settings.expiry_grace_seconds)
 
 
@@ -68,8 +70,10 @@ def _merge_tags(tag: list[str], tags: list[str]) -> list[str]:
 
     :param tag: every ?tag= value, e.g. ["food", "free"].
     :param tags: every ?tags= value, e.g. ["music,art"].
+
     :returns: all the tags in one list.
     """
+
     merged = list(tag)
     for tags_value in tags:
         merged.extend(
@@ -84,9 +88,11 @@ def _etag_for(payload: Any) -> str:
     """
     Compute a weak ETag: a hash of the payload's canonical JSON.
 
-    :param payload: the JSON-serialisable response body.
+    :param payload: the JSON-serializable response body.
+
     :returns: the ETag header value, e.g. 'W/"3f2a..."'.
     """
+
     canonical_json = json.dumps(
         payload, sort_keys=True, separators=(",", ":")
     ).encode()
@@ -100,8 +106,10 @@ def _matches_etag(if_none_match: str | None, etag: str) -> bool:
 
     :param if_none_match: the request's If-None-Match header, or None.
     :param etag: the current ETag.
+
     :returns: True when the header names etag (or "*").
     """
+
     if not if_none_match:
         return False
     target = etag.removeprefix(ETAG_WEAK_PREFIX)

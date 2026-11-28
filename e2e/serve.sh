@@ -9,7 +9,15 @@ if [ ! -f .env ]; then
 fi
 npm run build
 cd ../backend
-PY="${PYTHON:-../.venv/bin/python}"
+# Python for the backend: $PYTHON when set (CI uses the runner's python), else the
+# backend's own virtualenv (created by `uv sync` in backend/), else python3 on PATH.
+if [ -n "$PYTHON" ]; then
+  PY="$PYTHON"
+elif [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+else
+  PY=python3
+fi
 DB="$(mktemp -d)/e2e.db"
 # Real environment variables win over backend/.env (see backend/config.py).
 export IS_PROD=false DEV_CORS_ORIGINS="*" API_HOST=127.0.0.1 API_PORT="${PORT:-8100}" \
