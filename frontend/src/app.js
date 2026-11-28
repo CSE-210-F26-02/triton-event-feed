@@ -7,6 +7,7 @@ import { createAtprotoWriter } from "./atproto.js";
 import { loadConfig, loadMockConfig } from "./config.js";
 import { createDevWriter } from "./devWriter.js";
 import { createElementTree } from "./dom.js";
+import { EVENT_STATUS } from "./format.js";
 import {
   EMPTY_FILTERS,
   buildEventQuery,
@@ -42,6 +43,16 @@ const LAYOUT_VIEW = Object.freeze({
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
+
+/**
+ * Wait before re-fetching after a write, so Jetstream has had time to deliver the new
+ * record to the AppView (our backend) and it can be listed.
+ */
+const INDEXER_RECONCILE_DELAY_MS = 1500;
+
+/** Toasts after the compose form saved an event. */
+const EVENT_POSTED_MESSAGE = "Event posted.";
+const EVENT_SAVED_MESSAGE = "Event saved.";
 
 /**
  * Read a config (from frontend/.env via import.meta.env). When it is invalid, show what
@@ -145,7 +156,7 @@ export async function start({ config, mockConfig } = {}) {
         seenCursors.add(nextCursor);
       } while (nextCursor);
       store.set({
-        events: merged,
+        events: append ? merged : keepPending(merged, store.get().events),
         cursor: nextCursor,
         stale: anyStale,
         savedAt,
@@ -241,8 +252,18 @@ export async function start({ config, mockConfig } = {}) {
     getWriter: writer,
     geo,
     toast,
-    onSaved: () => {
-      toast("Event saved. It can take a few seconds to appear.");
+    onSaved: (savedEvent) => {
+      // Optimistic UI (#8): the event is already in the host's account, so list and
+      // open it now; the reload below swaps in the AppView's copy once it is indexed.
+      const pendingEvent = pendingEventView(
+        savedEvent,
+        writer(),
+        Date.now(),
+        findEvent(savedEvent.uri),
+      );
+      store.set({ events: upsertEvent(store.get().events, pendingEvent) });
+      toast(savedEvent.isNew ? EVENT_POSTED_MESSAGE : EVENT_SAVED_MESSAGE);
+      router.openEvent(pendingEvent.uri);
       setTimeout(() => {
         runInBackground(loadEvents(), "Reloading events");
         runInBackground(loadFacets(), "Reloading tags and groups");
@@ -251,7 +272,7 @@ export async function start({ config, mockConfig } = {}) {
             detail.open(detail.currentUri),
             "Refreshing the event",
           );
-      }, 1500);
+      }, INDEXER_RECONCILE_DELAY_MS);
     },
     onDeleted: (uri) => {
       toast("Event deleted.");
@@ -522,11 +543,126 @@ const renderMySubscriptionsLink = () =>
     "My subscriptions",
   );
 
+/**
+ * How long a just-posted event stays listed while the AppView has not returned it yet.
+ * Normally Jetstream delivers it within seconds; after this the local copy is dropped.
+ */
+const PENDING_EVENT_LIFETIME_MS = 2 * 60 * 1000;
+
+/** `source` of events published on the AT Protocol network (vs "ical" imports). */
+const ATPROTO_EVENT_SOURCE = "atproto";
+
+/** Where the startup-failure message replaces the event list. */
+const EVENT_LIST_SELECTOR = "#list";
+
+/** Shown in place of the event list when the app fails to start. */
+const STARTUP_FAILURE_MESSAGE =
+  "Something went wrong while loading the app. Please reload the page.";
+
+/**
+ * EventView for an event this browser just saved in the host's account, which the
+ * AppView may not have indexed yet (Jetstream delivers it a few seconds later). It is
+ * flagged `pending`, so the list keeps it (keepPending) and the detail pane explains the
+ * delay instead of saying "Event not found".
+ * @param {{uri: string, cid?: string, record: object}} savedEvent what the compose form
+ *   wrote: the record's address (AT URI), version fingerprint (CID) and content
+ * @param {{did?: string|null, handle?: string|null}|null} author the logged-in writer
+ * @param {number} [nowMs] the current time in milliseconds (injected for tests)
+ * @param {object|null} [previousEvent] the listed copy of an edited event; its
+ *   announcements and first-indexed time are kept until the AppView's copy arrives
+ * @returns {object} an EventView, plus `pending: true` and `pendingSince`
+ */
+export function pendingEventView(
+  savedEvent,
+  author,
+  nowMs = Date.now(),
+  previousEvent = null,
+) {
+  const { record } = savedEvent;
+  const isLive =
+    Date.parse(record.startsAt) <= nowMs && nowMs < Date.parse(record.endsAt);
+  const nowIso = new Date(nowMs).toISOString();
+  return {
+    ...record,
+    uri: savedEvent.uri,
+    cid: savedEvent.cid ?? null,
+    authorDid: author?.did ?? null,
+    authorHandle: author?.handle ?? null,
+    source: ATPROTO_EVENT_SOURCE,
+    tags: record.tags ?? [],
+    status: isLive ? EVENT_STATUS.LIVE : EVENT_STATUS.UPCOMING,
+    indexedAt: previousEvent?.indexedAt ?? nowIso,
+    updatedAt: nowIso,
+    updates: previousEvent?.updates ?? [],
+    pending: true,
+    pendingSince: nowMs,
+  };
+}
+
+/**
+ * Insert an event at the top of the list, or replace it in place if its URI is listed.
+ * @param {object[]} events the listed EventViews
+ * @param {object} updatedEvent the event to insert or replace
+ * @returns {object[]} a new list; `events` is not changed
+ */
+export function upsertEvent(events, updatedEvent) {
+  const existingIndex = events.findIndex(
+    (event) => event.uri === updatedEvent.uri,
+  );
+  if (existingIndex === -1) return [updatedEvent, ...events];
+  return events.map((event, index) =>
+    index === existingIndex ? updatedEvent : event,
+  );
+}
+
+/**
+ * After a reload, keep the just-posted events the AppView has not returned yet. The
+ * AppView's copy always wins, and pending copies expire after PENDING_EVENT_LIFETIME_MS.
+ * @param {object[]} fetchedEvents the events the AppView just returned
+ * @param {object[]} currentEvents the events listed before the reload
+ * @param {number} [nowMs] the current time in milliseconds (injected for tests)
+ * @returns {object[]} the pending events still waiting, then the fetched events
+ */
+export function keepPending(fetchedEvents, currentEvents, nowMs = Date.now()) {
+  const fetchedUris = new Set(fetchedEvents.map((event) => event.uri));
+  const stillPending = currentEvents.filter(
+    (event) =>
+      event.pending &&
+      !fetchedUris.has(event.uri) &&
+      nowMs - event.pendingSince < PENDING_EVENT_LIFETIME_MS,
+  );
+  return [...stillPending, ...fetchedEvents];
+}
+
+/**
+ * Drop repeated events (the same URI on two pages), keeping the first copy.
+ * @param {object[]} events
+ * @returns {object[]}
+ */
 function dedupe(events) {
   const seen = new Set();
   return events.filter((event) => !seen.has(event.uri) && seen.add(event.uri));
 }
 
+/**
+ * Last-resort handler for errors that escape `start()` (e.g. required DOM missing).
+ * Logs the cause and tells the user the page needs a reload instead of failing silently.
+ * @param {unknown} error the rejection reason from `start()`
+ * @param {Document|null} [pageDocument=document] the document to show the message in
+ * @returns {void}
+ */
+export function reportStartupFailure(error, pageDocument = document) {
+  console.error("Triton Event Feed failed to start:", error);
+  const list = pageDocument?.querySelector?.(EVENT_LIST_SELECTOR);
+  if (!list) return;
+  const message = pageDocument.createElement("p");
+  message.className = "notice notice--error";
+  message.setAttribute("role", "alert");
+  message.textContent = STARTUP_FAILURE_MESSAGE;
+  list.replaceChildren(message);
+}
+
+/** Register the service worker for offline use (best-effort; failures are ignored). */
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker
@@ -542,5 +678,5 @@ if (
   !globalThis.__CM_NO_AUTOSTART__ &&
   document.querySelector("#list")
 ) {
-  runInBackground(start(), "Starting the app");
+  start().catch((error) => reportStartupFailure(error));
 }

@@ -37,6 +37,13 @@ import {
 export const INVALID_RECORD_NOTICE =
   "Some details of this event may be missing or incorrect.";
 
+/**
+ * Shown on an event this browser just posted: it is already saved in the host's account,
+ * but the AppView (our backend) only lists it once Jetstream has delivered it.
+ */
+export const PENDING_EVENT_NOTICE =
+  "Published to your Bluesky repository. It can take a few seconds to appear for everyone else.";
+
 /** "When" text for records without a usable start time. */
 export const TIME_NOT_SPECIFIED = "Time not specified";
 
@@ -92,8 +99,9 @@ function renderToolbar({ onClose, onCopyLink }, eventUri) {
 }
 
 /**
- * Notices under the title: "This event has ended", the lexicon warning, and
- * "Updated <time>" (only when the event was edited).
+ * Notices under the title: "This event has ended", the "still publishing" note for an
+ * event this browser just posted, the lexicon warning, and "Updated <time>" (only when
+ * the event was edited).
  * @param {import('../lexicon/eventView.js').DisplayEvent} event
  * @param {DetailOpts} options
  * @param {boolean} ended
@@ -105,6 +113,12 @@ const renderHeaderNotices = (event, options, ended) => [
       "p",
       { class: "notice detail__ended", role: "status" },
       "This event has ended",
+    ),
+  event.pending &&
+    createElementTree(
+      "p",
+      { class: "hint detail__pending", role: "status" },
+      PENDING_EVENT_NOTICE,
     ),
   event.issues.length > 0 &&
     createElementTree(
@@ -627,6 +641,12 @@ export function createDetailView(root, dependencies) {
   /** Apply the GET /api/event result (or failure) for the current open() call. */
   function settle({ data: fetchedEvent, stale, error } = {}, uri, cached) {
     const notFound = NOT_FOUND_STATUSES.has(error?.status);
+    // An event this browser just posted is not indexed yet, so the AppView answers 404:
+    // keep showing the local copy (with its "still publishing" note) instead.
+    if (notFound && cached?.pending === true)
+      return showEvent(cached, false, {
+        focus: root.contains(document.activeElement),
+      });
     if (notFound || (!error && !isPlainObject(fetchedEvent)))
       return showMissing();
     if (!error) {

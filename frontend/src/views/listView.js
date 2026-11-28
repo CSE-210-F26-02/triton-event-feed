@@ -220,15 +220,17 @@ const HASH_ID_RADIX = 36;
 
 /**
  * Short, stable id for a string (used to build unique element ids from event URIs).
- * Math.imul keeps the running hash a 32-bit integer, so it never loses precision.
- * @param {string} text
- * @returns {string} unsigned base-36 hash of `text`
+ * Math.imul keeps the multiply in 32-bit space and `>>> 0` wraps the running hash to
+ * an unsigned 32-bit integer, so long inputs never lose precision.
+ * @param {unknown} value text to hash, typically an event URI
+ * @returns {string} base-36 digits; "0" for an empty or non-string input
  */
-function hashId(text) {
+export function hashId(value) {
+  const text = typeof value === "string" ? value : "";
   let hash = 0;
   for (let index = 0; index < text.length; index++)
-    hash = Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index);
-  return (hash >>> 0).toString(HASH_ID_RADIX);
+    hash = (Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index)) >>> 0;
+  return hash.toString(HASH_ID_RADIX);
 }
 
 /**

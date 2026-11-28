@@ -5,6 +5,7 @@ import missingLatFixture from "../../fixtures/event/invalid/missing-lat.json";
 import { UNTITLED_EVENT_NAME } from "../src/lexicon/eventView.js";
 import {
   INVALID_RECORD_NOTICE,
+  PENDING_EVENT_NOTICE,
   TIME_NOT_SPECIFIED,
   createDetailView,
   renderActions,
@@ -323,6 +324,46 @@ describe("detailView.createDetailView", () => {
     await pending;
     expect(root.textContent).toContain("Taco Tuesday");
     expect(root.textContent).toContain("Saved copy");
+  });
+
+  it("keeps showing a just-posted (pending) event when the AppView 404s (#8)", async () => {
+    const api = {
+      getEvent: vi.fn(async () => {
+        throw Object.assign(new Error("not indexed yet"), { status: 404 });
+      }),
+    };
+    const justPosted = sampleEvent({ name: "Fresh event", pending: true });
+    const { root, view } = setup({ api, findEvent: () => justPosted });
+    const opening = view.open(justPosted.uri);
+    expect(root.querySelector("#detail-title").textContent).toBe("Fresh event");
+    await opening;
+    expect(root.textContent).toContain("Fresh event");
+    expect(root.textContent).toContain(PENDING_EVENT_NOTICE);
+    expect(root.textContent).not.toContain("Event not found");
+    expect(root.textContent).not.toContain("Saved copy");
+  });
+
+  it("replaces a pending copy with the indexed one once the AppView has it (#8)", async () => {
+    const indexed = sampleEvent({ name: "Indexed name" });
+    const api = { getEvent: vi.fn(async () => ({ data: indexed })) };
+    const { root, view } = setup({
+      api,
+      findEvent: () => sampleEvent({ name: "Local name", pending: true }),
+    });
+    await view.open(indexed.uri);
+    expect(root.textContent).toContain("Indexed name");
+    expect(root.textContent).not.toContain(PENDING_EVENT_NOTICE);
+  });
+
+  it('still shows "Event not found" for a 404 on an event that is not pending', async () => {
+    const api = {
+      getEvent: vi.fn(async () => {
+        throw Object.assign(new Error("gone"), { status: 404 });
+      }),
+    };
+    const { root, view } = setup({ api, findEvent: () => sampleEvent() });
+    await view.open(sampleEvent().uri);
+    expect(root.textContent).toContain("Event not found");
   });
 
   it("offers a retry when an uncached event fails to load", async () => {

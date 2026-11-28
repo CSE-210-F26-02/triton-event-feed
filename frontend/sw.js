@@ -14,6 +14,19 @@
 const VERSION = "dev";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
+
+/**
+ * How cached app-shell files are looked up. `ignoreSearch` lets "/?mock" find "/".
+ * `ignoreVary` is needed because the backend's CORS middleware answers with
+ * "Vary: Origin" while the page loads its bundle with a `crossorigin` <script> (which
+ * sends an Origin header) and the precache stored it without one: honouring Vary would
+ * miss the cached bundle offline, leaving the app stuck on "Loading events…". Shell
+ * files are versioned per build, so ignoring Vary can never serve a wrong copy.
+ */
+const SHELL_MATCH_OPTIONS = Object.freeze({
+  ignoreSearch: true,
+  ignoreVary: true,
+});
 const SHELL = [
   "./",
   "./index.html",
@@ -113,13 +126,19 @@ async function networkFirstPage(request) {
     return response;
   } catch (error) {
     const cachedResponse =
-      (await caches.match(request, { ignoreSearch: true })) ||
+      (await caches.match(request, SHELL_MATCH_OPTIONS)) ||
       (await caches.match("./"));
     if (!cachedResponse) throw error;
     return cachedResponse;
   }
 }
 
+/**
+ * Fetch an API response from the network (keeping a copy), or serve the cached copy
+ * marked as stale when offline.
+ * @param {Request} request a same-origin /api/ request
+ * @returns {Promise<Response>}
+ */
 async function networkFirst(request) {
   const cache = await caches.open(API_CACHE);
   try {
@@ -139,8 +158,13 @@ async function networkFirst(request) {
   }
 }
 
+/**
+ * Serve an app-shell file from the cache, fetching (and keeping) it when missing.
+ * @param {Request} request a same-origin static file request
+ * @returns {Promise<Response>}
+ */
 async function cacheFirst(request) {
-  const cachedResponse = await caches.match(request, { ignoreSearch: true });
+  const cachedResponse = await caches.match(request, SHELL_MATCH_OPTIONS);
   if (cachedResponse) return cachedResponse;
   const response = await fetch(request);
   if (response.ok) putInCacheBestEffort(SHELL_CACHE, request, response.clone());
@@ -158,6 +182,22 @@ async function cacheFirst(request) {
 function putInCacheBestEffort(cacheName, request, response) {
   caches
     .open(cacheName)
-    .then((cache) => cache.put(request, response))
-    .catch((error) => console.warn(`Could not cache ${request.url}:`, error));
+    .then((cache) => cacheResponseQuietly(cache, request, response))
+    .catch((error) =>
+      console.warn(`Could not open cache ${cacheName}:`, error),
+    );
+}
+
+/**
+ * Store a response copy without letting a cache failure (e.g. quota exceeded) break
+ * the response already being returned to the page.
+ * @param {Cache} cache destination cache
+ * @param {Request} request the request the copy is stored under
+ * @param {Response} response the copy to store (already cloned by the caller)
+ * @returns {Promise<void>} always resolves
+ */
+function cacheResponseQuietly(cache, request, response) {
+  return cache.put(request, response).catch((error) => {
+    console.warn("Service worker could not cache", request.url, error);
+  });
 }

@@ -85,6 +85,8 @@ const NOT_AN_OBJECT_ISSUE = Object.freeze({
  * @property {string|null} sourceUrl
  * @property {DisplayUpdate[]} updates Only well-formed announcements.
  * @property {ValidationIssue[]} issues Lexicon problems with the record (empty = valid).
+ * @property {boolean} pending True for an event this browser just posted that the
+ *   AppView has not indexed yet (see pendingEventView in app.js).
  */
 
 /**
@@ -242,5 +244,6 @@ export function toDisplayEvent(eventView) {
     sourceUrl: stringOrNull(safeEventView.sourceUrl),
     updates: sanitizeUpdates(safeEventView.updates),
     issues: findLexiconIssues(eventView),
+    pending: safeEventView.pending === true,
   };
 }

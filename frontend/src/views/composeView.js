@@ -258,10 +258,141 @@ export function buildForm(event) {
 }
 
 /**
+ * XRPC error names (XrpcError.error) meaning the user's login session is no longer
+ * valid, so they must log in again before the write can succeed.
+ */
+const SESSION_ERROR_NAMES = new Set([
+  "ExpiredToken",
+  "InvalidToken",
+  "AuthenticationRequired",
+]);
+
+/** The message the account writer throws when nobody is logged in (atproto.js). */
+const NOT_LOGGED_IN_MESSAGE = "Not logged in";
+
+/** Status-line texts of the compose form. */
+export const COMPOSE_MESSAGES = Object.freeze({
+  loginRequired: "Log in to post events.",
+  sessionExpired: "Your session expired. Log in again, then retry.",
+  networkError: "Network error: check your connection and retry.",
+  posting: "Posting to your Bluesky repository…",
+  saving: "Saving…",
+  unknownError: "unknown error",
+});
+
+/** Submit-button labels while a write is in flight. */
+const POSTING_BUTTON_LABEL = "Posting…";
+const SAVING_BUTTON_LABEL = "Saving…";
+const RETRY_BUTTON_LABEL = "Retry";
+
+/**
+ * User-facing message for a failed write to the user's account (on their PDS).
+ * @param {Error & {status?: number, error?: string}} error what the writer threw
+ * @returns {string}
+ */
+export function saveErrorMessage(error) {
+  if (
+    error?.message === NOT_LOGGED_IN_MESSAGE ||
+    SESSION_ERROR_NAMES.has(error?.error)
+  )
+    return COMPOSE_MESSAGES.sessionExpired;
+  // fetch() rejects with a TypeError when the network is unreachable.
+  if (error instanceof TypeError) return COMPOSE_MESSAGES.networkError;
+  return `Could not save: ${error?.message || COMPOSE_MESSAGES.unknownError}`;
+}
+
+/**
+ * Show a status message; errors are announced immediately (role="alert").
+ * @param {HTMLElement} status the form's status line
+ * @param {string} message the text to show
+ * @param {boolean} [isError] true for a failure
+ * @returns {void}
+ */
+function setStatus(status, message, isError = false) {
+  status.setAttribute("role", isError ? "alert" : "status");
+  status.textContent = message;
+}
+
+/**
+ * What one compose dialog has already written, so a retry never repeats a write.
+ * @typedef {object} WriteState
+ * @property {boolean} saving true while a submit is in flight (blocks double submits)
+ * @property {{uri: string, cid?: string}|null} savedEvent the event write's result,
+ *   once it reached the user's account
+ * @property {boolean} listenerSaved true once the hashtag listener was saved
+ */
+
+/**
+ * Save the event record and its listener, skipping any write that already succeeded on
+ * an earlier attempt (e.g. when only the listener failed), so a retry never creates a
+ * duplicate event.
+ * @param {object} writer the account writer (createEvent, updateEvent, createListener)
+ * @param {object|null} event the event being edited, or null for a new one
+ * @param {object} record the validated app.communitymap.event record
+ * @param {string} hashtag the listener hashtag typed in the form ("" for none)
+ * @param {WriteState} writeState updated in place with what has been saved
+ * @returns {Promise<void>}
+ */
+async function writeEventOnce(writer, event, record, hashtag, writeState) {
+  writeState.savedEvent ??= event
+    ? await writer.updateEvent(parseAtUri(event.uri).recordKey, record)
+    : await writer.createEvent(record);
+  if (hashtag.trim() && !writeState.listenerSaved) {
+    await writer.createListener(writeState.savedEvent.uri, hashtag);
+    writeState.listenerSaved = true;
+  }
+}
+
+/**
+ * Put the form in its "saving" state: disabled submit button, busy label and status.
+ * @param {HTMLFormElement} form
+ * @param {HTMLElement} status the form's status line
+ * @param {boolean} isEdit true when an existing event is being edited
+ * @returns {() => void} restores the form once the write has finished
+ */
+function showBusyState(form, status, isEdit) {
+  const button = form.querySelector("[type=submit]");
+  const idleLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = isEdit ? SAVING_BUTTON_LABEL : POSTING_BUTTON_LABEL;
+  form.setAttribute("aria-busy", "true");
+  setStatus(
+    status,
+    isEdit ? COMPOSE_MESSAGES.saving : COMPOSE_MESSAGES.posting,
+  );
+  return () => {
+    button.disabled = false;
+    button.textContent = idleLabel;
+    form.removeAttribute("aria-busy");
+  };
+}
+
+/**
+ * A Retry button that submits the form again (shown after a failed write).
+ * @param {HTMLFormElement} form
+ * @returns {HTMLButtonElement}
+ */
+function createRetryButton(form) {
+  return createElementTree(
+    "button",
+    {
+      type: "button",
+      class: "btn",
+      dataset: { action: "retry" },
+      onclick: () => form.requestSubmit(),
+    },
+    RETRY_BUTTON_LABEL,
+  );
+}
+
+/**
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
- *   onSaved?: (r: {uri: string}) => void, onDeleted?: (uri: string) => void,
+ *   onSaved?: (saved: {uri: string, cid?: string, record: object, isNew: boolean}) => void,
+ *   onDeleted?: (uri: string) => void,
  *   toast?: (message: string, o?: object) => void, confirmImpl?: (message: string) => boolean}} deps
+ *   `onSaved` gets the written record's address (uri) and fingerprint (cid), the record
+ *   itself and whether it is a new event, so the app can show it before it is indexed
  * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>, element: HTMLDialogElement}}
  */
 export function createComposeView({
@@ -280,9 +411,20 @@ export function createComposeView({
   function open(event = null) {
     const form = buildForm(event);
     const status = form.querySelector(".form-status");
+    /** @type {WriteState} */
+    const writeState = {
+      saving: false,
+      savedEvent: null,
+      listenerSaved: false,
+    };
     form.addEventListener("submit", (submitEvent) => {
       submitEvent.preventDefault();
-      runInBackground(submit(form, event, status), "Saving the event");
+      if (writeState.saving) return;
+      writeState.saving = true;
+      const saving = submit(form, event, status, writeState).finally(() => {
+        writeState.saving = false;
+      });
+      runInBackground(saving, "Saving the event");
     });
     form.querySelector("[data-action=cancel]").onclick = () =>
       closeDialog(dialog);
@@ -311,7 +453,17 @@ export function createComposeView({
     }
   }
 
-  async function submit(form, event, status) {
+  /**
+   * Validate the form and save the event (and its listener) in the host's account.
+   * A failure is shown in the form with a Retry button; the typed input is kept.
+   * @param {HTMLFormElement} form
+   * @param {object|null} event the event being edited, or null for a new one
+   * @param {HTMLElement} status the form's status line
+   * @param {WriteState} writeState what this dialog has already written
+   * @returns {Promise<void>}
+   */
+  async function submit(form, event, status, writeState) {
+    form.querySelector("[data-action=retry]")?.remove();
     const values = readForm(form);
     const { record, errors } = validateForm(
       values,
@@ -325,22 +477,17 @@ export function createComposeView({
     showErrors(form, errors);
     if (Object.keys(errors).length) return;
     const writer = getWriter();
-    if (!writer) return void (status.textContent = "Log in to post events.");
-    const button = form.querySelector("[type=submit]");
-    button.disabled = true;
-    status.textContent = "Saving…";
+    if (!writer) return setStatus(status, COMPOSE_MESSAGES.loginRequired, true);
+    const restoreForm = showBusyState(form, status, Boolean(event));
     try {
-      const response = event
-        ? await writer.updateEvent(parseAtUri(event.uri).recordKey, record)
-        : await writer.createEvent(record);
-      if (values.hashtag.trim())
-        await writer.createListener(response.uri, values.hashtag);
+      await writeEventOnce(writer, event, record, values.hashtag, writeState);
       closeDialog(dialog);
-      onSaved?.(response);
+      onSaved?.({ ...writeState.savedEvent, record, isNew: !event });
     } catch (error) {
-      status.textContent = `Could not save: ${error.message}`;
+      setStatus(status, saveErrorMessage(error), true);
+      status.after(createRetryButton(form));
     } finally {
-      button.disabled = false;
+      restoreForm();
     }
   }
 

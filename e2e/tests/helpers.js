@@ -3,20 +3,29 @@
 /** Card <article> for an event by name. */
 export const card = (page, name) => page.locator('article.card', { hasText: name });
 
+/**
+ * The event detail pane (#14). It replaced the old detail dialog: opening an event
+ * routes to #/event/<host DID>/<record key> and shows the event in this region.
+ */
+export const detailPane = (page) => page.getByRole('region', { name: 'Event details' });
+
 /** Wait until the feed has rendered at least one card. */
 export async function openFeed(page) {
   await page.goto('/');
   await page.locator('article.card').first().waitFor();
 }
 
+/** Milliseconds in one hour. */
+const ONE_HOUR_MS = 3_600_000;
+
 /** ISO string `hours` from now. */
-export const inHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+export const inHours = (hours) => new Date(Date.now() + hours * ONE_HOUR_MS).toISOString();
 
 /** datetime-local value (local time, minutes precision) `hours` from now. */
 export function localInput(hours) {
-  const d = new Date(Date.now() + hours * 3_600_000);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const date = new Date(Date.now() + hours * ONE_HOUR_MS);
+  const padToTwoDigits = (number) => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}T${padToTwoDigits(date.getHours())}:${padToTwoDigits(date.getMinutes())}`;
 }
 
 /** Fill and submit the "New event" dialog in demo mode. */
@@ -35,11 +44,11 @@ export async function createEvent(page, { name, location, tags = '', hashtag = '
 
 /** Simulate a Jetstream commit (what the real firehose would deliver). */
 export async function commit(request, did, collection, operation, rkey, record) {
-  const res = await request.post('/api/dev/records', {
+  const response = await request.post('/api/dev/records', {
     data: { did, time_us: Date.now() * 1000, kind: 'commit',
       commit: { operation, collection, rkey, cid: `cid-${Date.now()}`, record } },
   });
-  if (!res.ok()) throw new Error(`commit failed: ${res.status()}`);
+  if (!response.ok()) throw new Error(`commit failed: ${response.status()}`);
 }
 
 /** Read the demo DID the browser is posting as. */

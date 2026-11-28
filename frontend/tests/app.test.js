@@ -11,9 +11,19 @@ import {
 } from "./helpers.js";
 import { dayKey } from "../src/filters.js";
 import { eventHash } from "../src/router.js";
+import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
+
+/** The app re-fetches this long after a save (INDEXER_RECONCILE_DELAY_MS in app.js). */
+const INDEXER_RECONCILE_WAIT_MS = 1500;
 
 globalThis.__CM_NO_AUTOSTART__ = true;
-const { start } = await import("../src/app.js");
+const {
+  start,
+  pendingEventView,
+  upsertEvent,
+  keepPending,
+  reportStartupFailure,
+} = await import("../src/app.js");
 
 const html = readFileSync(resolve(__dirname, "../index.html"), "utf8");
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
@@ -386,3 +396,239 @@ async function bootApp(extraRoute = () => null, { initialUrl = "/" } = {}) {
   await flush();
   return fetchMock;
 }
+
+/** One day and one hour, in milliseconds (for building form times). */
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const ONE_HOUR_MS = 60 * 60 * 1000;
+const ONE_MINUTE_MS = 60 * 1000;
+
+/**
+ * Format a Date the way <input type="datetime-local"> expects, in local time.
+ * @param {Date} date
+ * @returns {string} e.g. "2026-12-01T18:00"
+ */
+const toLocalInputValue = (date) =>
+  new Date(date - date.getTimezoneOffset() * ONE_MINUTE_MS)
+    .toISOString()
+    .slice(0, 16);
+
+/**
+ * Open the compose form from the header, fill in a valid new event and submit it.
+ * @param {string} eventName the new event's name
+ * @returns {void}
+ */
+function postEventFromComposeForm(eventName) {
+  [...document.querySelectorAll("#account button")]
+    .find((button) => button.textContent === "New event")
+    .click();
+  const form = document.querySelector("form.compose");
+  const startsAt = new Date(Date.now() + ONE_DAY_MS);
+  const formValues = {
+    name: eventName,
+    startsAt: toLocalInputValue(startsAt),
+    endsAt: toLocalInputValue(new Date(+startsAt + ONE_HOUR_MS)),
+    locationName: "Geisel",
+  };
+  for (const [fieldName, value] of Object.entries(formValues))
+    form.elements[fieldName].value = value;
+  form.requestSubmit();
+}
+
+/**
+ * Boot the app with a fake backend that records demo-mode writes and has not indexed
+ * any new event yet (GET /api/event answers 404, like a real AppView before Jetstream
+ * delivers the record).
+ * @returns {Promise<{postedCommits: object[], fetchMock: import('vitest').Mock}>}
+ */
+async function bootAppWithUnindexedWrites() {
+  const postedCommits = [];
+  const fetchMock = await bootApp((url) => {
+    if (url === "/api/dev/records") return jsonResponse({ ok: true });
+    if (url.startsWith("/api/event?")) return jsonResponse({}, 404);
+    return null;
+  });
+  fetchMock.mockImplementation(
+    ((originalImplementation) => async (url, requestInit) => {
+      if (url === "/api/dev/records")
+        postedCommits.push(JSON.parse(requestInit.body));
+      return originalImplementation(url, requestInit);
+    })(fetchMock.getMockImplementation()),
+  );
+  return { postedCommits, fetchMock };
+}
+
+describe("posting an event (#8) with the detail pane (#14)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    history.replaceState(null, "", "/");
+  });
+
+  it("lists the new event and opens its detail pane before it is indexed", async () => {
+    const { postedCommits } = await bootAppWithUnindexedWrites();
+    postEventFromComposeForm("Optimistic jam");
+    await flush();
+    await flush();
+
+    expect(postedCommits).toHaveLength(1);
+    expect(postedCommits[0].commit.operation).toBe("create");
+    expect(document.querySelector("#list").textContent).toContain(
+      "Optimistic jam",
+    );
+    // The router opened the new event's shareable route ...
+    const newEventUri = `at://${postedCommits[0].did}/app.communitymap.event/${postedCommits[0].commit.rkey}`;
+    expect(location.hash).toBe(eventHash(newEventUri));
+    // ... and the pane kept the local copy although the AppView answered 404.
+    const title = document.getElementById("detail-title");
+    expect(title.textContent).toBe("Optimistic jam");
+    expect(title.closest("article").textContent).toContain(
+      PENDING_EVENT_NOTICE,
+    );
+    expect(document.body.textContent).not.toContain("Event not found");
+  });
+
+  it("keeps the pending event listed through the reload that follows the save", async () => {
+    const { fetchMock } = await bootAppWithUnindexedWrites();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      postEventFromComposeForm("Still here");
+      await vi.advanceTimersByTimeAsync(0);
+      const listCallsBefore = fetchMock.mock.calls.filter(([url]) =>
+        url.startsWith("/api/events"),
+      ).length;
+      await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_WAIT_MS);
+      const listCallsAfter = fetchMock.mock.calls.filter(([url]) =>
+        url.startsWith("/api/events"),
+      ).length;
+      expect(listCallsAfter).toBeGreaterThan(listCallsBefore);
+      expect(document.querySelector("#list").textContent).toContain(
+        "Still here",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("optimistic event helpers (#8)", () => {
+  const savedEvent = {
+    uri: "at://did:plc:me/app.communitymap.event/r1",
+    cid: "bafyX",
+    record: {
+      name: "Jam",
+      startsAt: "2026-11-12T18:00:00.000Z",
+      endsAt: "2026-11-12T20:00:00.000Z",
+      location: { name: "Geisel" },
+      createdAt: "2026-11-01T00:00:00.000Z",
+    },
+  };
+
+  it("builds a pending EventView from the written record", () => {
+    const duringEvent = Date.parse("2026-11-12T19:00:00Z");
+    const pendingEvent = pendingEventView(
+      savedEvent,
+      { did: "did:plc:me", handle: "me.test" },
+      duringEvent,
+    );
+    expect(pendingEvent).toMatchObject({
+      uri: savedEvent.uri,
+      cid: "bafyX",
+      name: "Jam",
+      authorDid: "did:plc:me",
+      authorHandle: "me.test",
+      source: "atproto",
+      tags: [],
+      updates: [],
+      status: "live",
+      pending: true,
+    });
+    expect(
+      pendingEventView(savedEvent, null, Date.parse("2026-11-01")).status,
+    ).toBe("upcoming");
+  });
+
+  it("keeps an edited event's announcements and first-indexed time (listener posts)", () => {
+    const announcement = {
+      text: "Moved to Room 2 #jam",
+      createdAt: "2026-11-11T09:00:00.000Z",
+    };
+    const previousEvent = sampleEvent({
+      uri: savedEvent.uri,
+      indexedAt: "2026-11-01T00:00:05.000Z",
+      updates: [announcement],
+    });
+    const editedEvent = pendingEventView(
+      savedEvent,
+      null,
+      Date.parse("2026-11-11T10:00:00Z"),
+      previousEvent,
+    );
+    expect(editedEvent.updates).toEqual([announcement]);
+    expect(editedEvent.indexedAt).toBe("2026-11-01T00:00:05.000Z");
+    expect(editedEvent.updatedAt).toBe("2026-11-11T10:00:00.000Z");
+  });
+
+  it("upserts by uri", () => {
+    const firstEvent = sampleEvent({ uri: "a" });
+    const secondEvent = sampleEvent({ uri: "b" });
+    expect(
+      upsertEvent([firstEvent], secondEvent).map((event) => event.uri),
+    ).toEqual(["b", "a"]);
+    const renamedFirstEvent = { ...firstEvent, name: "changed" };
+    expect(upsertEvent([secondEvent, firstEvent], renamedFirstEvent)).toEqual([
+      secondEvent,
+      renamedFirstEvent,
+    ]);
+  });
+
+  it("keeps unindexed pending events after a reload, until the server copy or the lifetime ends", () => {
+    const nowMs = 1_000_000;
+    const recentlyPosted = {
+      uri: "p",
+      pending: true,
+      pendingSince: nowMs - 1000,
+    };
+    const longAgoPosted = {
+      uri: "o",
+      pending: true,
+      pendingSince: nowMs - 10 * ONE_MINUTE_MS,
+    };
+    const fetched = [sampleEvent({ uri: "x" })];
+    expect(
+      keepPending(fetched, [recentlyPosted, longAgoPosted], nowMs).map(
+        (event) => event.uri,
+      ),
+    ).toEqual(["p", "x"]);
+    const indexed = sampleEvent({ uri: "p" });
+    expect(keepPending([indexed], [recentlyPosted], nowMs)).toEqual([indexed]);
+  });
+});
+
+describe("reportStartupFailure (#8)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("logs the error and replaces the list with an alert", () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    document.body.innerHTML = '<div id="list"><p>Loading…</p></div>';
+    const error = new Error("boom");
+    reportStartupFailure(error, document);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining("failed to start"),
+      error,
+    );
+    const alert = document.querySelector("#list [role=alert]");
+    expect(alert.textContent).toMatch(/reload the page/);
+    expect(document.querySelectorAll("#list > *")).toHaveLength(1);
+  });
+
+  it("only logs when there is no list to render into", () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    document.body.innerHTML = "";
+    expect(() => reportStartupFailure("bad", document)).not.toThrow();
+    expect(() => reportStartupFailure("bad", null)).not.toThrow();
+    expect(consoleError).toHaveBeenCalledTimes(2);
+  });
+});
