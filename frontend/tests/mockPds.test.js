@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { recordWriterFor } from "../src/repoRecords.js";
-import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
+import {
+  AppPasswordLogin,
+  LOGIN_FAILURE_MESSAGES,
+} from "../src/login/appPasswordLogin.js";
 import { buildSubscriptionRecord } from "../src/lexicon/validateSubscription.js";
 import {
   MOCK_PDS_ORIGIN,
@@ -44,7 +47,7 @@ describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", 
   it("rejects an empty password", async () => {
     await expect(
       writerOver().login({ handle: "larry.test", password: "" }),
-    ).rejects.toThrow("Invalid password");
+    ).rejects.toThrow(LOGIN_FAILURE_MESSAGES.wrongPassword);
   });
 
   it("creates, lists and deletes subscription records", async () => {

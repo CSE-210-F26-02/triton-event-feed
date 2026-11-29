@@ -314,7 +314,11 @@ describe("app-password login: friendly failure messages (#3)", () => {
   };
   const xrpcError = (status, error, message) => () =>
     jsonResponse({ error, message }, status);
-  const unknownHandle = xrpcError(400, "InvalidRequest", "Unable to resolve handle");
+  const unknownHandle = xrpcError(
+    400,
+    "InvalidRequest",
+    "Unable to resolve handle",
+  );
 
   /**
    * Log in against a fake network with some routes replaced, and return the error.
@@ -329,7 +333,10 @@ describe("app-password login: friendly failure messages (#3)", () => {
     });
     const error = await writer
       .login({ handle: "alice.test", password: "pw" })
-      .then(() => null, (thrown) => thrown);
+      .then(
+        () => null,
+        (thrown) => thrown,
+      );
     return { error, writer };
   }
 
@@ -351,17 +358,32 @@ describe("app-password login: friendly failure messages (#3)", () => {
     ],
     [
       "a DID document without a PDS",
-      { [`https://plc.directory/${ALICE_DID}`]: () => jsonResponse({ id: ALICE_DID, service: [] }) },
+      {
+        [`https://plc.directory/${ALICE_DID}`]: () =>
+          jsonResponse({ id: ALICE_DID, service: [] }),
+      },
       "noPds",
     ],
     [
       "a wrong app password",
-      { [CREATE_SESSION]: xrpcError(401, "AuthenticationRequired", "Invalid identifier or password") },
+      {
+        [CREATE_SESSION]: xrpcError(
+          401,
+          "AuthenticationRequired",
+          "Invalid identifier or password",
+        ),
+      },
       "wrongPassword",
     ],
     [
       "a main password on an account with email 2FA",
-      { [CREATE_SESSION]: xrpcError(401, "AuthFactorTokenRequired", "A sign in code has been sent") },
+      {
+        [CREATE_SESSION]: xrpcError(
+          401,
+          "AuthFactorTokenRequired",
+          "A sign in code has been sent",
+        ),
+      },
       "needsAppPassword",
     ],
     ["the PDS offline", { [CREATE_SESSION]: networkDown }, "pdsUnreachable"],
@@ -380,14 +402,22 @@ describe("app-password login: friendly failure messages (#3)", () => {
 
   it("keeps the server's own error as the cause", async () => {
     const { error } = await failedLogin({
-      [CREATE_SESSION]: xrpcError(401, "AuthenticationRequired", "Invalid identifier or password"),
+      [CREATE_SESSION]: xrpcError(
+        401,
+        "AuthenticationRequired",
+        "Invalid identifier or password",
+      ),
     });
     expect(error.cause.message).toBe("Invalid identifier or password");
   });
 
   it("passes other refusals through unchanged", async () => {
     const { error } = await failedLogin({
-      [CREATE_SESSION]: xrpcError(400, "AccountTakedown", "Account has been taken down"),
+      [CREATE_SESSION]: xrpcError(
+        400,
+        "AccountTakedown",
+        "Account has been taken down",
+      ),
     });
     expect(error).not.toBeInstanceOf(LoginError);
     expect(error.message).toBe("Account has been taken down");
@@ -403,7 +433,7 @@ describe("app-password login: friendly failure messages (#3)", () => {
     await writer.login({ handle: "alice.test", password: "secret-app-pw" });
     const saved = JSON.stringify(
       Object.fromEntries(
-        Array.from({ length: storage.length ?? 0 }, (_, index) => {
+        Array.from({ length: storage.length ?? 0 }, (_unused, index) => {
           const key = storage.key(index);
           return [key, storage.getItem(key)];
         }),

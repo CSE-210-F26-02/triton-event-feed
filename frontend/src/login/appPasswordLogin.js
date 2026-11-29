@@ -36,7 +36,8 @@ export const PASSWORD_SESSION_EXPIRED_MESSAGE =
   "Your login session has expired";
 
 /** Bluesky's settings page where users create app passwords. */
-export const APP_PASSWORDS_SETTINGS_URL = "https://bsky.app/settings/app-passwords";
+export const APP_PASSWORDS_SETTINGS_URL =
+  "https://bsky.app/settings/app-passwords";
 
 /**
  * What the login form says when a login fails, one message per cause. The PDS's own
