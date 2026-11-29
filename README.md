@@ -49,13 +49,21 @@ Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstre
 
 Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test`
 
-User-story tests (Playwright; starts its own seeded server on :8100):
+User-story tests (Playwright; `serve.sh` builds the frontend and starts its own seeded backend on :8100, so tests never touch a real Bluesky account):
 ```bash
-cd e2e && npm ci && npx playwright install chromium && npx playwright test
+cp backend/.env.example backend/.env    # once
+cp frontend/.env.example frontend/.env  # once
+cd e2e && npm ci && npm run install-browsers
+npm run test:e2e      # every story, desktop + mobile
+npm run test:smoke    # just the smoke test
+npm run report        # open the HTML report (traces, screenshots) after a failure
 ```
+
+In CI the same tests run on every pull request; when one fails, the HTML report and `e2e/test-results` (traces and screenshots) are uploaded as the `playwright-report` artifact. To test poor WiFi, call `throttle(page)` from `e2e/tests/network.js` (Chrome DevTools' Slow 3G numbers) before `page.goto`.
 
 | User story | Spec |
 |---|---|
+| Smoke: the app shell renders and the feed loads, also on slow 3G (desktop + mobile) | `e2e/tests/smoke.spec.js` |
 | Student discovers and filters events (desktop + mobile) | `e2e/tests/discover.spec.js` |
 | Last-minute Larry: moves location, attendees notified live | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
