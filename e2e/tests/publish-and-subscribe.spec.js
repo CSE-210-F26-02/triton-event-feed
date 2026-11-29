@@ -8,14 +8,25 @@
 import { test, expect } from '@playwright/test';
 import { detailPane, localInput } from './helpers.js';
 
-/** Log in through the header's login dialog (the fake PDS accepts any password). */
+/** Log in on the dialog's App password tab (the fake PDS accepts any password). */
 async function logIn(page, handle) {
   await page.getByRole('button', { name: 'Log in' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Bluesky handle').fill(handle);
-  await dialog.getByLabel('App password').fill('any-app-password');
-  await dialog.getByRole('button', { name: 'Log in' }).click();
+  await dialog.getByRole('tab', { name: 'App password' }).click();
+  const panel = dialog.getByRole('tabpanel', { name: 'App password' });
+  await panel.getByLabel('Bluesky handle').fill(handle);
+  await panel.locator('input[type=password]').fill('any-app-password');
+  await panel.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('button', { name: 'New event' })).toBeVisible();
+}
+
+/** Log in on the dialog's Bluesky tab: the mock sign-in reloads the page, logged in. */
+async function logInWithBluesky(page, handle) {
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const panel = page.getByRole('dialog').getByRole('tabpanel', { name: 'Bluesky' });
+  await panel.getByLabel('Bluesky handle').fill(handle);
+  await panel.getByRole('button', { name: 'Log in with Bluesky' }).click();
+  await expect(page.locator('#account')).toContainText(`@${handle}`);
 }
 
 /** Fill and submit the compose dialog, then wait for it to close. */
@@ -69,4 +80,32 @@ test('a demo-mode post opens its detail pane and is listed (#8, real backend)', 
   await expect(page.locator('#toasts')).toContainText('Event posted.');
   await expect(detailPane(page).getByRole('heading', { name })).toBeVisible();
   await expect(page.locator('#list')).toContainText(name);
+});
+
+test('?mock offers both logins: Bluesky (OAuth) first, then app password', async ({ page }) => {
+  await page.goto('/?mock');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('tab', { name: 'Bluesky' })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByRole('tab', { name: 'App password' })).toBeVisible();
+});
+
+test('logging in with Bluesky in ?mock mode survives a reload, and both logins reach the same account', async ({ page }) => {
+  await page.goto('/?mock');
+  await logInWithBluesky(page, 'oauth-student.test');
+  await page.reload();
+  await expect(page.locator('#account')).toContainText('@oauth-student.test');
+
+  // Subscribe to a listed event with the Bluesky login ...
+  await page.locator('article.card').first().getByRole('button').first().click();
+  const pane = detailPane(page);
+  await pane.getByRole('button', { name: 'Subscribe' }).click();
+  await expect(pane.getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();
+
+  // ... then log out and back in with an app password. It is the same account (same
+  // DID), so the subscription saved in that account is there.
+  await page.locator('#account').getByRole('button', { name: 'Log out' }).click();
+  await expect(pane.getByRole('button', { name: 'Subscribe' })).toBeVisible();
+  await logIn(page, 'oauth-student.test');
+  await expect(pane.getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();
 });

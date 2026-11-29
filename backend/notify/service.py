@@ -64,7 +64,7 @@ class SubscriptionNotifier:
         A full queue (a slow client) drops the live copy; the stored
         notification is still delivered when the client catches up.
 
-        :param subscriber_id: the subscriber's opaque id.
+        :param subscriber_id: the subscriber's DID.
         :param notification: the saved notification.
         """
         for queue in self._queues.get(subscriber_id, ()):
@@ -80,7 +80,7 @@ class SubscriptionNotifier:
         """
         Register a live connection.
 
-        :param subscriber_id: the subscriber's opaque id.
+        :param subscriber_id: the subscriber's DID.
         :returns: the queue that the connection's notifications arrive on.
         """
         queue: asyncio.Queue[Notification] = asyncio.Queue(
@@ -95,7 +95,7 @@ class SubscriptionNotifier:
         """
         Forget a live connection (safe to call more than once).
 
-        :param subscriber_id: the subscriber's opaque id.
+        :param subscriber_id: the subscriber's DID.
         :param queue: the queue that connect returned.
         """
         queues = self._queues.get(subscriber_id)

@@ -3,20 +3,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Triton Event Feed Login</title>
-  <link rel="stylesheet" href="../../style.css" />
+  <link rel="stylesheet" href="../../styles.css" />
   <script type="module" src="auth_test.js"></script>
 </head>
 <body>
   <div class="container">
     <h1>Login</h1>
+
+    <div id="success-header" style="display: none">
+      <h2>Sucessfully logged in</h2>
+      <div></div>
+    </div>
     <h2 id="logout-header" style="display: none">Successfully logged out</h2>
-    <h2 id="success-header" style="display: none">Sucessfully logged in</h2>
     <h2 id="fail-header" style="display: none">
       Login attempt failed, please retry
     </h2>
     <h2 id="invalid-user-header" style="display: none">
       Invalid username or password, please retry
     </h2>
+
     <div>
       <label for="user-handle">User Handle:</label>
       <input type="text" id="user-handle" spellcheck="false" size="20" />
@@ -26,11 +31,16 @@
       value="Login with BlueSky OAuth"
       id="bsky-oauth-login"
     />
-    <h2>Developer/Legacy Login</h2>
 
+    <h2>Developer/Legacy Login</h2>
     <div>
       <label for="app-pw">App Password:</label>
-      <input type="text" id="app-pw" spellcheck="false" size="20" />
+      <input
+        type="password"
+        id="app-pw"
+        autocomplete="current-password"
+        size="20"
+      />
     </div>
     <input type="button" id="password-login" value="Submit" />
     <input type="button" id="logout" value="Logout" />

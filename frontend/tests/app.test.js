@@ -17,13 +17,18 @@ import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
 const INDEXER_RECONCILE_WAIT_MS = 1500;
 
 globalThis.__CM_NO_AUTOSTART__ = true;
+const { start } = await import("../src/app.js");
+const { pendingEventView, upsertEvent, keepPending } =
+  await import("../src/eventList.js");
+const { reportStartupFailure } = await import("../src/startupProblems.js");
 const {
-  start,
-  pendingEventView,
-  upsertEvent,
-  keepPending,
-  reportStartupFailure,
-} = await import("../src/app.js");
+  reportRestoredLogins,
+  LOGIN_CANCELLED_MESSAGE,
+  LOGIN_FAILED_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
+} = await import("../src/login/loginSetup.js");
+const { OAuthCallbackError, TokenRefreshError } =
+  await import("@atproto/oauth-client-browser");
 
 const html = readFileSync(resolve(__dirname, "../index.html"), "utf8");
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
@@ -94,7 +99,7 @@ describe("app (smoke)", () => {
       jsonResponse(routes(url) ?? { error: "nf" }, routes(url) ? 200 : 404),
     );
     vi.stubGlobal("fetch", fetchMock);
-    await start({ config: await testConfig() });
+    await start({ config: await testConfig(), createAuthProvider: () => null });
     await flush();
     await flush();
     expect(document.querySelectorAll("#list article")).toHaveLength(1);
@@ -350,10 +355,14 @@ describe("app (smoke)", () => {
  * to override the default routes. `initialUrl` is the address the page "loads" at, so a
  * test can open a shared link (e.g. "/#/event/did:plc:abc/3kabc") in a fresh app.
  * @param {(url: string) => object|null} [extraRoute]
- * @param {{initialUrl?: string}} [options]
+ * @param {{initialUrl?: string, authProvider?: object|null}} [options] `authProvider`
+ *   replaces the real OAuth one (default: none, so tests never touch IndexedDB)
  * @returns {Promise<import('vitest').Mock>} the fetch mock
  */
-async function bootApp(extraRoute = () => null, { initialUrl = "/" } = {}) {
+async function bootApp(
+  extraRoute = () => null,
+  { initialUrl = "/", authProvider = null } = {},
+) {
   history.replaceState(null, "", initialUrl);
   document.documentElement.innerHTML = html.replace(
     /<script[^>]*><\/script>/,
@@ -391,7 +400,10 @@ async function bootApp(extraRoute = () => null, { initialUrl = "/" } = {}) {
     return jsonResponse(body ?? { error: "nf" }, body ? 200 : 404);
   });
   vi.stubGlobal("fetch", fetchMock);
-  await start({ config: await testConfig() });
+  await start({
+    config: await testConfig(),
+    createAuthProvider: () => authProvider,
+  });
   await flush();
   await flush();
   return fetchMock;
@@ -466,7 +478,8 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
   it("lists the new event and opens its detail pane before it is indexed", async () => {
     const { postedCommits } = await bootAppWithUnindexedWrites();
     postEventFromComposeForm("Optimistic jam");
-    await flush();
+    // Saving computes the record's CID first (async), then posts the commit.
+    await vi.waitFor(() => expect(postedCommits).toHaveLength(1));
     await flush();
 
     expect(postedCommits).toHaveLength(1);
@@ -491,7 +504,11 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
       postEventFromComposeForm("Still here");
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() =>
+        expect(document.querySelector("#list").textContent).toContain(
+          "Still here",
+        ),
+      );
       const listCallsBefore = fetchMock.mock.calls.filter(([url]) =>
         url.startsWith("/api/events"),
       ).length;
@@ -630,5 +647,179 @@ describe("reportStartupFailure (#8)", () => {
     expect(() => reportStartupFailure("bad", document)).not.toThrow();
     expect(() => reportStartupFailure("bad", null)).not.toThrow();
     expect(consoleError).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * A fake AuthProvider (the OAuth side of auth.js) for app-level tests.
+ * @param {{loggedIn?: boolean, loginFailure?: unknown, returnTo?: string|null,
+ *   answer?: (pathname: string) => Promise<Response>}} [options]
+ * @returns {object}
+ */
+function fakeAuthProvider({
+  loggedIn = false,
+  loginFailure = null,
+  returnTo = null,
+  answer = async (pathname) =>
+    pathname.includes("describeRepo")
+      ? jsonResponse({ handle: "oauth-user.test" })
+      : jsonResponse({ records: [] }),
+} = {}) {
+  const session = { did: "did:plc:oauthuser", fetchHandler: vi.fn(answer) };
+  const provider = {
+    active: loggedIn,
+    lastLoginFailure: loginFailure,
+    returnTo,
+    session,
+    get oAuthSession() {
+      return this.active ? session : null;
+    },
+    oAuthInit: vi.fn(async () => provider.active),
+    oAuthRestore: vi.fn(async () => ({
+      loggedIn: provider.active,
+      loginFailure: provider.lastLoginFailure,
+      returnTo: provider.returnTo,
+    })),
+    startOAuthLogin: vi.fn(async () => {}),
+    logout: vi.fn(async () => {
+      provider.active = false;
+    }),
+    invalidateSession: vi.fn(() => {
+      provider.active = false;
+    }),
+  };
+  return provider;
+}
+
+/** Text of the header's account area. */
+const accountText = () => document.querySelector("#account").textContent;
+
+describe("Log in with Bluesky (OAuth, #4) in the app", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    history.replaceState(null, "", "/");
+  });
+
+  it("restores an OAuth session at startup and shows the account's handle", async () => {
+    const authProvider = fakeAuthProvider({ loggedIn: true });
+    await bootApp(() => null, { authProvider });
+    expect(authProvider.oAuthRestore).toHaveBeenCalledTimes(1);
+    expect(accountText()).toContain("@oauth-user.test");
+    expect(accountText()).toContain("Log out");
+  });
+
+  it("logging out ends the OAuth session", async () => {
+    const authProvider = fakeAuthProvider({ loggedIn: true });
+    await bootApp(() => null, { authProvider });
+    [...document.querySelectorAll("#account button")]
+      .find((button) => button.textContent === "Log out")
+      .click();
+    await flush();
+    expect(authProvider.logout).toHaveBeenCalledTimes(1);
+    expect(accountText()).not.toContain("@oauth-user.test");
+  });
+
+  it("returns to the route the login started from", async () => {
+    const authProvider = fakeAuthProvider({
+      loggedIn: true,
+      returnTo: "#/subscriptions",
+    });
+    await bootApp(() => null, { authProvider });
+    expect(location.hash).toBe("#/subscriptions");
+  });
+
+  it("the login dialog offers Bluesky first and starts the redirect with the current route", async () => {
+    const authProvider = fakeAuthProvider();
+    await bootApp(() => null, { authProvider, initialUrl: "/#/subscriptions" });
+    [...document.querySelectorAll("#account button")]
+      .find((button) => button.textContent === "Log in")
+      .click();
+    const dialog = document.querySelector(
+      "dialog[aria-labelledby=login-title]",
+    );
+    const [firstTab] = dialog.querySelectorAll("[role=tab]");
+    expect(firstTab.getAttribute("aria-selected")).toBe("true");
+    const oAuthForm = dialog.querySelector("#login-panel-oauth form");
+    oAuthForm.elements.handle.value = "alice.test";
+    oAuthForm.requestSubmit();
+    await flush();
+    expect(authProvider.startOAuthLogin).toHaveBeenCalledWith("alice.test", {
+      returnTo: "#/subscriptions",
+    });
+  });
+
+  it("a denied consent on the Bluesky page shows 'Login cancelled.'", async () => {
+    const denied = new OAuthCallbackError(
+      new URLSearchParams({ error: "access_denied" }),
+    );
+    await bootApp(() => null, {
+      authProvider: fakeAuthProvider({ loginFailure: denied }),
+    });
+    expect(document.querySelector("#toasts").textContent).toContain(
+      LOGIN_CANCELLED_MESSAGE,
+    );
+  });
+
+  it("an expired OAuth session logs the user out with a message", async () => {
+    const authProvider = fakeAuthProvider({
+      loggedIn: true,
+      answer: async (pathname) => {
+        if (pathname.includes("describeRepo"))
+          return jsonResponse({ handle: "oauth-user.test" });
+        throw new TokenRefreshError("did:plc:oauthuser", "refresh failed");
+      },
+    });
+    await bootApp(() => null, { authProvider });
+    await flush();
+    expect(document.querySelector("#toasts").textContent).toContain(
+      SESSION_EXPIRED_MESSAGE,
+    );
+    expect(accountText()).not.toContain("@oauth-user.test");
+  });
+});
+
+describe("reportRestoredLogins", () => {
+  /** A RestoreSummary (see src/login/loginMethods.js) with some fields set. */
+  const summary = (fields) => ({
+    cancelled: false,
+    loginFailures: [],
+    unavailable: [],
+    returnTo: null,
+    ...fields,
+  });
+
+  it("says 'Login cancelled.' after a denied consent", () => {
+    const toast = vi.fn();
+    expect(
+      reportRestoredLogins(summary({ cancelled: true }), toast),
+    ).toBeNull();
+    expect(toast).toHaveBeenCalledWith(LOGIN_CANCELLED_MESSAGE);
+  });
+
+  it("reports other failed logins as errors", () => {
+    const toast = vi.fn();
+    reportRestoredLogins(summary({ loginFailures: [new Error("x")] }), toast);
+    expect(toast).toHaveBeenCalledWith(LOGIN_FAILED_MESSAGE, { kind: "error" });
+  });
+
+  it("only logs methods that could not start, so the app keeps working", () => {
+    const toast = vi.fn();
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unavailable = [
+      { methodId: "oauth", error: new TypeError("offline") },
+    ];
+    reportRestoredLogins(summary({ unavailable }), toast);
+    expect(toast).not.toHaveBeenCalled();
+    expect(consoleWarn).toHaveBeenCalledWith(
+      'Login method "oauth" is unavailable:',
+      unavailable[0].error,
+    );
+    consoleWarn.mockRestore();
+  });
+
+  it("returns the route the login started from", () => {
+    expect(
+      reportRestoredLogins(summary({ returnTo: "#/subscriptions" }), vi.fn()),
+    ).toBe("#/subscriptions");
   });
 });

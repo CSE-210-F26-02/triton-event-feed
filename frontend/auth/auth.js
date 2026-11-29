@@ -1,285 +1,461 @@
-// Mostly follows https://github.com/bluesky-social/atproto/tree/main/packages/lex/lex
-// Another helpful link: https://github.com/bluesky-social/cookbook/tree/main/vanillajs-oauth-web-app#readme
-// Note privacy concerns with using BSky's handle resolver
-
-import {
-  BrowserOAuthClient,
-  OAuthCallbackError,
-} from "@atproto/oauth-client-browser";
-import { OAuthResolverError, OAuthSession } from "@atproto/oauth-client";
-import { PasswordSession } from "@atproto/lex-password-session";
-import { Client, XrpcAuthenticationError } from "@atproto/lex-client";
-
-// TODO: Warn users about privacy policy, or deploy our own handler
-const HandleResolver = "https://bsky.social";
-
 /**
- * Logs a user in to their AT Protocol account, by OAuth or by app password.
+ * AuthProvider: logs a user in to their AT Protocol account, by OAuth or by app password.
  *
  * On the AT Protocol network each user's data lives in their own account, stored on a
  * server they choose, their PDS (Personal Data Server, e.g. bsky.social). Logging in
- * gives this app a client that can save records (events, subscriptions) there for them.
- * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * gives this app a session that can save records (events, subscriptions) there for
+ * them. Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ *
+ * OAuth ("Log in with Bluesky") is the default: the user approves this app on their own
+ * PDS's sign-in page, so they never type a password into our site. The library handles
+ * the security steps the AT Protocol requires: PKCE (proves the redirect came back to
+ * the app that started it), PAR (the login request is sent to the server first, not in
+ * the URL) and DPoP (every request is signed with a key that never leaves this browser,
+ * so a stolen token alone is useless). App-password login is the second option.
+ *
+ * Mostly follows https://github.com/bluesky-social/atproto/tree/main/packages/lex/lex
+ * and https://github.com/bluesky-social/cookbook/tree/main/vanillajs-oauth-web-app.
+ * Note the privacy concern of using Bluesky's handle resolver (DEFAULT_HANDLE_RESOLVER):
+ * it sees which handles our users log in with.
+ * @module auth
+ */
+// The classes come from the browser package (which re-exports @atproto/oauth-client), so
+// `instanceof` checks always use the same copy as the client that created the objects.
+import {
+  BrowserOAuthClient,
+  OAuthCallbackError,
+  OAuthResolverError,
+  OAuthSession,
+} from "@atproto/oauth-client-browser";
+import { PasswordSession } from "@atproto/lex-password-session";
+import { Client, XrpcAuthenticationError } from "@atproto/lex-client";
+import clientMetadataTemplate from "../../shared/oauth-client-metadata.json";
+
+/** Turns a handle into an account id (DID) during OAuth; injectable per instance. */
+export const DEFAULT_HANDLE_RESOLVER = "https://bsky.social";
+
+/** The PDS used for app-password logins (change it if we host our own PDS). */
+const DEFAULT_PASSWORD_SERVICE = "https://bsky.social";
+
+/**
+ * Only the permissions the app needs: "atproto" (log in) plus writing our own three
+ * record types. Read from the client metadata template, the one place it is defined,
+ * which the backend also serves (GET /oauth-client-metadata.json).
+ */
+export const OAUTH_SCOPE = clientMetadataTemplate.scope;
+
+/** Where the backend publishes the client metadata document in production. */
+export const OAUTH_CLIENT_METADATA_PATH = "/oauth-client-metadata.json";
+
+/** localStorage key of a saved app-password session (resumed on reload). */
+const PASSWORD_SESSION_STORAGE_KEY = "session";
+
+/** Hostnames of a local development server (a "loopback" OAuth client). */
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1"]);
+
+/**
+ * The OAuth spec requires local redirects to use the IP address, not "localhost", so
+ * a local dev site must be opened at http://127.0.0.1:<port> for OAuth to work.
+ */
+const LOOPBACK_REDIRECT_HOSTNAME = "127.0.0.1";
+
+/** The local hostname OAuth cannot redirect back to (it must be 127.0.0.1). */
+const LOCALHOST_HOSTNAME = "localhost";
+
+/** Base of a loopback client id; the scope and redirect go in its query string. */
+const LOOPBACK_CLIENT_ID_BASE = "http://localhost";
+
+/** Locally, always show the sign-in page (there is no remembered consent to reuse). */
+const LOCAL_SIGN_IN_PROMPT = "login";
+
+/** Language of the PDS's sign-in page. */
+const SIGN_IN_UI_LOCALE = "en";
+
+/** OAuth `error` code the PDS returns when the user denies consent. */
+const CONSENT_DENIED_ERROR = "access_denied";
+
+/**
+ * Check whether a login failure means the user cancelled (denied consent on the PDS's
+ * authorization page), as opposed to something going wrong.
+ * @param {unknown} error what init() or a login reported
+ * @returns {boolean}
+ */
+export function isLoginCancelled(error) {
+  return (
+    error instanceof OAuthCallbackError &&
+    error.params.get("error") === CONSENT_DENIED_ERROR
+  );
+}
+
+/**
+ * Check whether the page is served by a local development server.
+ * @param {{hostname: string}} location the page's location
+ * @returns {boolean}
+ */
+export function isLocal(location) {
+  return LOOPBACK_HOSTNAMES.has(location.hostname);
+}
+
+/**
+ * Build the OAuth client id. In production it is the URL of our client metadata
+ * document; locally it is a "loopback" id that carries the scope and redirect itself,
+ * because a PDS cannot download a document from the developer's machine.
+ * See https://atproto.com/specs/oauth.
+ * @param {{origin: string, hostname: string, pathname: string}} location the page's location
+ * @param {string} [scope] the permissions to ask for
+ * @returns {string} the client id
+ */
+export function buildClientId(location, scope = OAUTH_SCOPE) {
+  if (!isLocal(location))
+    return `${location.origin}${OAUTH_CLIENT_METADATA_PATH}`;
+  const redirectUri = Object.assign(new URL(location.origin), {
+    hostname: LOOPBACK_REDIRECT_HOSTNAME,
+    pathname: location.pathname,
+  }).href;
+  const query = new URLSearchParams({ scope, redirect_uri: redirectUri });
+  return `${LOOPBACK_CLIENT_ID_BASE}?${query}`;
+}
+
+/**
+ * Refuse to start an OAuth login that cannot come back. Locally the PDS must redirect
+ * to 127.0.0.1, which is a different origin from "localhost", so the login's saved
+ * state would be missing there and the login would fail after the user approved it.
+ * @param {{hostname: string, href: string}} location the page's location
+ * @returns {void}
+ * @throws {Error} explaining which address to open instead
+ */
+export function assertOAuthReachable(location) {
+  if (location.hostname !== LOCALHOST_HOSTNAME) return;
+  const loopbackUrl = Object.assign(new URL(location.href), {
+    hostname: LOOPBACK_REDIRECT_HOSTNAME,
+  });
+  throw new Error(
+    `Bluesky login needs the app opened at ${loopbackUrl.origin} (not localhost) during local development.`,
+  );
+}
+
+/**
+ * Logs users in by OAuth or app password and keeps the resulting session.
+ *
+ * Usage: call init() once at startup (it finishes an OAuth redirect or restores a saved
+ * session), then login() when the user asks. The `on…` hooks report what happened.
  */
 class AuthProvider {
-  /**
-   * A URL pointing to the client metadata document (oauth-client-metadata.json).
-   */
-  #clientID;
+  /** The OAuth client id (see buildClientId). */
+  #clientId;
 
-  // OAuth-specific data
-
-  /**
-   * An OAuthClient object representing the provider's current interface with the OAuth API.
-   * Do not confuse with the PDS client, accessed through AuthProvider.client.
-   */
-  #oAuthClient;
-
-  // Below are products of authentication, both password and OAuth will create these
+  /** The OAuth client from @atproto/oauth-client-browser, created by oAuthInit(). */
+  #oAuthClient = null;
 
   /**
-   * An object representing the user's current authenticated session.
-   * Can be either an OAuthSession (from atproto/oauth-client) or a PasswordSession (from atproto/lex-password-session).
-   * In either case, the client field should be used for actual PDS manipulation.
-   * May be null if session is invalid.
+   * The current session: an OAuthSession or a PasswordSession; null while logged out.
+   * Use `client` (or `oAuthSession`) for actual reads and writes.
    */
-  #session;
+  #session = null;
+
+  /** A Client (from @atproto/lex) for the current session; null while logged out. */
+  #client = null;
+
+  /** Everything injected through the constructor (see its JSDoc). */
+  #dependencies;
 
   /**
-   * A Client object (from @atproto/lex) for reading and writing records in the user's
-   * account on their PDS. May be null if session is invalid.
+   * The error of the last failed login, e.g. an OAuthCallbackError when the user
+   * denied consent (see isLoginCancelled). Null after a successful login.
+   * @type {unknown}
    */
-  #client;
+  lastLoginFailure = null;
 
   /**
-   * Called when login attempt by handler fails.
-   * Logs a message by default, assign to handler function if desired.
+   * What the app passed as `returnTo` to startOAuthLogin, given back after the redirect
+   * (e.g. the route of the event the user wanted to subscribe to). Null otherwise.
+   * @type {string|null}
    */
+  returnTo = null;
+
+  /** Called when a login attempt fails; receives the error. Assign to handle it. */
   onFailedLogin = () => {
     console.log("Failed to login.");
   };
 
-  /**
-   * Called when an invalid handle or password is provided.
-   * Logs a message by default, assign to handler function if desired.
-   */
+  /** Called when an invalid handle or password is provided; receives the error. */
   onInvalidUserInfo = () => {
     console.log("Invalid user login information was provided, cannot login.");
   };
 
-  /**
-   * Called when a login attempt succeeds.
-   * Logs a message by default, assign to handler function if desired.
-   */
+  /** Called when a login (or a restored session) succeeds. */
   onSuccessfulLogin = () => {
-    console.log("User succesfully logged in.");
+    console.log("User successfully logged in.");
   };
 
-  /**
-   * Called when the user logs out.
-   * Logs a message by default, assign to handler function if desired.
-   */
+  /** Called when the user logs out. */
   onLogout = () => {
     console.log("User has logged out.");
   };
 
-  constructor() {
-    this.#clientID = buildClientID();
+  /**
+   * @param {{location?: Location, storage?: Storage|null, handleResolver?: string,
+   *   plcDirectoryUrl?: string, passwordService?: string,
+   *   loadOAuthClient?: (options: object) => Promise<BrowserOAuthClient>,
+   *   passwordSessionApi?: typeof PasswordSession,
+   *   createClient?: (session: object) => object}} [options] all injectable for tests;
+   *   `handleResolver` / `plcDirectoryUrl` come from the app config
+   */
+  constructor({
+    location = globalThis.location,
+    storage = globalThis.localStorage ?? null,
+    handleResolver = DEFAULT_HANDLE_RESOLVER,
+    plcDirectoryUrl,
+    passwordService = DEFAULT_PASSWORD_SERVICE,
+    loadOAuthClient = (options) => BrowserOAuthClient.load(options),
+    passwordSessionApi = PasswordSession,
+    createClient = (session) => new Client(session),
+  } = {}) {
+    this.#clientId = buildClientId(location);
+    this.#dependencies = {
+      location,
+      storage,
+      handleResolver,
+      plcDirectoryUrl,
+      passwordService,
+      loadOAuthClient,
+      passwordSessionApi,
+      createClient,
+    };
   }
 
   /**
-   * Attempts to resume a session if one already exists. Also handles failed OAuth logins
-   * Starts by checking for password sessions.
-   * Otherwise, initializes the OAuth Client, which may recover an OAuth session.
-   * Should be called exactly once before login if OAuth-based authentication is desired.
-   *
-   * @returns True if the initialization successfully recovered an existing session, false otherwise (should call login to get a session if false)
+   * Finish an OAuth redirect or restore a saved session. Tries OAuth first, then a saved
+   * app-password session. Call once at startup, before login.
+   * @returns {Promise<boolean>} true when a session was recovered
    */
   async init() {
-    // Apparently possible to avoid trip to fetch metadata document, see top link
-    this.#oAuthClient = await BrowserOAuthClient.load({
-      clientId: this.#clientID,
-      handleResolver: HandleResolver,
-    });
+    // oAuthInit must always run (it also completes a redirect back from the PDS).
+    if (await this.oAuthInit()) return true;
+    return this.passwordInit();
+  }
 
-    // TODO: Handles session invalidation
-    // Based on snippet from https://www.npmjs.com/package/@atproto/oauth-client-browser
-    /* this.#oAuthClient.addEventListener('deleted', ( event ) => {
-            this.invalidateSession();
-            const { sub, cause } = event.detail;
-            console.error(`Session for ${sub} is no longer available (cause: ${cause})`);
-        });*/
-    var oAuthResult;
+  /**
+   * Create the OAuth client and let it finish a redirect back from the PDS, or restore
+   * the last OAuth session. A denied consent is reported through onFailedLogin.
+   * @returns {Promise<boolean>} true when an OAuth session is active
+   */
+  async oAuthInit() {
+    const { loadOAuthClient, handleResolver, plcDirectoryUrl } =
+      this.#dependencies;
+    this.#oAuthClient = await loadOAuthClient({
+      clientId: this.#clientId,
+      handleResolver,
+      ...(plcDirectoryUrl ? { plcDirectoryUrl } : {}),
+    });
+    let oAuthResult;
     try {
       oAuthResult = await this.#oAuthClient.init();
     } catch (error) {
-      if (error instanceof OAuthCallbackError) {
-        // Failed oAuth login
-        this.onFailedLogin();
-      } else {
-        throw error;
-      }
-    }
-
-    if (oAuthResult) {
-      const { session, state } = oAuthResult;
-      // Docs seem to indicate session will always exist
-      this.#session = session;
-      this.#client = new Client(session);
-      this.onSuccessfulLogin();
-
-      if (state != null) {
-        console.log(`Sucessful authentication via redirect, state: ${state}`);
-        return true;
-      } else {
-        console.log("Sucessful authentication from last active session");
-        return true;
-      }
-    } else {
-      console.log(
-        "Failed to authenticate from existing session, user needs to login",
-      );
+      if (!(error instanceof OAuthCallbackError)) throw error;
+      this.lastLoginFailure = error;
+      this.onFailedLogin(error);
       return false;
     }
+    if (!oAuthResult) return false;
+    this.returnTo = oAuthResult.state ?? null;
+    this.#adoptSession(oAuthResult.session);
+    return true;
   }
 
   /**
-   * Unified function to log the user in, using either password or OAuth.
-   * If a password is provided, attempts to use password authentication.
+   * Like oAuthInit, but returns everything the startup needs in one result, so callers
+   * do not have to read lastLoginFailure and returnTo afterwards.
+   * @returns {Promise<{loggedIn: boolean, loginFailure: unknown,
+   *   returnTo: string|null}>} - whether an OAuth session is active, the error of a
+   *   login that failed on the sign-in page (null if none), and the route the login
+   *   started from (null if none)
+   * @throws {Error} when the OAuth client cannot start (e.g. offline in production)
+   */
+  async oAuthRestore() {
+    const loggedIn = await this.oAuthInit();
+    return {
+      loggedIn,
+      loginFailure: this.lastLoginFailure,
+      returnTo: this.returnTo,
+    };
+  }
+
+  /**
+   * Resume a saved app-password session (tokens are refreshed automatically).
+   * @returns {Promise<boolean>} true when a saved session was resumed
+   */
+  async passwordInit() {
+    const savedSession = this.#readSavedPasswordSession();
+    if (!savedSession) return false;
+    let session;
+    try {
+      session = await this.#dependencies.passwordSessionApi.resume(
+        savedSession,
+        this.#passwordSessionCallbacks(),
+      );
+    } catch (error) {
+      // The saved session can no longer be used (e.g. its refresh token expired).
+      this.lastLoginFailure = error;
+      this.#passwordSessionCallbacks().onDeleted();
+      return false;
+    }
+    this.#adoptSession(session);
+    return true;
+  }
+
+  /**
+   * Log in, by app password when one is given, otherwise by OAuth (which redirects).
+   * Does nothing when someone is already logged in.
+   * @param {string} handle e.g. "alice.bsky.social"
+   * @param {string|null} [password] an app password, or null for OAuth
+   * @returns {Promise<void>}
    */
   async login(handle, password = null) {
-    if (password) {
-      await this.loginPassword(handle, password);
-    } else {
-      await this.loginOAuth(handle);
-    }
+    if (this.isSessionValid()) return;
+    if (password) await this.loginPassword(handle, password);
+    else await this.loginOAuth(handle);
   }
 
   /**
-   * Logs the user in, using OAuth.
-   * If not in a local test environment, OAuth attempts to login silently. (TODO: test)
-   * Results in a redirect if successful, causing a page refresh
+   * Log in by OAuth, reporting failures through the hooks instead of throwing. On
+   * success the page navigates to the PDS's sign-in page and never returns here.
+   * @param {string} handle e.g. "alice.bsky.social"
+   * @returns {Promise<void>}
    */
   async loginOAuth(handle) {
     try {
-      // Can only perform a silent sign on for non-local clients
-      const signInPrompt = isLocal() ? "login" : "none";
-
-      this.#session = await this.#oAuthClient.signIn(handle, {
-        state: "some value needed later",
-        prompt: signInPrompt,
-        ui_locales: "en",
-        signal: new AbortController().signal,
-      });
-
-      // Unreachable, will redirect, prompting a page reload that restarts the client init process.
+      await this.startOAuthLogin(handle);
     } catch (error) {
-      if (error instanceof OAuthResolverError) {
-        this.onInvalidUserInfo();
-      } else {
-        console.error(error);
-      }
-
+      this.lastLoginFailure = error;
+      if (error instanceof OAuthResolverError) this.onInvalidUserInfo(error);
+      else console.error(error);
       this.invalidateSession();
     }
   }
 
   /**
-   * Logs the user in, using a password.
-   * Initializes the agent field of the AuthProvider if successful.
+   * Send the user to their PDS's sign-in page. Unlike loginOAuth, failures throw, so a
+   * login form can show them.
+   * @param {string} handle e.g. "alice.bsky.social"
+   * @param {{returnTo?: string}} [options] `returnTo` is given back as this.returnTo
+   *   after the redirect (e.g. "#/event/did:plc:abc/3kabc")
+   * @returns {Promise<void>} never resolves normally: the page navigates away
+   * @throws {OAuthResolverError} when the handle cannot be found
+   * @throws {Error} when init() was not called first, or locally on "localhost"
+   */
+  async startOAuthLogin(handle, { returnTo } = {}) {
+    if (!this.#oAuthClient) throw new Error("Call init() before logging in");
+    assertOAuthReachable(this.#dependencies.location);
+    await this.#oAuthClient.signIn(handle.trim().replace(/^@/, ""), {
+      ...(returnTo ? { state: returnTo } : {}),
+      // Locally there is no remembered consent, so always show the sign-in page.
+      ...(isLocal(this.#dependencies.location)
+        ? { prompt: LOCAL_SIGN_IN_PROMPT }
+        : {}),
+      ui_locales: SIGN_IN_UI_LOCALE,
+    });
+  }
+
+  /**
+   * Log in with an app password. Failures are reported through the hooks.
+   * @param {string} handle e.g. "alice.bsky.social"
+   * @param {string} password an app password
+   * @returns {Promise<void>}
    */
   async loginPassword(handle, password) {
-    // Based on https://github.com/bluesky-social/atproto/tree/main/packages/lex/lex#client-api
     try {
-      this.#session = await PasswordSession.login({
-        service: "https://bsky.social", //TODO: If we use a custom PDS, change this.
+      const session = await this.#dependencies.passwordSessionApi.login({
+        service: this.#dependencies.passwordService,
         identifier: handle,
-        password: password,
-        onUpdated: (data) => {
-          // Persist session for later restoration
-          localStorage.setItem("session", JSON.stringify(data));
-        },
-        onDeleted: () => {
-          localStorage.removeItem("session");
-        },
+        password,
+        ...this.#passwordSessionCallbacks(),
       });
-
-      this.#client = new Client(this.#session);
-
-      this.onSuccessfulLogin();
+      this.#adoptSession(session);
     } catch (error) {
-      if (error instanceof XrpcAuthenticationError) {
-        this.onInvalidUserInfo();
-      } else {
-        console.error(error);
-      }
-
+      this.lastLoginFailure = error;
+      if (error instanceof XrpcAuthenticationError)
+        this.onInvalidUserInfo(error);
+      else console.error(error);
       this.invalidateSession();
     }
   }
 
   /**
-   * Logs the user out of their current session. Calls invalidateSession to clean up AuthProvider properties.
+   * Log out: end the session on the server (OAuth revokes its tokens), then forget it.
+   * @returns {Promise<void>}
    */
   async logout() {
-    if (this.#session) {
-      // Try password logout first, then OAuth revoke.
-      if (this.#session instanceof PasswordSession) {
-        await this.#session.logout();
-      } else if (this.#session instanceof OAuthSession) {
-        await this.#session.signOut();
-      }
-    }
+    if (this.#session instanceof OAuthSession) await this.#session.signOut();
+    else if (this.#session) await this.#session.logout?.();
     this.invalidateSession();
     this.onLogout();
   }
 
-  // Handles session invalidation, may want to add a redirect at some point
+  /** Forget the current session (e.g. after it expired or was revoked). */
   invalidateSession() {
     this.#session = null;
     this.#client = null;
   }
 
+  /** @returns {boolean} whether a session is active */
   isSessionValid() {
-    return this.#session !== null && this.#client !== null;
+    return Boolean(this.#session && this.#client);
   }
 
-  /**
-   * Use this to read and write records in the user's account (on their PDS).
-   */
+  /** @returns {object|null} the @atproto/lex Client for reading and writing records */
   get client() {
     return this.#client;
   }
-}
 
-/**
- * Constructs a Client ID for an authorization request. Client IDs must be a web URL pointing to a client metadata JSON document.
- * See https://atproto.com/specs/oauth for more information.
- * @returns A URL (string) representing the Client ID for an authorization request.
- */
-function buildClientID() {
-  if (isLocal()) {
-    return `http://localhost?${new URLSearchParams({
-      // Specifies all permissions we may need from this authorization.
-      scope: "atproto repo:app.bsky.feed.post?action=create",
-      // Redirect URI for local developement must have a 127.0.0.1 hostname, per specs
-      redirect_uri: Object.assign(new URL(window.location.origin), {
-        hostname: "127.0.0.1",
-        pathname: window.location.pathname,
-      }).href,
-    })}`;
+  /**
+   * The active OAuth session, whose fetchHandler signs requests (DPoP) and refreshes
+   * tokens itself. Null when logged out or logged in by app password.
+   * @returns {OAuthSession|null}
+   */
+  get oAuthSession() {
+    return this.#session instanceof OAuthSession ? this.#session : null;
   }
 
-  // TODO: update file, currently just an example copied from link
-  // If not in a local developement environment, point to metadata file of page host (us)
-  // Or, could even hardcode into program, per https://www.npmjs.com/package/@atproto/oauth-client-browser
-  return `https://${window.location.host}/frontend/auth/oauth-client-metadata.json`;
-}
+  /**
+   * Keep a new session and report the login.
+   * @param {object} session an OAuthSession or a PasswordSession
+   * @returns {void}
+   */
+  #adoptSession(session) {
+    this.#session = session;
+    this.#client = this.#dependencies.createClient(session);
+    this.lastLoginFailure = null;
+    this.onSuccessfulLogin();
+  }
 
-function isLocal() {
-  // Checks if current hostname is a synonym for the local host
-  // Should only ever use 127.0.0.1, but localhost is included for completeness
-  return ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  /**
+   * The saved app-password session, if any.
+   * @returns {object|null}
+   */
+  #readSavedPasswordSession() {
+    try {
+      const saved = this.#dependencies.storage?.getItem(
+        PASSWORD_SESSION_STORAGE_KEY,
+      );
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Callbacks that keep the saved app-password session in sync with the library.
+   * @returns {{onUpdated: (data: object) => void, onDeleted: () => void}}
+   */
+  #passwordSessionCallbacks() {
+    const { storage } = this.#dependencies;
+    return {
+      onUpdated: (data) =>
+        storage?.setItem(PASSWORD_SESSION_STORAGE_KEY, JSON.stringify(data)),
+      onDeleted: () => storage?.removeItem(PASSWORD_SESSION_STORAGE_KEY),
+    };
+  }
 }
 
 export { AuthProvider };

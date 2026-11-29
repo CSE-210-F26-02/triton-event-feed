@@ -80,12 +80,21 @@ CREATE TABLE IF NOT EXISTS listeners (
     record TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS listeners_did ON listeners (author_did);
-CREATE TABLE IF NOT EXISTS subscriptions (
-    subscriber_id TEXT NOT NULL,
-    event_uri TEXT NOT NULL,
-    PRIMARY KEY (subscriber_id, event_uri)
+-- Replaced by subscription_records: its rows were anonymous client ids from
+-- before subscriptions became records in each user's account (#19), which no
+-- client can use any more.
+DROP TABLE IF EXISTS subscriptions;
+-- One row per app.communitymap.subscription record (uri is the record's own
+-- AT URI); subscriber_did is the account that saved it.
+CREATE TABLE IF NOT EXISTS subscription_records (
+    uri TEXT PRIMARY KEY,
+    subscriber_did TEXT NOT NULL,
+    event_uri TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS subscriptions_event ON subscriptions (event_uri);
+CREATE INDEX IF NOT EXISTS subscription_records_event
+    ON subscription_records (event_uri);
+CREATE INDEX IF NOT EXISTS subscription_records_subscriber
+    ON subscription_records (subscriber_did);
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     subscriber_id TEXT NOT NULL,
@@ -108,7 +117,7 @@ EVENT_TABLES = (
     ("events", "uri"),
     ("event_tags", "uri"),
     ("updates", "event_uri"),
-    ("subscriptions", "event_uri"),
+    ("subscription_records", "event_uri"),
 )
 
 # ORDER BY clause and cursor column for each sort mode.
@@ -735,59 +744,72 @@ class SqliteStore:
 
     # subscriptions
 
-    def subscribe(self, subscriber_id: str, event_uri: str) -> None:
+    def save_subscription(
+        self, record_uri: str, subscriber_did: str, event_uri: str
+    ) -> None:
         """
-        Subscribe a client to an event (idempotent).
+        Remember one subscription record (create, or replace on update).
 
-        :param subscriber_id: the client's opaque id.
-        :param event_uri: the event's id (its AT URI).
+        :param record_uri: the subscription record's own AT URI.
+        :param subscriber_did: the account that saved it (the subscriber).
+        :param event_uri: the event it follows (its AT URI).
         """
         with self._transaction() as connection:
             connection.execute(
-                "INSERT OR IGNORE INTO subscriptions (subscriber_id,"
-                " event_uri) VALUES (?, ?)",
-                (subscriber_id, event_uri),
+                "INSERT OR REPLACE INTO subscription_records (uri,"
+                " subscriber_did, event_uri) VALUES (?, ?, ?)",
+                (record_uri, subscriber_did, event_uri),
             )
 
-    def unsubscribe(self, subscriber_id: str, event_uri: str) -> None:
+    def delete_subscription(self, record_uri: str) -> None:
         """
-        Unsubscribe a client from an event (idempotent).
+        Forget one subscription record (idempotent).
 
-        :param subscriber_id: the client's opaque id.
+        :param record_uri: the subscription record's own AT URI.
+        """
+        with self._transaction() as connection:
+            connection.execute(
+                "DELETE FROM subscription_records WHERE uri = ?",
+                (record_uri,),
+            )
+
+    def delete_subscriptions_to(self, event_uri: str) -> None:
+        """
+        Forget every subscription to an event (e.g. once it has ended).
+
         :param event_uri: the event's id (its AT URI).
         """
         with self._transaction() as connection:
             connection.execute(
-                "DELETE FROM subscriptions"
-                " WHERE subscriber_id = ? AND event_uri = ?",
-                (subscriber_id, event_uri),
+                "DELETE FROM subscription_records WHERE event_uri = ?",
+                (event_uri,),
             )
 
     def subscribers_of(self, event_uri: str) -> list[str]:
         """
-        Return every client subscribed to an event.
+        Return every account subscribed to an event, once each.
 
         :param event_uri: the event's id (its AT URI).
-        :returns: the subscriber ids, sorted.
+        :returns: the subscribers' DIDs, sorted.
         """
         rows = self._fetch_all(
-            "SELECT subscriber_id FROM subscriptions WHERE event_uri = ?"
-            " ORDER BY subscriber_id",
+            "SELECT DISTINCT subscriber_did FROM subscription_records"
+            " WHERE event_uri = ? ORDER BY subscriber_did",
             (event_uri,),
         )
-        return [row["subscriber_id"] for row in rows]
+        return [row["subscriber_did"] for row in rows]
 
-    def subscriptions_of(self, subscriber_id: str) -> list[str]:
+    def subscriptions_of(self, subscriber_did: str) -> list[str]:
         """
-        Return every event a client is subscribed to.
+        Return every event an account is subscribed to, once each.
 
-        :param subscriber_id: the client's opaque id.
+        :param subscriber_did: the subscriber's DID.
         :returns: the events' ids (AT URIs), sorted.
         """
         rows = self._fetch_all(
-            "SELECT event_uri FROM subscriptions WHERE subscriber_id = ?"
-            " ORDER BY event_uri",
-            (subscriber_id,),
+            "SELECT DISTINCT event_uri FROM subscription_records"
+            " WHERE subscriber_did = ? ORDER BY event_uri",
+            (subscriber_did,),
         )
         return [row["event_uri"] for row in rows]
 
@@ -820,7 +842,7 @@ class SqliteStore:
         """
         Return a client's notifications newer than since_id, oldest first.
 
-        :param subscriber_id: the client's opaque id.
+        :param subscriber_id: the subscriber's DID.
         :param since_id: the id of the last notification the client has seen.
         :returns: the notifications with an id greater than since_id.
         """

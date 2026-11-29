@@ -33,7 +33,14 @@ from pydantic.alias_generators import to_camel
 # file extension does, and Jetstream filters by these names.
 EVENT_NSID = "app.communitymap.event"
 LISTENER_NSID = "app.communitymap.listener"
+SUBSCRIPTION_NSID = "app.communitymap.subscription"
 POST_NSID = "app.bsky.feed.post"
+
+# An account's permanent id (DID), e.g. "did:plc:ab12cd". Subscriptions and
+# notifications belong to the subscriber's DID. Syntax and length limit from
+# the AT Protocol DID spec (https://atproto.com/specs/did).
+DID_PATTERN = r"^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$"
+MAX_DID_LENGTH = 2048
 
 # Field limits shared with the lexicon (lexicons/*.json).
 MAX_NAME_LENGTH = 200

@@ -1,12 +1,20 @@
 /**
  * Create / edit event form in a <dialog>, validated client-side against the event
- * record's schema (its lexicon, lexicons/app/communitymap/event.json).
+ * record's schema (its lexicon, lexicons/app/communitymap/event.json). Saving and
+ * deleting the records is done by src/eventPublisher.js; this view only collects the
+ * input, checks it and shows the outcome.
  * @module views/composeView
  */
 import { closeDialog, createElementTree, openDialog } from "../dom.js";
 import {
+  SAVE_ERROR_MESSAGES,
+  createWriteState,
+  publishEvent,
+  saveErrorMessage,
+  unpublishEvent,
+} from "../eventPublisher.js";
+import {
   buildEventRecord,
-  parseAtUri,
   validateEventRecord,
   validateHashtag,
 } from "../records.js";
@@ -257,49 +265,18 @@ export function buildForm(event) {
   );
 }
 
-/**
- * XRPC error names (XrpcError.error) meaning the user's login session is no longer
- * valid, so they must log in again before the write can succeed.
- */
-const SESSION_ERROR_NAMES = new Set([
-  "ExpiredToken",
-  "InvalidToken",
-  "AuthenticationRequired",
-]);
-
-/** The message the account writer throws when nobody is logged in (atproto.js). */
-const NOT_LOGGED_IN_MESSAGE = "Not logged in";
-
 /** Status-line texts of the compose form. */
 export const COMPOSE_MESSAGES = Object.freeze({
   loginRequired: "Log in to post events.",
-  sessionExpired: "Your session expired. Log in again, then retry.",
-  networkError: "Network error: check your connection and retry.",
+  ...SAVE_ERROR_MESSAGES,
   posting: "Posting to your Bluesky repository…",
   saving: "Saving…",
-  unknownError: "unknown error",
 });
 
 /** Submit-button labels while a write is in flight. */
 const POSTING_BUTTON_LABEL = "Posting…";
 const SAVING_BUTTON_LABEL = "Saving…";
 const RETRY_BUTTON_LABEL = "Retry";
-
-/**
- * User-facing message for a failed write to the user's account (on their PDS).
- * @param {Error & {status?: number, error?: string}} error what the writer threw
- * @returns {string}
- */
-export function saveErrorMessage(error) {
-  if (
-    error?.message === NOT_LOGGED_IN_MESSAGE ||
-    SESSION_ERROR_NAMES.has(error?.error)
-  )
-    return COMPOSE_MESSAGES.sessionExpired;
-  // fetch() rejects with a TypeError when the network is unreachable.
-  if (error instanceof TypeError) return COMPOSE_MESSAGES.networkError;
-  return `Could not save: ${error?.message || COMPOSE_MESSAGES.unknownError}`;
-}
 
 /**
  * Show a status message; errors are announced immediately (role="alert").
@@ -311,36 +288,6 @@ export function saveErrorMessage(error) {
 function setStatus(status, message, isError = false) {
   status.setAttribute("role", isError ? "alert" : "status");
   status.textContent = message;
-}
-
-/**
- * What one compose dialog has already written, so a retry never repeats a write.
- * @typedef {object} WriteState
- * @property {boolean} saving true while a submit is in flight (blocks double submits)
- * @property {{uri: string, cid?: string}|null} savedEvent the event write's result,
- *   once it reached the user's account
- * @property {boolean} listenerSaved true once the hashtag listener was saved
- */
-
-/**
- * Save the event record and its listener, skipping any write that already succeeded on
- * an earlier attempt (e.g. when only the listener failed), so a retry never creates a
- * duplicate event.
- * @param {object} writer the account writer (createEvent, updateEvent, createListener)
- * @param {object|null} event the event being edited, or null for a new one
- * @param {object} record the validated app.communitymap.event record
- * @param {string} hashtag the listener hashtag typed in the form ("" for none)
- * @param {WriteState} writeState updated in place with what has been saved
- * @returns {Promise<void>}
- */
-async function writeEventOnce(writer, event, record, hashtag, writeState) {
-  writeState.savedEvent ??= event
-    ? await writer.updateEvent(parseAtUri(event.uri).recordKey, record)
-    : await writer.createEvent(record);
-  if (hashtag.trim() && !writeState.listenerSaved) {
-    await writer.createListener(writeState.savedEvent.uri, hashtag);
-    writeState.listenerSaved = true;
-  }
 }
 
 /**
@@ -411,12 +358,7 @@ export function createComposeView({
   function open(event = null) {
     const form = buildForm(event);
     const status = form.querySelector(".form-status");
-    /** @type {WriteState} */
-    const writeState = {
-      saving: false,
-      savedEvent: null,
-      listenerSaved: false,
-    };
+    const writeState = createWriteState();
     form.addEventListener("submit", (submitEvent) => {
       submitEvent.preventDefault();
       if (writeState.saving) return;
@@ -459,7 +401,8 @@ export function createComposeView({
    * @param {HTMLFormElement} form
    * @param {object|null} event the event being edited, or null for a new one
    * @param {HTMLElement} status the form's status line
-   * @param {WriteState} writeState what this dialog has already written
+   * @param {import('../eventPublisher.js').WriteState} writeState what this dialog
+   *   has already written
    * @returns {Promise<void>}
    */
   async function submit(form, event, status, writeState) {
@@ -480,9 +423,15 @@ export function createComposeView({
     if (!writer) return setStatus(status, COMPOSE_MESSAGES.loginRequired, true);
     const restoreForm = showBusyState(form, status, Boolean(event));
     try {
-      await writeEventOnce(writer, event, record, values.hashtag, writeState);
+      const savedEvent = await publishEvent({
+        writer,
+        event,
+        record,
+        hashtag: values.hashtag,
+        writeState,
+      });
       closeDialog(dialog);
-      onSaved?.({ ...writeState.savedEvent, record, isNew: !event });
+      onSaved?.(savedEvent);
     } catch (error) {
       setStatus(status, saveErrorMessage(error), true);
       status.after(createRetryButton(form));
@@ -495,7 +444,7 @@ export function createComposeView({
     const writer = getWriter();
     if (!writer || !confirmImpl(`Delete “${event.name}”?`)) return;
     try {
-      await writer.deleteEvent(parseAtUri(event.uri).recordKey);
+      await unpublishEvent(writer, event);
       closeDialog(dialog);
       onDeleted?.(event.uri);
     } catch (error) {

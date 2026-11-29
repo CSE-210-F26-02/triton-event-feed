@@ -7,11 +7,18 @@ from __future__ import annotations
 
 import httpx
 
-from ingest.handles import (
-    HandleResolver,
-    did_document_url,
-    handle_from_did_document,
-)
+from identity.did_documents import did_document_url
+from ingest.handles import HandleResolver, handle_from_did_document
+
+
+async def every_host_is_public(url: str) -> bool:
+    """
+    Treat every host as public (the tests' fake network has no DNS).
+
+    :param url: the URL about to be fetched.
+    :returns: True.
+    """
+    return True
 
 
 def resolver(
@@ -29,6 +36,7 @@ def resolver(
     :returns: the resolver.
     """
     current_time = clock if clock is not None else [0.0]
+    resolver_options.setdefault("is_public", every_host_is_public)
     return HandleResolver(
         httpx.AsyncClient(transport=handler),
         clock=lambda: current_time[0],
@@ -152,3 +160,32 @@ async def test_cache_ttl_and_lru() -> None:
     assert len(calls) == 4
     await handle_resolver.resolve("did:plc:a")
     assert len(calls) == 5
+
+
+async def test_did_web_on_a_private_host_is_never_fetched() -> None:
+    requested: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """
+        Record any request that reaches the network.
+
+        :param request: the request the client under test sent.
+        :returns: a document (it must never be asked for).
+        """
+        requested.append(str(request.url))
+        return httpx.Response(200, json=did_document("internal.test"))
+
+    async def only_plc_is_public(url: str) -> bool:
+        """
+        Pretend every did:web host is internal.
+
+        :param url: the URL about to be fetched.
+        :returns: False.
+        """
+        return False
+
+    handle_resolver = resolver(
+        httpx.MockTransport(handle), is_public=only_plc_is_public
+    )
+    assert await handle_resolver.resolve("did:web:localhost%3A8080") is None
+    assert requested == []

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { saveErrorMessage } from "../src/eventPublisher.js";
 import {
   buildEventRecord,
   parseTags,
@@ -10,7 +11,6 @@ import {
   isoToLocalInput,
   localInputToIso,
   readForm,
-  saveErrorMessage,
   showErrors,
   validateForm,
 } from "../src/views/composeView.js";

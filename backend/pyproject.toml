@@ -6,6 +6,7 @@ readme = "README.md"
 # ci.yml, backend.yml and the Dockerfile all run Python 3.12.
 requires-python = ">=3.12"
 dependencies = [
+  "atproto==0.0.75",
   "dotenv>=0.9.9",
   "fastapi==0.163.1",
   "httpx==0.28.1",
@@ -62,11 +63,11 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 # Layout: api/ (endpoints), store/ (database), ingest/ (Jetstream, iCal),
-# notify/ (subscriber notifications), utils/ (helpers), lexicon/ (record
-# validators); main.py, config.py, models.py, expiry.py and seed.py sit in
+# notify/ (subscriber notifications), identity/ (DID documents and service
+# auth), utils/ (helpers), lexicon/ (record validators); main.py, config.py, models.py, expiry.py and seed.py sit in
 # backend/ itself.
 [tool.setuptools]
 py-modules = ["main", "config", "models", "expiry", "seed"]
 
 [tool.setuptools.packages.find]
-include = ["api*", "store*", "ingest*", "notify*", "utils*", "lexicon*"]
+include = ["api*", "store*", "ingest*", "notify*", "utils*", "lexicon*", "identity*"]

@@ -1,45 +1,60 @@
 /**
- * Application entry: wires store, API, views, writers, subscriptions and notifications.
+ * Application entry point and composition root: the only module that knows every
+ * other one. It builds the services and views, connects them, and starts the app.
+ *
+ * Everything is built in dependency order, so nothing is used before it exists:
+ *
+ * 1. services: API client, store, router, login methods, events controller;
+ * 2. the login dialog and the subscription services (which may ask for a login);
+ * 3. the views (panes, dialogs, filters, list, map, account header);
+ * 4. connections between them. Modules that react to each other's actions (the compose
+ *    form and the detail pane, a login and the subscriptions) do so through signals
+ *    (src/signal.js), subscribed here once both sides exist; the router is given its
+ *    route handler in `start(...)` only after the panes it shows are built.
+ *
+ * The logic itself lives in the modules: what to list (eventsController.js), who may
+ * write (writers.js), how to draw (appRenderer.js, routeLayout.js, views/), logins
+ * (login/), subscriptions (subscriptions.js, subscriptionController.js).
  * @module app
  */
 import { createApi } from "./api.js";
-import { createAtprotoWriter } from "./atproto.js";
+import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
 import { createDevWriter } from "./devWriter.js";
-import { createElementTree } from "./dom.js";
-import { EVENT_STATUS } from "./format.js";
-import {
-  EMPTY_FILTERS,
-  buildEventQuery,
-  filterEventsByDate,
-  sortByDistance,
-  toggleTag,
-} from "./filters.js";
+import { copyEventLink } from "./eventLinks.js";
+import { pendingEventView, upsertEvent } from "./eventList.js";
+import { createEventsController } from "./eventsController.js";
+import { EMPTY_FILTERS } from "./filters.js";
 import { createGeo } from "./geo.js";
+import {
+  SESSION_EXPIRED_MESSAGE,
+  createDefaultAuthProvider,
+  createLoginMethods,
+  reportRestoredLogins,
+  returnToRoute,
+} from "./login/loginSetup.js";
+import { mockOptions } from "./mockMode.js";
 import { createNotifications } from "./notifications.js";
-import { SUBSCRIPTIONS_ROUTE, createRouter, shareUrl } from "./router.js";
+import { createRouteLayout } from "./routeLayout.js";
+import { createRouter } from "./router.js";
+import { notificationsTarget, requestServiceAuthToken } from "./serviceAuth.js";
+import { createSignal } from "./signal.js";
+import { configOrReport, reportStartupFailure } from "./startupProblems.js";
 import { createStore } from "./store.js";
 import { createSubscriptionController } from "./subscriptionController.js";
 import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
 import { runInBackground } from "./util.js";
+import { createAccountHeader } from "./views/accountHeader.js";
 import { createComposeView } from "./views/composeView.js";
-import { createDetailView } from "./views/detailView.js";
 import { createDateFilter } from "./views/dateFilter.js";
+import { createDetailView } from "./views/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
 import { createListView } from "./views/listView.js";
 import { createLoginView } from "./views/loginView.js";
 import { createMapView } from "./views/mapView.js";
 import { createSubscriptionsView } from "./views/subscriptionsView.js";
-
-const findElement = (selector) => document.querySelector(selector);
-
-/** `.events-layout[data-view]` per route view (CSS uses it for the mobile layout). */
-const LAYOUT_VIEW = Object.freeze({
-  list: "map",
-  event: "detail",
-  subscriptions: "subscriptions",
-});
+import { createWriters } from "./writers.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
@@ -50,245 +65,188 @@ const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
  */
 const INDEXER_RECONCILE_DELAY_MS = 1500;
 
-/** Toasts after the compose form saved an event. */
+/** Toasts after the compose form saved or deleted an event. */
 const EVENT_POSTED_MESSAGE = "Event posted.";
 const EVENT_SAVED_MESSAGE = "Event saved.";
+const EVENT_DELETED_MESSAGE = "Event deleted.";
+
+/** The service worker that makes the app work offline (emitted by the build). */
+const SERVICE_WORKER_URL = "./sw.js";
+
+/** The element whose presence means "this is the app page": start automatically. */
+const APP_ROOT_SELECTOR = "#list";
 
 /**
- * Read a config (from frontend/.env via import.meta.env). When it is invalid, show what
- * is wrong on the page instead of starting a half-working app.
- * @template T
- * @param {() => T} read e.g. () => loadConfig(import.meta.env)
- * @returns {T|null}
+ * Find one element of the app page.
+ * @param {string} selector - a CSS selector, e.g. "#panel-detail"
+ * @returns {Element|null} - the first match
  */
-function configOrReport(read) {
-  try {
-    return read();
-  } catch (error) {
-    console.error(error);
-    const problems = error.problems ?? [String(error.message ?? error)];
-    findElement("#list")?.replaceChildren(
-      createElementTree(
-        "div",
-        { class: "notice notice--error", role: "alert" },
-        createElementTree("p", null, "The app is not configured correctly:"),
-        createElementTree(
-          "ul",
-          null,
-          problems.map((problem) => createElementTree("li", null, problem)),
-        ),
-        createElementTree("p", null, "See frontend/.env.example."),
-      ),
-    );
-    findElement("#list")?.setAttribute("aria-busy", "false");
-    return null;
-  }
-}
+const findElement = (selector) => document.querySelector(selector);
 
 /**
- * Start the app. Configuration (API location, AT Protocol services, map, and the
- * ?mock demo tokens) comes from frontend/.env via import.meta.env; see src/config.js
- * and frontend/.env.example.
- * @param {{config?: import('./config.js').AppConfig,
- *   mockConfig?: import('./config.js').MockConfig}} [opts] tests pass configs
+ * The store's starting state.
+ * @returns {object} - nothing loaded yet, every filter at its default
  */
-export async function start({ config, mockConfig } = {}) {
-  const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
-  if (!appConfig) return;
-  const mockSetup = await mockOptions(
-    () => mockConfig ?? loadMockConfig(import.meta.env),
-  );
-  if (!mockSetup) return;
+const initialState = () => ({
+  config: null,
+  filters: { ...EMPTY_FILTERS },
+  events: [],
+  cursor: null,
+  loading: false,
+  stale: false,
+  savedAt: null,
+  error: null,
+  tags: [],
+  groups: [],
+  subscribed: new Set(),
+  locating: false,
+  dateFilter: null,
+});
+
+/**
+ * @typedef {object} AppSignals
+ * @property {import('./signal.js').Signal<{loggedIn: boolean}>} session - a login,
+ *   logout or expired session
+ * @property {import('./signal.js').Signal<object>} notificationReceived - a live
+ *   notification about a subscribed event
+ * @property {import('./signal.js').Signal<object>} eventSaved - the compose form saved
+ *   an event: {uri, cid, record, isNew}
+ * @property {import('./signal.js').Signal<string>} eventDeleted - the compose form
+ *   deleted the event with this AT URI
+ */
+
+/**
+ * Build the services every view depends on.
+ * @param {{appConfig: import('./config.js').AppConfig,
+ *   mockSetup: import('./mockMode.js').MockSetup,
+ *   createAuthProvider: (appConfig: object) => (object|null)}} setup - the config, the
+ *   ?mock overrides and the OAuth factory
+ * @returns {object} - api, toast, geo, store, router, signals, loginMethods, writers,
+ *   events and appConfig
+ */
+function createServices({ appConfig, mockSetup, createAuthProvider }) {
   const api = createApi({ baseUrl: appConfig.apiBaseUrl, ...mockSetup.api });
   const toast = createToaster(findElement("#toasts"));
   const geo = createGeo();
-  const atproto = createAtprotoWriter({
-    ...appConfig.atproto,
-    ...mockSetup.atproto,
-  });
-  let devWriter = null;
-  const store = createStore({
-    config: null,
-    filters: { ...EMPTY_FILTERS },
-    events: [],
-    cursor: null,
-    loading: false,
-    stale: false,
-    savedAt: null,
-    error: null,
-    tags: [],
-    groups: [],
-    subscribed: new Set(),
-    locating: false,
-    dateFilter: null,
-  });
-
-  const writer = () => (atproto.loggedIn ? atproto : devWriter);
-  const canEdit = (event) =>
-    Boolean(writer()) &&
-    event.authorDid === writer().did &&
-    event.source !== "ical";
-
-  // --- data loading ---
-  let latestLoadSequence = 0;
-  async function loadEvents({ append = false } = {}) {
-    const thisLoadSequence = ++latestLoadSequence;
-    const { filters, cursor, events } = store.get();
-    store.set({ loading: true, error: null });
-    try {
-      let nextCursor = append ? cursor : null;
-      let merged = append ? events : [];
-      let anyStale = false;
-      let savedAt = null;
-      const seenCursors = new Set();
-      do {
-        const response = await api.listEvents(
-          buildEventQuery(filters, { cursor: nextCursor }),
-        );
-        if (thisLoadSequence !== latestLoadSequence) return;
-        merged = dedupe([...merged, ...response.data.events]);
-        nextCursor = response.data.cursor ?? null;
-        anyStale ||= response.stale;
-        savedAt = response.savedAt ?? savedAt;
-        if (!store.get().dateFilter || !nextCursor) break;
-        if (seenCursors.has(nextCursor))
-          throw new Error("Repeated event cursor");
-        seenCursors.add(nextCursor);
-      } while (nextCursor);
-      store.set({
-        events: append ? merged : keepPending(merged, store.get().events),
-        cursor: nextCursor,
-        stale: anyStale,
-        savedAt,
-        loading: false,
-      });
-    } catch (error) {
-      if (thisLoadSequence !== latestLoadSequence) return;
-      store.set({
-        loading: false,
-        error: error.offline
-          ? "You're offline and no saved events are available yet."
-          : "Could not load events. Please try again.",
-      });
-    }
-  }
-
-  async function loadFacets() {
-    const [tags, groups] = await Promise.allSettled([api.tags(), api.groups()]);
-    store.set({
-      tags: tags.status === "fulfilled" ? tags.value.data : [],
-      groups: groups.status === "fulfilled" ? groups.value.data : [],
-    });
-  }
-
-  // --- filters ---
-  async function changeFilters(patch) {
-    const filters = { ...store.get().filters, ...patch };
-    if (patch.nearMe && !geo.position) {
-      store.set({ locating: true });
-      try {
-        await geo.request();
-      } catch (error) {
-        toast(error.message, { kind: "error" });
-        filters.nearMe = false;
-      }
-      store.set({ locating: false });
-    }
-    if (!filters.nearMe) geo.clear();
-    store.set({ filters });
-    const refetch = ["tags", "group", "searchText", "sort"].some(
-      (filterKey) => filterKey in patch,
-    );
-    if (refetch) runInBackground(loadEvents(), "Reloading events");
-  }
-
-  const visibleEvents = () => {
-    const { events, filters, dateFilter } = store.get();
-    const matching = filterEventsByDate(events, dateFilter);
-    return filters.nearMe && geo.position
-      ? sortByDistance(matching, geo.position)
-      : matching;
+  const store = createStore(initialState());
+  /** @type {AppSignals} */
+  const signals = {
+    session: createSignal(),
+    notificationReceived: createSignal(),
+    eventSaved: createSignal(),
+    eventDeleted: createSignal(),
   };
+  const loginMethods = createLoginMethods({
+    appConfig,
+    mockSetup,
+    createAuthProvider,
+    onSessionExpired: () => {
+      toast(SESSION_EXPIRED_MESSAGE, { kind: "error" });
+      runInBackground(signals.session.emit({ loggedIn: false }), "Logging out");
+    },
+  });
+  const writers = createWriters({ getAccount: () => loginMethods.active });
+  const events = createEventsController({ api, store, geo, toast });
+  const router = createRouter();
+  return {
+    appConfig,
+    api,
+    toast,
+    geo,
+    store,
+    router,
+    signals,
+    loginMethods,
+    writers,
+    events,
+  };
+}
 
-  // --- views ---
-  const findEvent = (uri) =>
-    store.get().events.find((event) => event.uri === uri) ?? null;
+/**
+ * Build the subscription services (#19): the user's subscriptions are records in their
+ * own account (on their PDS), and live notifications arrive from our backend.
+ * @param {object} services - from createServices
+ * @param {{open(request?: object): void}} login - the login dialog
+ * @returns {{notifications: object, subscriptions: object, subscribing: object}} - the
+ *   notification client, the subscription records, and the Subscribe button logic
+ */
+function createSubscriptionServices(services, login) {
+  const { api, toast, store, router, signals, loginMethods, writers } =
+    services;
   const notifications = createNotifications({
     api,
     toast,
-    onNotification: (notification) => applyNotification(notification),
+    // Proof for the backend that this browser is the subscriber: a token from the
+    // logged-in account's own PDS, and only ever for that account's own DID.
+    getAuthToken: (subscriberDid) =>
+      loginMethods.active?.did === subscriberDid
+        ? requestServiceAuthToken(
+            loginMethods.active,
+            notificationsTarget(store.get().config),
+          )
+        : Promise.resolve(null),
+    onNotification: (notification) =>
+      runInBackground(
+        signals.notificationReceived.emit(notification),
+        "Applying a notification",
+      ),
   });
-  // #19: subscriptions are records in the logged-in user's own account, on their PDS
-  // (demo mode has no account, so no subscriptions).
   const subscriptions = createSubscriptions({
-    getRepo: () => (atproto.loggedIn ? atproto : null),
+    getRepo: writers.accountWriter,
     onChange: (subscribed) => {
       store.set({ subscribed });
-      notifications.watch(subscribed.size ? atproto.did : null);
+      notifications.watch(subscribed.size ? loginMethods.active?.did : null);
     },
   });
   const subscribing = createSubscriptionController({
     subscriptions,
     notifications,
     toast,
-    isLoggedIn: () => atproto.loggedIn,
+    isLoggedIn: () => Boolean(loginMethods.active),
     requestLogin: (request) => login.open(request),
     openEvent: (uri) => router.openEvent(uri),
+  });
+  return { notifications, subscriptions, subscribing };
+}
+
+/**
+ * Build the event panes and dialogs: compose form, detail pane, My subscriptions.
+ * @param {object} services - from createServices
+ * @param {{subscribing: object}} subscriptionServices - for the Subscribe buttons
+ * @param {{open(request?: object): void}} login - the login dialog
+ * @returns {{compose: object, detail: object, subscriptionsPage: object}} - the views
+ */
+function createPanes(services, { subscribing }, login) {
+  const { api, appConfig, geo, toast, store, router, signals } = services;
+  const { writers, events } = services;
+  const compose = createComposeView({
+    getWriter: writers.current,
+    geo,
+    toast,
+    onSaved: (savedEvent) =>
+      runInBackground(signals.eventSaved.emit(savedEvent), "Showing the event"),
+    onDeleted: (uri) =>
+      runInBackground(signals.eventDeleted.emit(uri), "Removing the event"),
   });
   const detail = createDetailView(findElement("#panel-detail"), {
     api,
     mapConfig: appConfig.map,
-    findEvent,
-    canEdit,
+    findEvent: events.findEvent,
+    canEdit: writers.canEdit,
     isSubscribed: (uri) => store.get().subscribed.has(uri),
     onToggleSubscribe: (event) => subscribing.toggle(event),
     onEdit: (event) => compose.open(event),
     onDelete: (event) => compose.remove(event),
     onClose: () => router.home(),
-    onCopyLink: (uri) => copyEventLink(uri),
-  });
-  const router = createRouter({ onChange: applyRoute });
-  const compose = createComposeView({
-    getWriter: writer,
-    geo,
-    toast,
-    onSaved: (savedEvent) => {
-      // Optimistic UI (#8): the event is already in the host's account, so list and
-      // open it now; the reload below swaps in the AppView's copy once it is indexed.
-      const pendingEvent = pendingEventView(
-        savedEvent,
-        writer(),
-        Date.now(),
-        findEvent(savedEvent.uri),
-      );
-      store.set({ events: upsertEvent(store.get().events, pendingEvent) });
-      toast(savedEvent.isNew ? EVENT_POSTED_MESSAGE : EVENT_SAVED_MESSAGE);
-      router.openEvent(pendingEvent.uri);
-      setTimeout(() => {
-        runInBackground(loadEvents(), "Reloading events");
-        runInBackground(loadFacets(), "Reloading tags and groups");
-        if (detail.currentUri)
-          runInBackground(
-            detail.open(detail.currentUri),
-            "Refreshing the event",
-          );
-      }, INDEXER_RECONCILE_DELAY_MS);
-    },
-    onDeleted: (uri) => {
-      toast("Event deleted.");
-      store.set({
-        events: store.get().events.filter((event) => event.uri !== uri),
-      });
-      if (detail.currentUri === uri) router.home();
-    },
+    onCopyLink: (uri) => copyEventLink(uri, { toast }),
   });
   const subscriptionsPage = createSubscriptionsView(
     findElement("#panel-subscriptions"),
     {
       api,
-      findEvent,
+      findEvent: events.findEvent,
       getSubscribed: () => store.get().subscribed,
-      isLoggedIn: () => atproto.loggedIn,
+      isLoggedIn: () => Boolean(services.loginMethods.active),
       onLogin: () => login.open({ reason: LOGIN_FOR_SUBSCRIPTIONS_REASON }),
       onClose: () => router.home(),
       onOpen: (uri) => router.openEvent(uri),
@@ -296,377 +254,232 @@ export async function start({ config, mockConfig } = {}) {
       onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
     },
   );
-  const login = createLoginView({
-    login: (id, password) => atproto.login(id, password),
-    onLoggedIn: async () => {
-      renderAccount();
-      await subscribing.reload();
-    },
-  });
+  return { compose, detail, subscriptionsPage };
+}
+
+/**
+ * Build the list-side views: filter bar, date filter, event list and map.
+ * @param {object} services - from createServices
+ * @returns {{filterBar: object, datePicker: object, listView: object, map: object}} -
+ *   the views
+ */
+function createListViews({ appConfig, geo, store, router, events }) {
   const filterBar = createFilterBar(findElement("#filters"), {
-    onChange: changeFilters,
+    onChange: events.changeFilters,
     geoSupported: geo.supported,
   });
   const datePicker = createDateFilter(findElement("#event-date-filter"), {
     onChange: (dateFilter) => {
       store.set({ dateFilter });
-      runInBackground(loadEvents(), "Reloading events");
+      runInBackground(events.loadEvents(), "Reloading events");
     },
   });
   const listView = createListView(findElement("#list"), {
-    onLoadMore: () => loadEvents({ append: true }),
+    onLoadMore: () => events.loadEvents({ append: true }),
   });
   const map = createMapView(findElement("#map"), {
     config: appConfig.map,
     onOpen: (uri) => router.openEvent(uri),
   });
+  return { filterBar, datePicker, listView, map };
+}
 
-  /**
-   * Fill the map column for the route: the map (list route), the event detail pane, or
-   * My subscriptions. Only one of the three panes is visible at a time.
-   * @param {import('./router.js').Route} route
-   */
-  function applyRoute(route) {
-    const view = LAYOUT_VIEW[route.view] ? route.view : "list";
-    findElement(".events-layout").dataset.view = LAYOUT_VIEW[view];
-    findElement("#panel-map").hidden = view !== "list";
-    findElement("#panel-detail").hidden = view !== "event";
-    findElement("#panel-subscriptions").hidden = view !== "subscriptions";
-    if (view === "event")
-      runInBackground(detail.open(route.uri), "Opening the event");
-    else detail.close();
-    if (view === "subscriptions")
-      runInBackground(subscriptionsPage.open(), "Opening My subscriptions");
-    else subscriptionsPage.close();
-    // The map was hidden; re-show so Leaflet re-measures its container.
-    if (view === "list") render();
-  }
+/**
+ * Build the account header (who is logged in, Log in / Log out, New event).
+ * @param {object} services - from createServices
+ * @param {{open(request?: object): void}} login - the login dialog
+ * @param {{open(event?: object|null): void}} compose - the compose form
+ * @returns {{render(): void}} - the header view
+ */
+function createHeader(
+  { loginMethods, writers, router, signals },
+  login,
+  compose,
+) {
+  return createAccountHeader(findElement("#account"), {
+    getState: () => ({
+      account: loginMethods.active,
+      isDemoMode: writers.isDemoMode,
+      canPost: Boolean(writers.current()),
+    }),
+    onLogin: () => login.open(),
+    onLogout: async () => {
+      await loginMethods.active?.logout();
+      await signals.session.emit({ loggedIn: false });
+    },
+    onCompose: () => compose.open(),
+    onOpenSubscriptions: () => router.openSubscriptions(),
+  });
+}
 
-  /**
-   * Copy an event's shareable URL to the clipboard.
-   * @param {string} uri
-   */
-  async function copyEventLink(uri) {
-    try {
-      await navigator.clipboard.writeText(shareUrl(uri));
-      toast("Link copied.");
-    } catch {
-      toast("Could not copy — use the address bar link instead.", {
-        kind: "error",
-      });
-    }
-  }
+/**
+ * Show a just-saved event right away (optimistic UI, #8): it is already in the host's
+ * account, so list and open it now; a reload after INDEXER_RECONCILE_DELAY_MS swaps in
+ * the AppView's copy once Jetstream has delivered it.
+ * @param {{uri: string, cid?: string, record: object, isNew: boolean}} savedEvent -
+ *   what the compose form wrote
+ * @param {{services: object, detail: object}} app - the services and the detail pane
+ * @returns {void}
+ */
+function showSavedEvent(savedEvent, { services, detail }) {
+  const { store, toast, router, writers, events } = services;
+  const pendingEvent = pendingEventView(
+    savedEvent,
+    writers.current(),
+    Date.now(),
+    events.findEvent(savedEvent.uri),
+  );
+  store.set({ events: upsertEvent(store.get().events, pendingEvent) });
+  toast(savedEvent.isNew ? EVENT_POSTED_MESSAGE : EVENT_SAVED_MESSAGE);
+  router.openEvent(pendingEvent.uri);
+  setTimeout(() => {
+    runInBackground(events.loadEvents(), "Reloading events");
+    runInBackground(events.loadFacets(), "Reloading tags and groups");
+    if (detail.currentUri)
+      runInBackground(detail.open(detail.currentUri), "Refreshing the event");
+  }, INDEXER_RECONCILE_DELAY_MS);
+}
 
-  async function applyNotification(notification) {
-    const { events } = store.get();
+/**
+ * Subscribe each module to the signals it reacts to, and redraw on every state change.
+ * @param {{services: object, subscriptionServices: object, detail: object,
+ *   header: {render(): void}, render: () => void}} app - everything built so far
+ * @returns {void}
+ */
+function connectSignals(app) {
+  const { services, subscriptionServices, detail, header, render } = app;
+  const { signals, store, toast, router, events } = services;
+  signals.session.subscribe(({ loggedIn }) => {
+    if (!loggedIn) subscriptionServices.subscriptions.clear();
+    header.render();
+    render(); // edit rights may have changed
+    if (loggedIn) return subscriptionServices.subscribing.reload();
+  });
+  signals.notificationReceived.subscribe((notification) => {
     if (detail.currentUri === notification.eventUri)
       runInBackground(
         detail.open(notification.eventUri),
         "Refreshing the updated event",
       );
-    if (notification.kind === "deleted" || notification.kind === "expired") {
-      store.set({
-        events: events.filter((event) => event.uri !== notification.eventUri),
-      });
-    } else if (
-      notification.kind === "updated" &&
-      events.some((event) => event.uri === notification.eventUri)
-    ) {
-      try {
-        const { data: updatedEvent } = await api.getEvent(
-          notification.eventUri,
-        );
-        store.set({
-          events: store
-            .get()
-            .events.map((event) =>
-              event.uri === updatedEvent.uri ? updatedEvent : event,
-            ),
-        });
-      } catch {
-        /* keep old copy */
-      }
-    }
-  }
-
-  function render() {
-    const state = store.get();
-    filterBar.render(state.filters, {
-      tags: state.tags,
-      groups: state.groups,
-      nearMeBusy: state.locating,
-    });
-    datePicker.render(state.dateFilter);
-    const shown = visibleEvents();
-    listView.render({
-      events: shown,
-      hasMore: Boolean(state.cursor),
-      loading: state.loading,
-      stale: state.stale,
-      savedAt: state.savedAt,
-      error: state.error,
-      activeTags: state.filters.tags,
-      subscribed: state.subscribed,
-      onOpen: (uri) => router.openEvent(uri),
-      onTagClick: (tag) =>
-        changeFilters({ tags: toggleTag(store.get().filters.tags, tag) }),
-      onToggleSubscribe: (event) => subscribing.toggle(event),
-      sort: state.filters.sort,
-    });
-    runInBackground(map.show(shown), "Showing events on the map");
-    detail.refreshActions();
-    runInBackground(subscriptionsPage.refresh(), "Refreshing My subscriptions");
-  }
-
-  function renderAccount() {
-    const root = findElement("#account");
-    const canPost = Boolean(writer());
-    const accountItems = [];
-    if (atproto.loggedIn) {
-      accountItems.push(
-        createElementTree("span", { class: "muted" }, `@${atproto.handle}`),
-        renderMySubscriptionsLink(),
-        createElementTree(
-          "button",
-          {
-            type: "button",
-            class: "btn",
-            onclick: async () => {
-              await atproto.logout();
-              subscriptions.clear();
-              renderAccount();
-            },
-          },
-          "Log out",
-        ),
-      );
-    } else {
-      if (devWriter)
-        accountItems.push(
-          createElementTree(
-            "span",
-            { class: "badge", title: "Posts go to the local dev index only" },
-            "Demo mode",
-          ),
-        );
-      accountItems.push(
-        createElementTree(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--gold",
-            onclick: () => login.open(),
-          },
-          "Log in",
-        ),
-      );
-    }
-    if (canPost)
-      accountItems.push(
-        createElementTree(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--primary",
-            onclick: () => compose.open(),
-          },
-          "New event",
-        ),
-      );
-    root.replaceChildren(...accountItems);
-    render(); // edit rights may have changed
-  }
-
+    return events.applyNotification(notification);
+  });
+  signals.eventSaved.subscribe((savedEvent) => showSavedEvent(savedEvent, app));
+  signals.eventDeleted.subscribe((uri) => {
+    toast(EVENT_DELETED_MESSAGE);
+    events.removeEvent(uri);
+    if (detail.currentUri === uri) router.home();
+  });
   store.subscribe(() => render());
   window.addEventListener("online", () => {
     if (store.get().stale || store.get().error)
-      runInBackground(loadEvents(), "Reloading events");
-    notifications.reconnectNow();
+      runInBackground(events.loadEvents(), "Reloading events");
+    subscriptionServices.notifications.reconnectNow();
   });
+}
 
+/**
+ * Turn demo posting on when the backend runs in dev mode (best-effort: offline with
+ * nothing cached, the app stays read-only).
+ * @param {object} services - from createServices
+ * @returns {Promise<void>} - resolves once the server config was read (or not)
+ */
+async function loadServerConfig({ api, store, writers }) {
   try {
     const { data: serverConfig } = await api.config();
     store.set({ config: serverConfig });
-    if (serverConfig?.devMode) devWriter = createDevWriter({ api });
+    if (serverConfig?.devMode) writers.enableDemoMode(createDevWriter({ api }));
   } catch {
     /* offline with nothing cached: read-only */
   }
-  renderAccount();
-  router.start();
-  runInBackground(loadFacets(), "Loading tags and groups");
-  runInBackground(loadEvents(), "Loading events");
-  runInBackground(subscribing.reload(), "Loading subscriptions");
+}
+
+/**
+ * Restore logins, show the first route, and load the data.
+ * @param {{services: object, subscriptionServices: object, header: {render(): void},
+ *   render: () => void, routeLayout: {apply(route: object): void}}} app - the app
+ * @returns {Promise<void>} - resolves once the app is showing its first route
+ */
+async function runStartup(app) {
+  const { services, subscriptionServices, header, render, routeLayout } = app;
+  const { loginMethods, toast, router, events } = services;
+  await loadServerConfig(services);
+  returnToRoute(reportRestoredLogins(await loginMethods.restoreAll(), toast));
+  header.render();
+  render();
+  router.start(routeLayout.apply);
+  runInBackground(events.loadFacets(), "Loading tags and groups");
+  runInBackground(events.loadEvents(), "Loading events");
+  runInBackground(
+    subscriptionServices.subscribing.reload(),
+    "Loading subscriptions",
+  );
   registerServiceWorker();
 }
 
 /**
- * STUB / DEV ONLY: with `?mock` in the page URL, answer /api/* from in-browser mock data
- * (src/stubs/mockApi.js) and the AT Protocol calls from a fake PDS (src/stubs/mockPds.js),
- * so the UI, including login and subscriptions, can be previewed (and e2e-tested) without
- * the backend or a Bluesky account. Remove with the stubs.
- * The mock config (fake token prefixes) is only read in mock mode.
- * @param {() => import('./config.js').MockConfig} readMockConfig
- * @returns {Promise<{api: {fetchImpl?: typeof fetch, cache?: object},
- *   atproto: {fetchImpl?: typeof fetch}}|null>} extra createApi / createAtprotoWriter
- *   options; null when the mock config is invalid (the problem is shown on the page)
+ * Build every view and connect it to the services.
+ * @param {object} services - from createServices
+ * @returns {object} - everything runStartup needs
  */
-async function mockOptions(readMockConfig) {
-  if (!new URLSearchParams(globalThis.location?.search).has("mock"))
-    return { api: {}, atproto: {} };
-  const mockConfig = configOrReport(readMockConfig);
-  if (!mockConfig) return null;
-  const [{ createMockFetch }, { createMockPdsFetch }] = await Promise.all([
-    import("./stubs/mockApi.js"),
-    import("./stubs/mockPds.js"),
-  ]);
-  const noCache = { get: () => null, set: () => {} }; // never mix mock data into the real cache
-  return {
-    api: { fetchImpl: createMockFetch(), cache: noCache },
-    atproto: {
-      fetchImpl: createMockPdsFetch({ tokens: mockConfig.tokenPrefixes }),
-    },
-  };
+function buildApp(services) {
+  const login = createLoginView({
+    methods: services.loginMethods.all,
+    onLoggedIn: () => services.signals.session.emit({ loggedIn: true }),
+  });
+  const subscriptionServices = createSubscriptionServices(services, login);
+  const panes = createPanes(services, subscriptionServices, login);
+  const listViews = createListViews(services);
+  const header = createHeader(services, login, panes.compose);
+  const render = createAppRenderer({
+    store: services.store,
+    events: services.events,
+    views: { ...listViews, ...panes },
+    openEvent: (uri) => services.router.openEvent(uri),
+    toggleSubscribe: (event) => subscriptionServices.subscribing.toggle(event),
+  });
+  const routeLayout = createRouteLayout({
+    detail: panes.detail,
+    subscriptionsPage: panes.subscriptionsPage,
+    onListShown: render,
+  });
+  const app = { services, subscriptionServices, ...panes, header, render };
+  connectSignals(app);
+  return { ...app, routeLayout };
 }
 
 /**
- * Header link to the My subscriptions page (#19), shown while logged in.
- * @returns {HTMLElement}
+ * Start the app. Configuration (API location, AT Protocol services, map, and the
+ * ?mock demo tokens) comes from frontend/.env via import.meta.env; see src/config.js
+ * and frontend/.env.example.
+ * @param {{config?: import('./config.js').AppConfig,
+ *   mockConfig?: import('./config.js').MockConfig,
+ *   createAuthProvider?: ((appConfig: object) => (object|null))}} [options] - tests
+ *   pass configs, and an AuthProvider factory (returning null turns OAuth off)
+ * @returns {Promise<void>} - resolves once the app is running (or showed why not)
  */
-const renderMySubscriptionsLink = () =>
-  createElementTree(
-    "a",
-    {
-      href: SUBSCRIPTIONS_ROUTE,
-      class: "btn",
-      dataset: { action: "my-subscriptions" },
-    },
-    "My subscriptions",
+export async function start({
+  config,
+  mockConfig,
+  createAuthProvider = createDefaultAuthProvider,
+} = {}) {
+  const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
+  if (!appConfig) return;
+  const mockSetup = await mockOptions(
+    () => mockConfig ?? loadMockConfig(import.meta.env),
   );
-
-/**
- * How long a just-posted event stays listed while the AppView has not returned it yet.
- * Normally Jetstream delivers it within seconds; after this the local copy is dropped.
- */
-const PENDING_EVENT_LIFETIME_MS = 2 * 60 * 1000;
-
-/** `source` of events published on the AT Protocol network (vs "ical" imports). */
-const ATPROTO_EVENT_SOURCE = "atproto";
-
-/** Where the startup-failure message replaces the event list. */
-const EVENT_LIST_SELECTOR = "#list";
-
-/** Shown in place of the event list when the app fails to start. */
-const STARTUP_FAILURE_MESSAGE =
-  "Something went wrong while loading the app. Please reload the page.";
-
-/**
- * EventView for an event this browser just saved in the host's account, which the
- * AppView may not have indexed yet (Jetstream delivers it a few seconds later). It is
- * flagged `pending`, so the list keeps it (keepPending) and the detail pane explains the
- * delay instead of saying "Event not found".
- * @param {{uri: string, cid?: string, record: object}} savedEvent what the compose form
- *   wrote: the record's address (AT URI), version fingerprint (CID) and content
- * @param {{did?: string|null, handle?: string|null}|null} author the logged-in writer
- * @param {number} [nowMs] the current time in milliseconds (injected for tests)
- * @param {object|null} [previousEvent] the listed copy of an edited event; its
- *   announcements and first-indexed time are kept until the AppView's copy arrives
- * @returns {object} an EventView, plus `pending: true` and `pendingSince`
- */
-export function pendingEventView(
-  savedEvent,
-  author,
-  nowMs = Date.now(),
-  previousEvent = null,
-) {
-  const { record } = savedEvent;
-  const isLive =
-    Date.parse(record.startsAt) <= nowMs && nowMs < Date.parse(record.endsAt);
-  const nowIso = new Date(nowMs).toISOString();
-  return {
-    ...record,
-    uri: savedEvent.uri,
-    cid: savedEvent.cid ?? null,
-    authorDid: author?.did ?? null,
-    authorHandle: author?.handle ?? null,
-    source: ATPROTO_EVENT_SOURCE,
-    tags: record.tags ?? [],
-    status: isLive ? EVENT_STATUS.LIVE : EVENT_STATUS.UPCOMING,
-    indexedAt: previousEvent?.indexedAt ?? nowIso,
-    updatedAt: nowIso,
-    updates: previousEvent?.updates ?? [],
-    pending: true,
-    pendingSince: nowMs,
-  };
+  if (!mockSetup) return;
+  const services = createServices({ appConfig, mockSetup, createAuthProvider });
+  await runStartup(buildApp(services));
 }
 
 /**
- * Insert an event at the top of the list, or replace it in place if its URI is listed.
- * @param {object[]} events the listed EventViews
- * @param {object} updatedEvent the event to insert or replace
- * @returns {object[]} a new list; `events` is not changed
- */
-export function upsertEvent(events, updatedEvent) {
-  const existingIndex = events.findIndex(
-    (event) => event.uri === updatedEvent.uri,
-  );
-  if (existingIndex === -1) return [updatedEvent, ...events];
-  return events.map((event, index) =>
-    index === existingIndex ? updatedEvent : event,
-  );
-}
-
-/**
- * After a reload, keep the just-posted events the AppView has not returned yet. The
- * AppView's copy always wins, and pending copies expire after PENDING_EVENT_LIFETIME_MS.
- * @param {object[]} fetchedEvents the events the AppView just returned
- * @param {object[]} currentEvents the events listed before the reload
- * @param {number} [nowMs] the current time in milliseconds (injected for tests)
- * @returns {object[]} the pending events still waiting, then the fetched events
- */
-export function keepPending(fetchedEvents, currentEvents, nowMs = Date.now()) {
-  const fetchedUris = new Set(fetchedEvents.map((event) => event.uri));
-  const stillPending = currentEvents.filter(
-    (event) =>
-      event.pending &&
-      !fetchedUris.has(event.uri) &&
-      nowMs - event.pendingSince < PENDING_EVENT_LIFETIME_MS,
-  );
-  return [...stillPending, ...fetchedEvents];
-}
-
-/**
- * Drop repeated events (the same URI on two pages), keeping the first copy.
- * @param {object[]} events
- * @returns {object[]}
- */
-function dedupe(events) {
-  const seen = new Set();
-  return events.filter((event) => !seen.has(event.uri) && seen.add(event.uri));
-}
-
-/**
- * Last-resort handler for errors that escape `start()` (e.g. required DOM missing).
- * Logs the cause and tells the user the page needs a reload instead of failing silently.
- * @param {unknown} error the rejection reason from `start()`
- * @param {Document|null} [pageDocument=document] the document to show the message in
+ * Register the service worker for offline use (best-effort; failures are ignored).
  * @returns {void}
  */
-export function reportStartupFailure(error, pageDocument = document) {
-  console.error("Triton Event Feed failed to start:", error);
-  const list = pageDocument?.querySelector?.(EVENT_LIST_SELECTOR);
-  if (!list) return;
-  const message = pageDocument.createElement("p");
-  message.className = "notice notice--error";
-  message.setAttribute("role", "alert");
-  message.textContent = STARTUP_FAILURE_MESSAGE;
-  list.replaceChildren(message);
-}
-
-/** Register the service worker for offline use (best-effort; failures are ignored). */
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker
-    .register("./sw.js", { updateViaCache: "none" })
+    .register(SERVICE_WORKER_URL, { updateViaCache: "none" })
     .then((registration) => registration.update())
     .catch(() => {
       /* offline support is best-effort */
@@ -676,7 +489,7 @@ function registerServiceWorker() {
 if (
   typeof window !== "undefined" &&
   !globalThis.__CM_NO_AUTOSTART__ &&
-  document.querySelector("#list")
+  document.querySelector(APP_ROOT_SELECTOR)
 ) {
   start().catch((error) => reportStartupFailure(error));
 }

@@ -169,23 +169,35 @@ class EventStore(Protocol):
         """
         pass
 
-    # subscriptions (subscriber_id is an opaque client id, never a location)
+    # subscriptions: one row per app.communitymap.subscription record, which a
+    # user saves in their own account; subscriber_did is the record's author.
     @abstractmethod
-    def subscribe(self, subscriber_id: str, event_uri: str) -> None:
+    def save_subscription(
+        self, record_uri: str, subscriber_did: str, event_uri: str
+    ) -> None:
         """
-        Subscribe a client to an event (idempotent).
+        Remember one subscription record (create, or replace on update).
 
-        :param subscriber_id: the client's opaque id.
-        :param event_uri: the event's id (its AT URI).
+        :param record_uri: the subscription record's own AT URI.
+        :param subscriber_did: the account that saved it (the subscriber).
+        :param event_uri: the event it follows (its AT URI).
         """
         pass
 
     @abstractmethod
-    def unsubscribe(self, subscriber_id: str, event_uri: str) -> None:
+    def delete_subscription(self, record_uri: str) -> None:
         """
-        Unsubscribe a client from an event (idempotent).
+        Forget one subscription record (idempotent).
 
-        :param subscriber_id: the client's opaque id.
+        :param record_uri: the subscription record's own AT URI.
+        """
+        pass
+
+    @abstractmethod
+    def delete_subscriptions_to(self, event_uri: str) -> None:
+        """
+        Forget every subscription to an event (e.g. once it has ended).
+
         :param event_uri: the event's id (its AT URI).
         """
         pass
@@ -193,19 +205,19 @@ class EventStore(Protocol):
     @abstractmethod
     def subscribers_of(self, event_uri: str) -> list[str]:
         """
-        Return every client subscribed to an event.
+        Return every account subscribed to an event, once each.
 
         :param event_uri: the event's id (its AT URI).
-        :returns: the subscriber ids, sorted.
+        :returns: the subscribers' DIDs, sorted.
         """
         pass
 
     @abstractmethod
-    def subscriptions_of(self, subscriber_id: str) -> list[str]:
+    def subscriptions_of(self, subscriber_did: str) -> list[str]:
         """
-        Return every event a client is subscribed to.
+        Return every event an account is subscribed to, once each.
 
-        :param subscriber_id: the client's opaque id.
+        :param subscriber_did: the subscriber's DID.
         :returns: the events' ids (AT URIs), sorted.
         """
         pass
@@ -228,7 +240,7 @@ class EventStore(Protocol):
         """
         Return a client's notifications newer than since_id, oldest first.
 
-        :param subscriber_id: the client's opaque id.
+        :param subscriber_id: the subscriber's DID.
         :param since_id: the id of the last notification the client has seen.
         :returns: the notifications with an id greater than since_id.
         """

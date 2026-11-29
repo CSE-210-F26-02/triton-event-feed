@@ -5,9 +5,6 @@
  * The subscribed URIs come from the subscription records in the user's own account
  * (subscriptions.js). Each event is taken
  * from the feed when it is already loaded, otherwise fetched with GET /api/event.
- * STUB(#5): the backend does not serve /api/event yet, so against the real backend only
- * events present in the feed resolve; the rest are listed as unavailable (still with an
- * Unsubscribe button). With ?mock every event resolves.
  *
  * Ended events are left out (the page lists upcoming events). Events that no longer
  * exist or failed to load are listed separately so the user can still unsubscribe.

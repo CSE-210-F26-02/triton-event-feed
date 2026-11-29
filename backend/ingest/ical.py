@@ -16,7 +16,7 @@ from icalendar import Calendar, Event
 from pydantic import ValidationError
 
 from config import Settings
-from ingest.processor import index_event, utcnow
+from ingest.indexing import index_event
 from models import (
     MAX_DESCRIPTION_LENGTH,
     MAX_NAME_LENGTH,
@@ -27,6 +27,7 @@ from models import (
 )
 from notify.base import Notifier
 from store.base import EventStore
+from utils.clock import utcnow
 
 logger = logging.getLogger(__name__)
 

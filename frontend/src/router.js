@@ -87,16 +87,17 @@ export function shareUrl(eventUri, location = globalThis.location) {
 }
 
 /**
- * Create the router. Calls `onChange(route)` on start and on every route change.
- * @param {{onChange: (route: Route) => void, win?: Window}} dependencies
- * @returns {{start(): void, openEvent(uri: string): void, openSubscriptions(): void,
- *   home(): void, current(): Route}}
+ * Create the router. Navigation works at once; route changes are only reported after
+ * `start(onChange)`, which calls `onChange(route)` for the current route and on every
+ * change. Starting separately lets the views that navigate (e.g. "open this event") be
+ * created before the function that shows a route, which needs those views.
+ * @param {{win?: Window}} [dependencies] - the browser window (injected for tests)
+ * @returns {{start(onChange: (route: Route) => void): void, openEvent(uri: string): void,
+ *   openSubscriptions(): void, home(): void, current(): Route}} - the router
  */
-export function createRouter({
-  onChange,
-  win: browserWindow = globalThis.window,
-}) {
+export function createRouter({ win: browserWindow = globalThis.window } = {}) {
   let route = { view: "list" };
+  let onChange = () => {};
 
   /** Re-read the hash; non-route hashes keep the current route. */
   const sync = () => {
@@ -107,7 +108,10 @@ export function createRouter({
   };
 
   return {
-    start() {
+    start(routeChanged) {
+      if (typeof routeChanged !== "function")
+        throw new TypeError("router.start needs an onChange function");
+      onChange = routeChanged;
       browserWindow.addEventListener("hashchange", sync);
       sync();
     },

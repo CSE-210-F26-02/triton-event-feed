@@ -13,31 +13,38 @@ decides what it means for Triton Event Feed:
     event in our searchable index and tell its subscribers what changed;
   * a listener record (app.communitymap.listener): remember that a host wants
     their Bluesky posts with a hashtag shown on their event;
+  * a subscription record (app.communitymap.subscription): remember that the
+    account that saved it (its DID) wants notifications about an event;
   * a Bluesky post (app.bsky.feed.post) from such a host: attach it to the
     event as an announcement.
 
 Network-free: everything external (store, notifier, handle lookup, clock) is
-injected, so tests can drive it with plain dictionaries.
+injected, so tests can drive it with plain dictionaries. The pieces it builds
+on live in their own modules: ingest/commit.py (parsing a commit),
+ingest/indexing.py (saving an event and announcing its changes) and
+ingest/hashtags.py (reading a post's hashtags).
 """
 
 from __future__ import annotations
 
 import inspect
 import logging
-import re
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from ingest.commit import Commit, parse_commit
+from ingest.hashtags import extract_hashtags
+from ingest.indexing import index_event
+from lexicon.subscription import validate_subscription
 from models import (
     EVENT_NSID,
-    HASHTAG_PREFIX,
     LISTENER_NSID,
     POST_NSID,
+    SUBSCRIPTION_NSID,
     EventRecord,
     EventUpdate,
     IndexedEvent,
@@ -45,17 +52,12 @@ from models import (
     ListenerRecord,
 )
 from notify.base import Notifier
-from store.base import EventStore, UpsertResult
+from store.base import EventStore
+from utils.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
-TAG_FACET = "app.bsky.richtext.facet#tag"
-_HASHTAG = re.compile(r"(?<![\w#])#([^\s#]+)")
-_TRAILING_PUNCTUATION = ".,;:!?)]}\"'"
-_TIME_FORMAT = "%a %b %d %H:%M UTC"
-_NO_VALUE = "none"
 _MAX_LOGGED_ERRORS = 3
-_DIFF_SEPARATOR = "; "
 
 ListenersChanged = Callable[[list[str]], None | Awaitable[None]]
 
@@ -80,299 +82,14 @@ class HandleLookup(Protocol):
         pass
 
 
-def utcnow() -> datetime:
-    """
-    Return the current time in UTC (the default injectable clock).
-
-    :returns: an aware datetime in UTC.
-    """
-    return datetime.now(UTC)
-
-
-@dataclass(frozen=True)
-class Commit:
-    """
-    One change to one record in one user's account.
-
-    :ivar did: the permanent id of the account that made the change (the
-        record's author), e.g. "did:plc:ab12cd".
-    :ivar operation: "create", "update" or "delete".
-    :ivar collection: the record type (its NSID), e.g.
-        "app.communitymap.event" for an event.
-    :ivar rkey: the record key: the record's name within its collection,
-        like a file name within a folder.
-    :ivar cid: a fingerprint of this version of the record; it changes every
-        time the record is edited. None for deletes.
-    :ivar record: the record's JSON content, or None for deletes.
-    """
-
-    did: str
-    operation: str
-    collection: str
-    rkey: str
-    cid: str | None
-    record: dict[str, Any] | None
-
-    @property
-    def uri(self) -> str:
-        """
-        The record's AT URI: its unique address on the network.
-
-        It has the form at://<author DID>/<record type>/<record key>, and is
-        the id an event has everywhere in our index, API and notifications.
-
-        :returns: the AT URI.
-        """
-        return f"at://{self.did}/{self.collection}/{self.rkey}"
-
-
-def parse_commit(message: dict[str, Any]) -> Commit | None:
-    """
-    Pull the record change out of one Jetstream message.
-
-    Jetstream also sends messages that are not record changes (for example
-    "an account changed its handle"); those have a "kind" other than "commit"
-    and are ignored here.
-
-    :param message: one decoded Jetstream message (untrusted JSON).
-    :returns: The commit, or None if message is not a usable commit.
-    """
-    body = message.get("commit")
-    if message.get("kind") != "commit" or not isinstance(body, dict):
-        return None
-    did = _non_empty_text(message.get("did"))
-    operation = _non_empty_text(body.get("operation"))
-    collection = _non_empty_text(body.get("collection"))
-    rkey = _non_empty_text(body.get("rkey"))
-    if did is None or operation is None or collection is None or rkey is None:
-        return None
-    record = body.get("record")
-    return Commit(
-        did,
-        operation,
-        collection,
-        rkey,
-        _non_empty_text(body.get("cid")),
-        record if isinstance(record, dict) else None,
-    )
-
-
-def _non_empty_text(value: object) -> str | None:
-    """
-    Return value when it is a non-empty string, else None.
-
-    :param value: one field of an untrusted Jetstream message.
-    :returns: the string, or None for anything else (missing, "", 42, ...).
-    """
-    return value if isinstance(value, str) and value else None
-
-
-# ---- diffs ------------------------------------------------------------------
-
-
-def _format_time(moment: datetime) -> str:
-    """
-    Format a time for a change message.
-
-    :param moment: the time to format.
-    :returns: e.g. "Thu Nov 12 18:00 UTC".
-    """
-    return moment.astimezone(UTC).strftime(_TIME_FORMAT)
-
-
-def _format_list(items: list[str]) -> str:
-    """
-    Join items with commas, for a change message.
-
-    :param items: e.g. ["food", "free"].
-    :returns: e.g. "food, free", or "none" for an empty list.
-    """
-    return ", ".join(items) or _NO_VALUE
-
-
-def _changed(label: str, old_record: str, new_record: str) -> str:
-    """
-    Format one "Label changed: old → new" line.
-
-    :param label: what changed, e.g. "Time".
-    :param old_record: the old value, already formatted.
-    :param new_record: the new value, already formatted.
-    :returns: the line.
-    """
-    return f"{label} changed: {old_record} → {new_record}"
-
-
-def _time_changes(
-    old_record: EventRecord, new_record: EventRecord
-) -> list[str]:
-    """
-    Describe a change of start time (or, failing that, end time).
-
-    :param old_record: the event as it was stored.
-    :param new_record: the event as it is now.
-    :returns: one change line, or [] when the times are the same.
-    """
-    if old_record.starts_at != new_record.starts_at:
-        return [
-            _changed(
-                "Time",
-                _format_time(old_record.starts_at),
-                _format_time(new_record.starts_at),
-            )
-        ]
-    if old_record.ends_at != new_record.ends_at:
-        return [
-            _changed(
-                "End time",
-                _format_time(old_record.ends_at),
-                _format_time(new_record.ends_at),
-            )
-        ]
-    return []
-
-
-def _location_changes(
-    old_record: EventRecord, new_record: EventRecord
-) -> list[str]:
-    """
-    Describe a change of place name (or, failing that, any details).
-
-    :param old_record: the event as it was stored.
-    :param new_record: the event as it is now.
-    :returns: one change line, or [] when the location is the same.
-    """
-    if old_record.location.name != new_record.location.name:
-        return [
-            _changed(
-                "Location", old_record.location.name, new_record.location.name
-            )
-        ]
-    if old_record.location != new_record.location:
-        return ["Location details updated"]
-    return []
-
-
-def diff_events(old_record: EventRecord, new_record: EventRecord) -> list[str]:
-    """
-    List, in readable words, what changed between two versions of an event.
-
-    :param old_record: the event as it was stored.
-    :param new_record: the event as it is now.
-    :returns: one line per change, e.g. "Name changed: A → B"; empty when
-        nothing people can see has changed.
-    """
-    changes: list[str] = []
-    if old_record.name != new_record.name:
-        changes.append(_changed("Name", old_record.name, new_record.name))
-    changes += _time_changes(old_record, new_record)
-    changes += _location_changes(old_record, new_record)
-    if old_record.description != new_record.description:
-        changes.append("Description updated")
-    if old_record.tags != new_record.tags:
-        changes.append(
-            _changed(
-                "Tags",
-                _format_list(old_record.tags),
-                _format_list(new_record.tags),
-            )
-        )
-    if old_record.group != new_record.group:
-        changes.append(
-            _changed(
-                "Group",
-                old_record.group or _NO_VALUE,
-                new_record.group or _NO_VALUE,
-            )
-        )
-    return changes
-
-
-async def index_event(
-    store: EventStore,
-    notifier: Notifier,
-    event: IndexedEvent,
-    existing: IndexedEvent | None,
-) -> UpsertResult:
-    """
-    Upsert event and notify subscribers of meaningful changes.
-
-    :param store: the event store.
-    :param notifier: tells subscribers what changed.
-    :param event: the new version of the event.
-    :param existing: the stored version, whose indexed_at is kept, or None.
-    :returns: Whether the event was created, updated or unchanged.
-    """
-    if existing is not None:
-        event = event.model_copy(update={"indexed_at": existing.indexed_at})
-    result = store.upsert_event(event)
-    if result == "updated" and existing is not None:
-        diffs = diff_events(existing.record, event.record)
-        if diffs:
-            await notifier.publish(
-                event.uri, "updated", _DIFF_SEPARATOR.join(diffs)
-            )
-    return result
-
-
-# ---- hashtags ---------------------------------------------------------------
-
-
-def extract_hashtags(post: dict[str, Any]) -> set[str]:
-    """
-    Every hashtag in a Bluesky post, lower-cased and without the "#".
-
-    Bluesky can mark a hashtag in two ways: as "#word" in the plain text, and
-    as a "facet" (a note saying "characters 10-15 of the text are the tag
-    'word'"). Both are read, so a tag is found either way.
-
-    :param post: the post record's JSON content.
-    :returns: the hashtags found.
-    """
-    text = post.get("text")
-    tags = set()
-    if isinstance(text, str):
-        tags = {
-            match.rstrip(_TRAILING_PUNCTUATION).lower()
-            for match in _HASHTAG.findall(text)
-        }
-    tags |= _facet_tags(post.get("facets") or [])
-    tags.discard("")
-    return tags
-
-
-def _facet_tags(facets: Any) -> set[str]:
-    """
-    Lower-cased tags from a post's tag facets.
-
-    A facet marks a span of a post's text as a link, a mention or a tag; only
-    the tag features (TAG_FACET) are read.
-
-    :param facets: the post's "facets" value (untrusted; may be malformed).
-    :returns: The tags found, without a leading "#".
-    """
-    tags: set[str] = set()
-    if not isinstance(facets, list):
-        return tags
-    for facet in facets:
-        features = facet.get("features", []) if isinstance(facet, dict) else []
-        for feature in features if isinstance(features, list) else []:
-            if isinstance(feature, dict) and feature.get("$type") == TAG_FACET:
-                tag = feature.get("tag")
-                if isinstance(tag, str):
-                    tags.add(tag.lstrip(HASHTAG_PREFIX).lower())
-    return tags
-
-
-# ---- processor --------------------------------------------------------------
-
-
 class CommitProcessor:
     """
     Applies record changes from the network to our event index.
 
-    Handles three record types: events, listeners (a host's "show my posts
-    with this hashtag on my event") and Bluesky posts from those hosts.
-    Every other record type is ignored.
+    Handles four record types: events, listeners (a host's "show my posts
+    with this hashtag on my event"), subscriptions (a user's "notify me about
+    this event") and Bluesky posts from hosts with a listener. Every other
+    record type is ignored.
     """
 
     def __init__(
@@ -413,6 +130,8 @@ class CommitProcessor:
             await self._handle_event_commit(commit)
         elif commit.collection == LISTENER_NSID:
             await self._handle_listener_commit(commit)
+        elif commit.collection == SUBSCRIPTION_NSID:
+            self._handle_subscription_commit(commit)
         elif commit.collection == POST_NSID and commit.operation == "create":
             await self._handle_post_commit(commit)
 
@@ -536,6 +255,34 @@ class CommitProcessor:
             )
             return None
         return Listener(uri=commit.uri, author_did=commit.did, record=record)
+
+    # subscriptions
+
+    def _handle_subscription_commit(self, commit: Commit) -> None:
+        """
+        Store or forget a subscription record, keyed by its author's DID.
+
+        The record's author (commit.did) is the subscriber: only they can
+        write to their own account, so nobody can subscribe someone else.
+        A record that fails validation is forgotten, so an edit that breaks
+        a subscription also ends it.
+
+        :param commit: a change to an app.communitymap.subscription record.
+        """
+        if commit.operation == "delete":
+            self.store.delete_subscription(commit.uri)
+            return
+        problems = validate_subscription(commit.record)
+        if problems:
+            logger.info(
+                "skipping invalid subscription %s: %s",
+                commit.uri,
+                problems[:_MAX_LOGGED_ERRORS],
+            )
+            self.store.delete_subscription(commit.uri)
+            return
+        event_uri = (commit.record or {})["subject"]["uri"]
+        self.store.save_subscription(commit.uri, commit.did, event_uri)
 
     # posts
 

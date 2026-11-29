@@ -198,6 +198,9 @@ export function createMockFetch() {
         devMode: true,
         jetstreamEnabled: false,
         eventNsid: EVENT_NSID,
+        // Same shape as the real backend's (GET /api/config in backend/api/meta.py).
+        notificationsAudience: "did:web:localhost#triton_notifications",
+        notificationsMethod: "app.communitymap.getNotifications",
       }),
     "/api/events": () => respond({ events: events, cursor: null }),
     "/api/event": (params) => {
@@ -217,6 +220,9 @@ export function createMockFetch() {
         ),
       ),
     "/api/notifications": () => respond([]),
+    // The mock backend never streams, so any ticket will do.
+    "/api/notifications/stream-ticket": () =>
+      respond({ ticket: "mock-stream-ticket", expiresInSeconds: 30 }),
     "/api/dev/records": () => respond({ ok: true }),
   };
 

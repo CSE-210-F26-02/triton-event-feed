@@ -172,4 +172,58 @@ describe("api", () => {
       offline: true,
     });
   });
+
+  it("reports a 200 that is not JSON as an ApiError, not a raw SyntaxError", async () => {
+    const api = makeApi(
+      vi.fn(async () => new Response("<html>oops</html>", { status: 200 })),
+    );
+    const failure = await api.config().catch((error) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure.status).toBe(200);
+  });
+
+  it("keeps the decoded body of a JSON error and tolerates a non-JSON one", async () => {
+    const jsonError = makeApi(
+      vi.fn(async () => jsonResponse({ detail: "bad" }, 404)),
+    );
+    await expect(jsonError.getEvent("at://x")).rejects.toMatchObject({
+      status: 404,
+      body: { detail: "bad" },
+    });
+    const htmlError = makeApi(
+      vi.fn(async () => new Response("<html>", { status: 404 })),
+    );
+    await expect(htmlError.getEvent("at://x")).rejects.toMatchObject({
+      status: 404,
+      body: null,
+    });
+  });
+
+  it("sends the service auth token only in the Authorization header", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse([]));
+    const api = makeApi(fetchMock);
+    await api.notifications("did:plc:me", 7, "signed.jwt");
+    const [url, requestInit] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/notifications?subscriberId=did%3Aplc%3Ame&since=7");
+    expect(url).not.toContain("signed.jwt");
+    expect(requestInit.headers.Authorization).toBe("Bearer signed.jwt");
+  });
+
+  it("buys a stream ticket with a token, and builds the stream URL with it", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ ticket: "t-1", expiresInSeconds: 30 }),
+    );
+    const api = makeApi(fetchMock, { baseUrl: "https://x.test" });
+    const { data } = await api.notificationStreamTicket("did:plc:me", "jwt");
+    expect(data.ticket).toBe("t-1");
+    const [url, requestInit] = fetchMock.mock.calls[0];
+    expect(url).toBe(
+      "https://x.test/api/notifications/stream-ticket?subscriberId=did%3Aplc%3Ame",
+    );
+    expect(requestInit.method).toBe("POST");
+    expect(requestInit.headers.Authorization).toBe("Bearer jwt");
+    expect(api.notificationStreamUrl("did:plc:me", "t-1")).toBe(
+      "https://x.test/api/notifications/stream?subscriberId=did%3Aplc%3Ame&ticket=t-1",
+    );
+  });
 });

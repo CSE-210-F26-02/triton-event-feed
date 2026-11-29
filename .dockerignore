@@ -1,7 +1,8 @@
-.venv
+# Anywhere in the tree: backend/.venv and backend/data (the dev database) included.
+**/.venv
 **/node_modules
 **/__pycache__
-data
+**/data
 .git
 **/tests
 frontend/vitest.config.js

@@ -1,93 +1,114 @@
 """
-Tests for the subscription and notification routes
-(api/subscriptions.py), including the live SSE stream.
+Tests for the subscription and notification routes (api/subscriptions.py),
+including the live SSE stream. Subscriptions are keyed by the subscriber's
+DID and come from their subscription records (saved directly in the store
+here, as the indexer would).
 """
 
 import asyncio
+from types import SimpleNamespace
 
+import pytest
+
+from api.deps import get_live_notifier
 from api.subscriptions import sse_messages
 from models import Notification
+from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
+from tests.ingest_fakes import FakeNotifier
+from tests.service_auth_fakes import FakeAccount, make_test_account
 
-SUBSCRIBER_ID = "subscriber-123"
+OTHER_SUBSCRIBER_DID = "did:web:other.example.edu"
 
 
-def subscription_body(
-    uri: str, subscriber_id: str = SUBSCRIBER_ID
-) -> dict[str, str]:
+def subscribe(store, subscriber_did: str, event_uri: str, key: str = "s1"):
     """
-    Build a POST /api/subscriptions JSON body.
+    Record a subscription as the indexer does when it sees the record.
 
-    :param uri: the event's id (its AT URI).
-    :param subscriber_id: the client's opaque id.
-    :returns: the body.
+    :param store: the event index.
+    :param subscriber_did: the subscriber's DID (the record's author).
+    :param event_uri: the event followed.
+    :param key: the subscription record's key.
     """
-    return {"subscriberId": subscriber_id, "eventUri": uri}
+    store.save_subscription(
+        subscription_record_uri(subscriber_did, key), subscriber_did, event_uri
+    )
 
 
-def test_subscribe_list_unsubscribe(client, store, make_event):
+def signed_in(account: FakeAccount, **claims) -> dict[str, str]:
+    """
+    The Authorization header of a request the account's own PDS signed for.
+
+    :param account: the account proving who it is.
+    :param claims: token claims to change, to test refusals.
+    :returns: {"Authorization": "Bearer <service auth token>"}.
+    """
+    return {"Authorization": f"Bearer {account.service_token(**claims)}"}
+
+
+def test_lists_an_accounts_subscriptions_by_did(client, store, make_event):
     event = make_event()
     store.upsert_event(event)
+    subscribe(store, SUBSCRIBER_DID, event.uri)
+    response = client.get(
+        "/api/subscriptions", params={"subscriberId": SUBSCRIBER_DID}
+    )
+    assert response.json() == [event.uri]
+    other = client.get(
+        "/api/subscriptions", params={"subscriberId": OTHER_SUBSCRIBER_DID}
+    )
+    assert other.json() == []
+
+
+def test_nobody_can_subscribe_someone_else_through_the_api(client):
+    body = {"subscriberId": SUBSCRIBER_DID, "eventUri": "at://x"}
+    assert client.post("/api/subscriptions", json=body).status_code == 405
     assert (
-        client.post(
-            "/api/subscriptions", json=subscription_body(event.uri)
-        ).status_code
-        == 204
-    )
-    assert client.get(
-        "/api/subscriptions", params={"subscriberId": SUBSCRIBER_ID}
-    ).json() == [event.uri]
-    response = client.request(
-        "DELETE", "/api/subscriptions", json=subscription_body(event.uri)
-    )
-    assert response.status_code == 204
-    assert (
-        client.get(
-            "/api/subscriptions", params={"subscriberId": SUBSCRIBER_ID}
-        ).json()
-        == []
+        client.request("DELETE", "/api/subscriptions", json=body).status_code
+        == 405
     )
 
 
-def test_subscribe_unknown_event_404(client):
-    assert (
-        client.post(
-            "/api/subscriptions", json=subscription_body("at://nope")
-        ).status_code
-        == 404
-    )
-
-
-def test_subscriber_id_validation(client, store, make_event):
-    event = make_event()
-    store.upsert_event(event)
-    for invalid_subscriber_id in ["short", "x" * 65, "has space!"]:
-        assert (
-            client.post(
-                "/api/subscriptions",
-                json=subscription_body(event.uri, invalid_subscriber_id),
-            ).status_code
-            == 422
+@pytest.mark.parametrize(
+    "invalid_subscriber_id",
+    ["subscriber-123", "did:", "did:PLC:abc", "did:plc:", "did:plc:a b"],
+)
+def test_subscriber_id_must_be_a_did(client, invalid_subscriber_id):
+    for path in (
+        "/api/subscriptions",
+        "/api/notifications",
+        "/api/notifications/stream",
+    ):
+        response = client.get(
+            path, params={"subscriberId": invalid_subscriber_id}
         )
-        assert (
-            client.get(
-                "/api/subscriptions",
-                params={"subscriberId": invalid_subscriber_id},
-            ).status_code
-            == 422
-        )
+        assert response.status_code == 422, (path, invalid_subscriber_id)
+
+
+def test_subscriber_id_is_required_and_bounded(client):
     assert client.get("/api/notifications").status_code == 422
+    too_long = "did:plc:" + "a" * 2048
+    response = client.get(
+        "/api/notifications", params={"subscriberId": too_long}
+    )
+    assert response.status_code == 422
 
 
-async def test_publish_persists_and_lists(client, store, notifier, make_event):
+async def test_publish_persists_and_lists(
+    client, store, notifier, make_event, subscriber_account
+):
     event = make_event()
     store.upsert_event(event)
-    store.subscribe(SUBSCRIBER_ID, event.uri)
-    store.subscribe("other-subscriber", event.uri)
+    subscribe(store, SUBSCRIBER_DID, event.uri)
+    subscribe(store, OTHER_SUBSCRIBER_DID, event.uri)
+    subscribe(store, SUBSCRIBER_DID, event.uri, key="duplicate")
+    # Two subscribers (the duplicate record does not count twice).
     assert await notifier.publish(event.uri, "updated", "Time changed") == 2
     assert await notifier.publish("at://no-subs", "updated", "x") == 0
 
     body = client.get(
-        "/api/notifications", params={"subscriberId": SUBSCRIBER_ID}
+        "/api/notifications",
+        params={"subscriberId": SUBSCRIBER_DID},
+        headers=signed_in(subscriber_account),
     ).json()
     assert len(body) == 1
     notification = body[0]
@@ -96,19 +117,20 @@ async def test_publish_persists_and_lists(client, store, notifier, make_event):
         notification["eventUri"],
         notification["kind"],
         notification["message"],
-    ) == (SUBSCRIBER_ID, event.uri, "updated", "Time changed")
+    ) == (SUBSCRIBER_DID, event.uri, "updated", "Time changed")
     since = client.get(
         "/api/notifications",
-        params={"subscriberId": SUBSCRIBER_ID, "since": notification["id"]},
+        params={"subscriberId": SUBSCRIBER_DID, "since": notification["id"]},
+        headers=signed_in(subscriber_account),
     )
     assert since.json() == []
 
 
 async def test_publish_pushes_to_all_tabs(store, notifier):
-    store.subscribe(SUBSCRIBER_ID, "at://e")
+    subscribe(store, SUBSCRIBER_DID, "at://e")
     first_tab_queue, second_tab_queue = (
-        notifier.connect(SUBSCRIBER_ID),
-        notifier.connect(SUBSCRIBER_ID),
+        notifier.connect(SUBSCRIBER_DID),
+        notifier.connect(SUBSCRIBER_DID),
     )
     await notifier.publish("at://e", "announcement", "Doors open")
     assert (
@@ -116,16 +138,16 @@ async def test_publish_pushes_to_all_tabs(store, notifier):
         == second_tab_queue.get_nowait().message
         == "Doors open"
     )
-    notifier.disconnect(SUBSCRIBER_ID, first_tab_queue)
+    notifier.disconnect(SUBSCRIBER_DID, first_tab_queue)
     await notifier.publish("at://e", "announcement", "Second")
     assert first_tab_queue.empty()
     assert second_tab_queue.get_nowait().message == "Second"
-    notifier.disconnect(SUBSCRIBER_ID, second_tab_queue)
-    notifier.disconnect(SUBSCRIBER_ID, second_tab_queue)  # idempotent
+    notifier.disconnect(SUBSCRIBER_DID, second_tab_queue)
+    notifier.disconnect(SUBSCRIBER_DID, second_tab_queue)  # idempotent
 
 
 async def test_sse_messages_stream(store, notifier):
-    store.subscribe(SUBSCRIBER_ID, "at://e")
+    subscribe(store, SUBSCRIBER_DID, "at://e")
     disconnected = False
 
     async def is_disconnected() -> bool:
@@ -137,7 +159,7 @@ async def test_sse_messages_stream(store, notifier):
         return disconnected
 
     sse_stream = sse_messages(
-        notifier, SUBSCRIBER_ID, is_disconnected, ping_interval_seconds=0.01
+        notifier, SUBSCRIBER_DID, is_disconnected, ping_interval_seconds=0.01
     )
     assert await anext(sse_stream) == ": connected\n\n"
     assert await anext(sse_stream) == ": ping\n\n"
@@ -153,7 +175,7 @@ async def test_sse_messages_stream(store, notifier):
         notification.kind,
         notification.message,
         notification.subscriber_id,
-    ) == ("deleted", "Cancelled", SUBSCRIBER_ID)
+    ) == ("deleted", "Cancelled", SUBSCRIBER_DID)
 
     disconnected = True
     await asyncio.sleep(0.02)
@@ -171,16 +193,114 @@ async def test_sse_releases_queue_on_close(notifier):
         return False
 
     sse_stream = sse_messages(
-        notifier, SUBSCRIBER_ID, never, ping_interval_seconds=10
+        notifier, SUBSCRIBER_DID, never, ping_interval_seconds=10
     )
     await anext(sse_stream)
-    assert SUBSCRIBER_ID in notifier._queues
+    assert SUBSCRIBER_DID in notifier._queues
     await sse_stream.aclose()
     assert notifier._queues == {}
 
 
-def test_stream_endpoint_validates(client):
-    response = client.get(
-        "/api/notifications/stream", params={"subscriberId": "bad"}
+def test_live_notifier_dependency_accepts_only_live_notifiers(app, notifier):
+    request = SimpleNamespace(app=app)
+    assert get_live_notifier(request) is notifier  # type: ignore[arg-type]
+    app.state.notifier = FakeNotifier()  # can publish, cannot stream
+    assert get_live_notifier(request) is None  # type: ignore[arg-type]
+
+
+def stream_ticket(client, account: FakeAccount) -> str:
+    """
+    Get a one-time stream ticket for an account.
+
+    :param client: the API test client.
+    :param account: the account the stream is for.
+    :returns: the ticket.
+    """
+    response = client.post(
+        "/api/notifications/stream-ticket",
+        params={"subscriberId": account.did},
+        headers=signed_in(account),
     )
-    assert response.status_code == 422
+    assert response.status_code == 200, response.text
+    assert response.json()["expiresInSeconds"] > 0
+    return response.json()["ticket"]
+
+
+def test_stream_endpoint_503_without_a_live_notifier(
+    app, client, subscriber_account
+):
+    app.state.notifier = FakeNotifier()
+    response = client.get(
+        "/api/notifications/stream",
+        params={
+            "subscriberId": SUBSCRIBER_DID,
+            "ticket": stream_ticket(client, subscriber_account),
+        },
+    )
+    assert response.status_code == 503
+
+
+def test_notifications_need_a_token_from_the_account_itself(
+    client, subscriber_account
+):
+    params = {"subscriberId": SUBSCRIBER_DID}
+    missing = client.get("/api/notifications", params=params)
+    assert missing.status_code == 401
+    assert missing.headers["www-authenticate"] == "Bearer"
+    bad = client.get(
+        "/api/notifications",
+        params=params,
+        headers={"Authorization": "Bearer x"},
+    )
+    assert bad.status_code == 401
+    wrong_method = client.get(
+        "/api/notifications",
+        params=params,
+        headers=signed_in(subscriber_account, lxm="app.example.other"),
+    )
+    assert wrong_method.status_code == 401
+    authorized = client.get(
+        "/api/notifications",
+        params=params,
+        headers=signed_in(subscriber_account),
+    )
+    assert authorized.status_code == 200
+
+
+def test_one_account_cannot_read_anothers_notifications(
+    app, client, subscriber_account
+):
+    snoop = make_test_account("did:plc:snoop")
+    app.state.service_auth.signing_keys.register_document(snoop.did_document())
+    # A valid token, but for the snoop's own DID, not the subscriber's.
+    response = client.get(
+        "/api/notifications",
+        params={"subscriberId": SUBSCRIBER_DID},
+        headers=signed_in(snoop),
+    )
+    assert response.status_code == 403
+    ticket_response = client.post(
+        "/api/notifications/stream-ticket",
+        params={"subscriberId": SUBSCRIBER_DID},
+        headers=signed_in(snoop),
+    )
+    assert ticket_response.status_code == 403
+
+
+def test_the_stream_needs_a_fresh_ticket_for_the_same_account(
+    client, subscriber_account
+):
+    stream = "/api/notifications/stream"
+    assert (
+        client.get(stream, params={"subscriberId": SUBSCRIBER_DID}).status_code
+        == 422
+    )
+    made_up = client.get(
+        stream, params={"subscriberId": SUBSCRIBER_DID, "ticket": "made-up"}
+    )
+    assert made_up.status_code == 401
+    ticket = stream_ticket(client, subscriber_account)
+    other_account = client.get(
+        stream, params={"subscriberId": "did:plc:other", "ticket": ticket}
+    )
+    assert other_account.status_code == 401  # and the ticket is now used up

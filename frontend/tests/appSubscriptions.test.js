@@ -86,10 +86,10 @@ async function bootMockApp(
   return { local, session };
 }
 
-/** Fill in and submit the login dialog. */
+/** Fill in and submit the login dialog's app-password form. */
 async function submitLogin(handle = HANDLE, password = "app-password") {
-  const form = findElement("dialog form");
-  form.elements.identifier.value = handle;
+  const form = findElement("dialog input[type=password]").closest("form");
+  form.elements.handle.value = handle;
   form.elements.password.value = password;
   form.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>

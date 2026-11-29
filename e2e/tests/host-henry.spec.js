@@ -1,6 +1,7 @@
 // Story (Host Henry): he announces on Bluesky and the event listing stays in sync automatically.
 import { test, expect } from '@playwright/test';
 import { card, commit, createEvent, demoDid, detailPane, openFeed } from './helpers.js';
+import { loggedInStudent, subscribeAndIndex } from './subscriber.js';
 
 test("Henry's Bluesky post with the event hashtag appears as an update", async ({ page, browser, request }) => {
   const name = `Henry's Hack Night ${Date.now()}`;
@@ -25,11 +26,24 @@ test("Henry's Bluesky post with the event hashtag appears as an update", async (
   await expect(detailPane(student).getByText(text)).toBeVisible();
 });
 
-// Subscriptions (#19) are now records in each attendee's own account, so subscribing
-// needs a login, and the backend only learns who to notify once the indexer (#5)
-// ingests app.communitymap.subscription records. Until then, the live toast part of
-// this story cannot run end to end.
-test.fixme("a subscribed student gets a live toast for Henry's announcement (needs #5)", async () => {});
+// The student subscribes with their own Bluesky account (#19): the subscription is a
+// record in their account, and the backend notifies their account (its DID).
+test("a subscribed student gets a live toast for Henry's announcement", async ({ page, browser, request }) => {
+  const name = `Henry's Robot Demo ${Date.now()}`;
+  const hashtag = `robots${Date.now()}`;
+  await openFeed(page);
+  await createEvent(page, { name, location: 'Atkinson Hall', hashtag });
+  const henryDid = await demoDid(page);
+
+  const student = await loggedInStudent(browser);
+  await subscribeAndIndex(student, request, name);
+
+  const text = `The robots are warmed up, doors open now! #${hashtag}`;
+  await commit(request, henryDid, 'app.bsky.feed.post', 'create', `post${Date.now()}`, {
+    $type: 'app.bsky.feed.post', text, createdAt: new Date().toISOString(),
+  });
+  await expect(student.page.locator('#toasts')).toContainText(text);
+});
 
 test("posts from someone else using Henry's hashtag are ignored", async ({ page, request }) => {
   const name = `Henry's Board Games ${Date.now()}`;

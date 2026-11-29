@@ -87,8 +87,8 @@ describe("router.createRouter", () => {
   it("emits the initial route, event navigations and home", () => {
     const onChange = vi.fn();
     const browserWindow = fakeWindow(eventHash(EVENT_URI));
-    const router = createRouter({ onChange, win: browserWindow });
-    router.start();
+    const router = createRouter({ win: browserWindow });
+    router.start(onChange);
     expect(onChange).toHaveBeenLastCalledWith({
       view: "event",
       uri: EVENT_URI,
@@ -106,8 +106,8 @@ describe("router.createRouter", () => {
   it("keeps the current route when a non-route hash appears", () => {
     const onChange = vi.fn();
     const browserWindow = fakeWindow(eventHash(EVENT_URI));
-    const router = createRouter({ onChange, win: browserWindow });
-    router.start();
+    const router = createRouter({ win: browserWindow });
+    router.start(onChange);
     browserWindow.location.hash = "#main";
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(router.current().view).toBe("event");
@@ -116,8 +116,8 @@ describe("router.createRouter", () => {
   it("routes #/subscriptions to My subscriptions (#19)", () => {
     const onChange = vi.fn();
     const browserWindow = fakeWindow(SUBSCRIPTIONS_ROUTE);
-    const router = createRouter({ onChange, win: browserWindow });
-    router.start();
+    const router = createRouter({ win: browserWindow });
+    router.start(onChange);
     expect(onChange).toHaveBeenLastCalledWith({ view: "subscriptions" });
     router.home();
     router.openSubscriptions();

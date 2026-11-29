@@ -10,10 +10,10 @@
  * follow the user to other devices and apps. Like every AT Protocol record, they are
  * public. Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  *
- * Reading the user's account directly means this works before the indexer (#5) exists.
- * Once #5 ingests the same records, the backend will know who to notify; nothing here
- * changes. Records that break the schema (lexicon), e.g. written by another app, are
- * ignored.
+ * The backend's indexer reads the same records from the network (Jetstream), so it
+ * knows to notify this account (by its DID) when a subscribed event changes; see
+ * notifications.js. Records that break the schema (lexicon), e.g. written by another
+ * app, are ignored here and by the indexer.
  * @module subscriptions
  */
 import { isEnded } from "./filters.js";
@@ -48,7 +48,7 @@ export class SubscriptionError extends Error {
 
 /**
  * The part of the account writer (it saves records in the user's account, on their PDS)
- * this module needs. createAtprotoWriter implements it.
+ * this module needs. Every LoginMethod (src/login/) implements it.
  * @typedef {object} SubscriptionRepo
  * @property {string} did the logged-in user's permanent account id (DID)
  * @property {() => Promise<import('./atproto.js').ListedRecord[]>} listSubscriptions

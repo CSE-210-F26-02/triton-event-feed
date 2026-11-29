@@ -11,8 +11,9 @@
  * in-browser fake PDS (src/stubs/mockPds.js), so no network is used.
  */
 import { describe, expect, it, vi } from "vitest";
+import { recordWriterFor } from "../src/repoRecords.js";
+import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import fullFixture from "../../fixtures/event/valid/full.json";
-import { createAtprotoWriter } from "../src/atproto.js";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/validateSubscription.js";
 import { createMockPdsFetch } from "../src/stubs/mockPds.js";
 import {
@@ -24,7 +25,7 @@ import { SUBSCRIBE_LABEL } from "../src/views/subscribeButton.js";
 import { memoryStorage, testMockConfig } from "./helpers.js";
 
 globalThis.__CM_NO_AUTOSTART__ = true;
-const { keepPending, pendingEventView } = await import("../src/app.js");
+const { keepPending, pendingEventView } = await import("../src/eventList.js");
 
 /** Fake token prefixes, from the shared test env (frontend/.env in the app). */
 const TOKENS = (await testMockConfig()).tokenPrefixes;
@@ -36,29 +37,29 @@ const BEFORE_EVENT = new Date("2026-12-01T00:00:00Z");
 const EVENT_RECORD = fullFixture.record;
 
 /**
- * A real atproto writer, logged in as `handle`, over one shared fake PDS.
+ * A real AppPasswordLogin, logged in as `handle`, over one shared fake PDS.
  * @param {string} handle the account to log in as
  * @param {Storage} pdsStorage where the fake PDS keeps every account's records
- * @returns {Promise<ReturnType<typeof createAtprotoWriter>>}
+ * @returns {Promise<AppPasswordLogin>}
  */
 async function loggedInWriter(handle, pdsStorage) {
-  const writer = createAtprotoWriter({
+  const writer = new AppPasswordLogin({
     plcBase: "https://plc.directory",
     resolverBases: ["https://public.api.bsky.app"],
     fetchImpl: createMockPdsFetch({ tokens: TOKENS, storage: pdsStorage }),
     storage: memoryStorage(),
   });
-  await writer.login(handle, "app-password");
+  await writer.login({ handle, password: "app-password" });
   return writer;
 }
 
 /**
  * Publish the fixture event as `host` and build the pending EventView the app shows.
- * @param {ReturnType<typeof createAtprotoWriter>} host the host's writer
+ * @param {AppPasswordLogin} host the host's writer
  * @returns {Promise<object>} the pending EventView
  */
 async function publishPendingEvent(host) {
-  const written = await host.createEvent(EVENT_RECORD);
+  const written = await recordWriterFor(host).createEvent(EVENT_RECORD);
   return pendingEventView(
     { ...written, record: EVENT_RECORD, isNew: true },
     host,
@@ -68,12 +69,12 @@ async function publishPendingEvent(host) {
 
 /**
  * A subscription store for `writer`'s account.
- * @param {ReturnType<typeof createAtprotoWriter>} writer the subscriber's writer
+ * @param {AppPasswordLogin} writer the subscriber's writer
  * @returns {ReturnType<typeof createSubscriptions>}
  */
 const subscriptionsFor = (writer) =>
   createSubscriptions({
-    getRepo: () => writer,
+    getRepo: () => recordWriterFor(writer),
     onChange: vi.fn(),
     now: () => BEFORE_EVENT,
   });
@@ -93,7 +94,8 @@ describe("publishing (#8) × subscriptions (#19)", () => {
     await expect(subscriptions.subscribe(pendingEvent)).resolves.toBe(true);
 
     // The subscription record points at the exact version the host just wrote.
-    const [savedSubscription] = await attendee.listSubscriptions();
+    const [savedSubscription] =
+      await recordWriterFor(attendee).listSubscriptions();
     expect(savedSubscription.value).toMatchObject({
       $type: SUBSCRIPTION_NSID,
       subject: { uri: pendingEvent.uri, cid: pendingEvent.cid },
@@ -119,7 +121,7 @@ describe("publishing (#8) × subscriptions (#19)", () => {
     await expect(subscriptions.subscribe(withoutCid)).rejects.toMatchObject({
       code: SUBSCRIPTION_ERROR.invalidEvent,
     });
-    expect(await attendee.listSubscriptions()).toEqual([]);
+    expect(await recordWriterFor(attendee).listSubscriptions()).toEqual([]);
   });
 
   it("a subscription survives the reload that replaces the pending copy with the indexed one", async () => {

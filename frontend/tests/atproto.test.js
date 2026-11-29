@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  LIST_RECORDS_MAX_PAGES,
-  createAtprotoWriter,
-  didDocumentUrl,
-  pdsUrlFromDidDocument,
-} from "../src/atproto.js";
+import { LIST_RECORDS_MAX_PAGES, recordWriterFor } from "../src/repoRecords.js";
+import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
+import { didDocumentUrl, pdsUrlFromDidDocument } from "../src/atproto.js";
 import {
   SUBSCRIPTION_NSID,
   buildSubscriptionRecord,
@@ -82,6 +79,16 @@ describe("atproto helpers", () => {
     expect(pdsUrlFromDidDocument(aliceDidDocument)).toBe(PDS_URL);
     expect(pdsUrlFromDidDocument({ service: [] })).toBeNull();
   });
+
+  it("returns null instead of throwing for a malformed DID document", () => {
+    for (const didDocument of [
+      null,
+      "not an object",
+      { service: "not a list" },
+      { service: [null, 42, { id: 7 }, { id: "#atproto_pds", type: "Other" }] },
+    ])
+      expect(pdsUrlFromDidDocument(didDocument)).toBeNull();
+  });
 });
 
 describe("atproto writer", () => {
@@ -92,18 +99,20 @@ describe("atproto writer", () => {
     ["an empty resolver list", { ...SERVICES, resolverBases: [] }],
     ["a blank resolver", { ...SERVICES, resolverBases: [""] }],
   ])("refuses to start with %s (config comes from .env)", (_label, options) => {
-    expect(() => createAtprotoWriter(options)).toThrow(TypeError);
+    expect(() => new AppPasswordLogin(options)).toThrow(TypeError);
   });
 
   it("login: resolveHandle → DID doc → createSession, persisted to sessionStorage", async () => {
     const fetchMock = fakeNetwork();
     const storage = memoryStorage();
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage,
     });
-    expect(await writer.login("@alice.test", "app-pw")).toEqual({
+    expect(
+      await writer.login({ handle: "@alice.test", password: "app-pw" }),
+    ).toEqual({
       did: ALICE_DID,
       handle: "alice.test",
     });
@@ -119,7 +128,7 @@ describe("atproto writer", () => {
     expect(writer.did).toBe(ALICE_DID);
     // restored by a new instance from the same sessionStorage
     expect(
-      createAtprotoWriter({
+      new AppPasswordLogin({
         ...SERVICES,
         fetchImpl: fetchMock,
         storage,
@@ -136,23 +145,23 @@ describe("atproto writer", () => {
       "https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test":
         () => jsonResponse({ did: ALICE_DID }),
     });
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
+    await writer.login({ handle: "alice.test", password: "pw" });
     expect(writer.did).toBe(ALICE_DID);
   });
 
   it("createEvent sends a lexicon-exact createRecord payload with bearer auth", async () => {
     const fetchMock = fakeNetwork();
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
+    await writer.login({ handle: "alice.test", password: "pw" });
     const record = buildEventRecord({
       name: "Jam",
       startsAt: "2026-11-12T18:00:00.000Z",
@@ -162,7 +171,7 @@ describe("atproto writer", () => {
       lng: -117.23,
       tags: "study",
     });
-    const response = await writer.createEvent(record);
+    const response = await recordWriterFor(writer).createEvent(record);
     expect(response.uri).toBe(`at://${ALICE_DID}/app.communitymap.event/3kxyz`);
     const call = fetchMock.mock.calls.at(-1);
     expect(call[1].headers.Authorization).toBe("Bearer A1");
@@ -183,20 +192,20 @@ describe("atproto writer", () => {
 
   it("updateEvent uses putRecord with rkey; deleteEvent uses deleteRecord; createListener", async () => {
     const fetchMock = fakeNetwork();
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
-    await writer.updateEvent("3kxyz", { name: "n" });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    await recordWriterFor(writer).updateEvent("3kxyz", { name: "n" });
     expect(body(fetchMock.mock.calls.at(-1))).toMatchObject({
       repo: ALICE_DID,
       collection: "app.communitymap.event",
       rkey: "3kxyz",
       record: { $type: "app.communitymap.event", name: "n" },
     });
-    expect(await writer.deleteEvent("3kxyz")).toEqual({
+    expect(await recordWriterFor(writer).deleteEvent("3kxyz")).toEqual({
       uri: `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
     });
     expect(body(fetchMock.mock.calls.at(-1))).toEqual({
@@ -204,7 +213,7 @@ describe("atproto writer", () => {
       collection: "app.communitymap.event",
       rkey: "3kxyz",
     });
-    await writer.createListener(
+    await recordWriterFor(writer).createListener(
       `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
       "#StudyJam",
     );
@@ -239,13 +248,13 @@ describe("atproto writer", () => {
           refreshJwt: "R2",
         }),
     });
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
-    expect(await writer.createEvent({ name: "x" })).toEqual({
+    await writer.login({ handle: "alice.test", password: "pw" });
+    expect(await recordWriterFor(writer).createEvent({ name: "x" })).toEqual({
       uri: "u2",
       cid: "c2",
     });
@@ -270,21 +279,21 @@ describe("atproto writer", () => {
           401,
         ),
     });
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await expect(writer.login("alice.test", "bad")).rejects.toThrow(
-      "Invalid identifier or password",
-    );
+    await expect(
+      writer.login({ handle: "alice.test", password: "bad" }),
+    ).rejects.toThrow("Invalid identifier or password");
     expect(writer.loggedIn).toBe(false);
-    const loggedInWriter = createAtprotoWriter({
+    const loggedInWriter = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fakeNetwork(),
       storage: memoryStorage(),
     });
-    await loggedInWriter.login("alice.test", "pw");
+    await loggedInWriter.login({ handle: "alice.test", password: "pw" });
     await loggedInWriter.logout();
     expect(loggedInWriter.loggedIn).toBe(false);
   });
@@ -302,12 +311,12 @@ describe("atproto writer: subscriptions (#19)", () => {
   /** Logged-in writer over fakeNetwork(routes). */
   async function loggedIn(routes = {}) {
     const fetchMock = fakeNetwork(routes);
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
+    await writer.login({ handle: "alice.test", password: "pw" });
     fetchMock.mockClear();
     return { fetchMock, writer };
   }
@@ -315,7 +324,7 @@ describe("atproto writer: subscriptions (#19)", () => {
   it("createSubscription publishes the record to the subscription collection", async () => {
     const { fetchMock, writer } = await loggedIn();
     const record = buildSubscriptionRecord(EVENT, "2026-11-26T18:00:00.000Z");
-    await writer.createSubscription(record);
+    await recordWriterFor(writer).createSubscription(record);
     const [url, requestInit] = fetchMock.mock.calls[0];
     expect(url).toBe(`${PDS_URL}/xrpc/com.atproto.repo.createRecord`);
     expect(requestInit.headers.Authorization).toBe("Bearer A1");
@@ -328,7 +337,7 @@ describe("atproto writer: subscriptions (#19)", () => {
 
   it("deleteSubscription uses deleteRecord with the record key", async () => {
     const { fetchMock, writer } = await loggedIn();
-    expect(await writer.deleteSubscription("3ksub")).toEqual({
+    expect(await recordWriterFor(writer).deleteSubscription("3ksub")).toEqual({
       uri: `at://${ALICE_DID}/${SUBSCRIPTION_NSID}/3ksub`,
     });
     expect(body(fetchMock.mock.calls[0])).toEqual({
@@ -346,7 +355,10 @@ describe("atproto writer: subscriptions (#19)", () => {
       [listUrl()]: () => jsonResponse({ records: [page(1)], cursor: "c1" }),
       [listUrl("c1")]: () => jsonResponse({ records: [page(2)] }),
     });
-    expect(await writer.listSubscriptions()).toEqual([page(1), page(2)]);
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([
+      page(1),
+      page(2),
+    ]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       listUrl(),
       listUrl("c1"),
@@ -360,7 +372,7 @@ describe("atproto writer: subscriptions (#19)", () => {
       [listUrl("same")]: () =>
         jsonResponse({ records: "nope", cursor: "same" }),
     });
-    expect(await writer.listSubscriptions()).toEqual([]);
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -371,13 +383,13 @@ describe("atproto writer: subscriptions (#19)", () => {
         ? jsonResponse({ records: [], cursor: `c${pagesServed++}` })
         : fakeNetwork()(url),
     );
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fetchMock,
       storage: memoryStorage(),
     });
-    await writer.login("alice.test", "pw");
-    await writer.listSubscriptions();
+    await writer.login({ handle: "alice.test", password: "pw" });
+    await recordWriterFor(writer).listSubscriptions();
     expect(pagesServed).toBe(LIST_RECORDS_MAX_PAGES);
   });
 
@@ -385,23 +397,27 @@ describe("atproto writer: subscriptions (#19)", () => {
     const { writer } = await loggedIn({
       [listUrl()]: () => jsonResponse({ error: "InvalidRequest" }, 400),
     });
-    await expect(writer.listSubscriptions()).rejects.toMatchObject({
+    await expect(
+      recordWriterFor(writer).listSubscriptions(),
+    ).rejects.toMatchObject({
       status: 400,
     });
   });
 
   it("subscription methods refuse when logged out", async () => {
-    const writer = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
       ...SERVICES,
       fetchImpl: fakeNetwork(),
       storage: memoryStorage(),
     });
-    await expect(writer.listSubscriptions()).rejects.toThrow("Not logged in");
-    await expect(writer.createSubscription({})).rejects.toThrow(
+    await expect(recordWriterFor(writer).listSubscriptions()).rejects.toThrow(
       "Not logged in",
     );
-    await expect(writer.deleteSubscription("x")).rejects.toThrow(
-      "Not logged in",
-    );
+    await expect(
+      recordWriterFor(writer).createSubscription({}),
+    ).rejects.toThrow("Not logged in");
+    await expect(
+      recordWriterFor(writer).deleteSubscription("x"),
+    ).rejects.toThrow("Not logged in");
   });
 });

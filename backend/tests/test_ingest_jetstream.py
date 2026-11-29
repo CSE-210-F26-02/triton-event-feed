@@ -19,11 +19,12 @@ from ingest.jetstream import (
     Backoff,
     CursorSaver,
     JetstreamClient,
+    ListenerChangeSignal,
     parse_message,
     resume_cursor,
 )
 from ingest.processor import CommitProcessor
-from models import EVENT_NSID, LISTENER_NSID, POST_NSID
+from models import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from tests.ingest_fakes import FakeNotifier, FakeStore
 
 JETSTREAM_BASE_URL = "wss://js.example/subscribe"
@@ -124,11 +125,17 @@ def make_client(
     :returns: (the client, the fake store it reads and writes).
     """
     store = FakeStore()
-    processor = CommitProcessor(store, FakeNotifier(store))
+    listener_changes = ListenerChangeSignal()
+    processor = CommitProcessor(
+        store,
+        FakeNotifier(store),
+        on_listeners_changed=listener_changes.notify,
+    )
     client = JetstreamClient(
         JETSTREAM_BASE_URL,
         processor,
         store,
+        listener_changes,
         connect=connect,
         sleep=sleep or StopAfter(1),
     )
@@ -320,3 +327,34 @@ async def test_posts_stream_only_with_listener_dids() -> None:
     assert all(
         query(url)["wantedCollections"] == [POST_NSID] for url in post_urls
     )
+
+
+async def test_listener_change_signal_wakes_a_waiter_once() -> None:
+    signal = ListenerChangeSignal()
+    waiter = asyncio.create_task(signal.wait())
+    await asyncio.sleep(0)
+    assert not waiter.done()
+    signal.notify([AUTHOR_DID])
+    await asyncio.wait_for(waiter, timeout=1)
+    signal.clear()
+    second_waiter = asyncio.create_task(signal.wait())
+    await asyncio.sleep(0)
+    assert not second_waiter.done()  # clear() forgot the earlier change
+    second_waiter.cancel()
+
+
+async def test_events_stream_also_follows_subscription_records() -> None:
+    connect = FakeConnect([])
+    client, _store = make_client(connect, StopAfter(10**9))
+    task = asyncio.create_task(client.run_forever())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    events_urls = [url for url in connect.urls if POST_NSID not in url]
+    assert events_urls
+    assert query(events_urls[0])["wantedCollections"] == [
+        EVENT_NSID,
+        LISTENER_NSID,
+        SUBSCRIPTION_NSID,
+    ]

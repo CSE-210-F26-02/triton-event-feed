@@ -10,8 +10,9 @@ lexicons/app/communitymap/subscription.json at the repo root.
 The record points at the event it follows with a "strongRef",
 {"uri": "at://...", "cid": "..."}: the event record's address on the
 network (AT URI) and a fingerprint (CID) of the version that was followed.
-The indexer (#5) will run this validator on every subscription record it
-ingests, so the backend knows who to notify when an event changes. (Terms:
+The indexer (ingest/processor.py) runs this validator on every subscription
+record it receives, so the backend knows who to notify when an event
+changes. (Terms:
 docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md)
 
 The frontend has its own validator
@@ -29,9 +30,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .event import EVENT_NSID, parse_datetime
+from models import SUBSCRIPTION_NSID
 
-SUBSCRIPTION_NSID = "app.communitymap.subscription"
+from .event import EVENT_NSID, parse_datetime
 
 # backend/lexicon/subscription.py -> parents[2] is the repo root.
 LEXICON_PATH = (

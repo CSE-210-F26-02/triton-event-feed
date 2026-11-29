@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from expiry import run_expiry_loop, sweep_once
 from models import EventQuery, Page
+from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 from tests.ingest_fakes import FakeStore
 from tests.settings_factory import make_test_settings
 
@@ -19,15 +20,23 @@ async def test_sweep_notifies_then_deletes(store, notifier, make_event, now):
     live_event = make_event("live", start_in_hours=-1, end_in_hours=1)
     store.upsert_event(ended_event)
     store.upsert_event(live_event)
-    store.subscribe("subscriber1", ended_event.uri)
-    store.subscribe("subscriber1", live_event.uri)
-    queue = notifier.connect("subscriber1")
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s1"),
+        SUBSCRIBER_DID,
+        ended_event.uri,
+    )
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s2"),
+        SUBSCRIBER_DID,
+        live_event.uri,
+    )
+    queue = notifier.connect(SUBSCRIBER_DID)
 
     assert await sweep_once(store, notifier, now, grace_seconds=0) == [
         ended_event.uri
     ]
 
-    [notification] = store.list_notifications("subscriber1")
+    [notification] = store.list_notifications(SUBSCRIBER_DID)
     assert (
         notification.kind,
         notification.event_uri,

@@ -25,12 +25,15 @@ Example:
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+
+from models import DID_PATTERN, MAX_DID_LENGTH
 
 # backend/config.py -> backend/.env, wherever Python is started from.
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -58,6 +61,7 @@ ICAL_INTERVAL_SECONDS = "ICAL_INTERVAL_SECONDS"
 EXPIRY_INTERVAL_SECONDS = "EXPIRY_INTERVAL_SECONDS"
 EXPIRY_GRACE_SECONDS = "EXPIRY_GRACE_SECONDS"
 EXPIRY_PURGE_DAYS = "EXPIRY_PURGE_DAYS"
+SERVICE_DID = "SERVICE_DID"
 
 # Defaults for the optional variables. Jetstream is the public live feed of
 # AT Protocol record changes (see ingest/jetstream.py); this is one of
@@ -68,6 +72,11 @@ DEFAULT_EXPIRY_INTERVAL_SECONDS = 60
 # 0 hides an event the moment it ends; raise it to keep ended events visible.
 DEFAULT_EXPIRY_GRACE_SECONDS = 0
 DEFAULT_EXPIRY_PURGE_DAYS = 7
+# This backend's own DID when SERVICE_DID is unset and there is no public
+# site (local development): service auth tokens are addressed to it.
+DEFAULT_DEVELOPMENT_SERVICE_DID = "did:web:localhost"
+_DID_WEB_PREFIX = "did:web:"
+_DID_RE = re.compile(DID_PATTERN)
 
 # Smallest accepted values: a 0-second polling interval would spin the CPU.
 _MIN_INTERVAL_SECONDS = 1
@@ -129,6 +138,12 @@ class Settings:
     :ivar is_prod: True when running in production.
     :ivar cors_allowed_origins: origins allowed to call the API; empty means
         same-origin only (no cross-origin callers).
+    :ivar public_site_url: the site's public address without a trailing "/"
+        (the first PRODUCTION_SITE_URL origin), used to build the OAuth
+        client id; None outside production or when it is unset.
+    :ivar service_did: this backend's own DID, which service auth tokens
+        (proof of who is asking for notifications) are addressed to:
+        SERVICE_DID, else did:web:<public site host>, else did:web:localhost.
     :ivar api_host: interface uvicorn binds to, e.g. "127.0.0.1".
     :ivar api_port: TCP port uvicorn listens on.
     :ivar log_level: logging level name, e.g. "INFO".
@@ -150,6 +165,8 @@ class Settings:
 
     is_prod: bool
     cors_allowed_origins: list[str]
+    public_site_url: str | None
+    service_did: str
     api_host: str
     api_port: int
     log_level: str
@@ -441,6 +458,58 @@ def _cors_origins(
     return origins
 
 
+def _public_site_url(
+    is_prod: bool | None, cors_allowed_origins: list[str] | None
+) -> str | None:
+    """
+    The site's public address, derived from the production CORS origins.
+
+    PRODUCTION_SITE_URL names the site's public address; the first origin it
+    lists is the address the OAuth client id is built from.
+
+    :param is_prod: the parsed IS_PROD, or None when it was invalid.
+    :param cors_allowed_origins: the parsed origins, or None when invalid.
+    :returns: e.g. "https://events.example.edu", or None outside production
+        or when PRODUCTION_SITE_URL is unset (same-origin only).
+    """
+    if not is_prod or not cors_allowed_origins:
+        return None
+    return cors_allowed_origins[0].rstrip("/")
+
+
+def did_web_for_site(site_url: str) -> str:
+    """
+    The did:web DID of a site, e.g. "https://events.ucsd.edu" gives
+    "did:web:events.ucsd.edu" (a port is written as %3A, per did:web).
+
+    :param site_url: the site's public address.
+    :returns: its did:web DID.
+    """
+    return _DID_WEB_PREFIX + urlparse(site_url).netloc.replace(":", "%3A")
+
+
+def _service_did(
+    environ: Environ, public_site_url: str | None, problems: list[str]
+) -> str | None:
+    """
+    Choose this backend's own DID.
+
+    :param environ: where to read variables from (e.g. os.environ).
+    :param public_site_url: the parsed public site address, or None.
+    :param problems: collects a message for each invalid variable.
+    :returns: the DID, or None (and a problem) when SERVICE_DID is invalid.
+    """
+    value = _optional(environ, SERVICE_DID)
+    if value is None:
+        if public_site_url is None:
+            return DEFAULT_DEVELOPMENT_SERVICE_DID
+        return did_web_for_site(public_site_url)
+    if len(value) > MAX_DID_LENGTH or not _DID_RE.match(value):
+        problems.append(f"{SERVICE_DID} must be a DID, got {value!r}")
+        return None
+    return value
+
+
 def _server_settings(
     environ: Environ, problems: list[str]
 ) -> dict[str, object]:
@@ -452,9 +521,13 @@ def _server_settings(
     :returns: Settings field values by field name (None where invalid).
     """
     is_prod = _parse_bool(environ, IS_PROD, problems)
+    cors_allowed_origins = _cors_origins(environ, is_prod, problems)
+    public_site_url = _public_site_url(is_prod, cors_allowed_origins)
     return {
         "is_prod": is_prod,
-        "cors_allowed_origins": _cors_origins(environ, is_prod, problems),
+        "cors_allowed_origins": cors_allowed_origins,
+        "public_site_url": public_site_url,
+        "service_did": _service_did(environ, public_site_url, problems),
         "api_host": _require(environ, API_HOST, problems),
         "api_port": _parse_port(environ, API_PORT, problems),
         "log_level": _parse_log_level(environ, LOG_LEVEL, problems),
@@ -569,6 +642,24 @@ def _typed_field[FieldType](
     return value
 
 
+def _optional_text_field(
+    values: Mapping[str, object], name: str
+) -> str | None:
+    """
+    Return one parsed value that may be missing (None) or a string.
+
+    :param values: every parsed value, keyed by Settings field name.
+    :param name: the field to read.
+    :returns: the string, or None.
+    :raises TypeError: when a parser returned something else (a bug here,
+        not a configuration mistake).
+    """
+    value = values.get(name)
+    if value is None:
+        return None
+    return _typed_field(values, name, str)
+
+
 def _build_settings(values: Mapping[str, object]) -> Settings:
     """
     Turn the parsed values (all valid, no problems recorded) into Settings.
@@ -581,6 +672,8 @@ def _build_settings(values: Mapping[str, object]) -> Settings:
         cors_allowed_origins=_typed_field(
             values, "cors_allowed_origins", list
         ),
+        public_site_url=_optional_text_field(values, "public_site_url"),
+        service_did=_typed_field(values, "service_did", str),
         api_host=_typed_field(values, "api_host", str),
         api_port=_typed_field(values, "api_port", int),
         log_level=_typed_field(values, "log_level", str),

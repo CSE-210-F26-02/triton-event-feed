@@ -6,9 +6,15 @@
  * network. In demo mode this writer skips both: it builds a message shaped exactly like
  * a Jetstream commit and posts it to POST /api/dev/records, which feeds it to the backend
  * as if it came from the network. The fake author is a made-up account id (DID) saved
- * in localStorage. Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * in localStorage. Each record gets the real fingerprint (CID) a PDS would give it
+ * (computed with @atproto/lex-cbor and lex-data), so records that point at it, like
+ * subscriptions,
+ * validate exactly as they would on the real network.
+ * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module devWriter
  */
+import { encode as encodeDagCbor } from "@atproto/lex-cbor";
+import { cidForCbor } from "@atproto/lex-data";
 import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
 import { getStorage, randomId, storageGet, storageSet } from "./util.js";
 
@@ -45,10 +51,11 @@ export function generateTimestampRecordKey(nowMs = Date.now()) {
  * Build a message shaped like a Jetstream commit: one record created, updated or deleted
  * (see CONTRACTS.md).
  * @param {{did: string, operation: 'create'|'update'|'delete', collection: string,
- *   rkey: string, record?: object, nowMs?: number}} commitFields field names
- *   follow Jetstream: `did` is the account id of the record's owner, `collection` the
- *   record type (NSID), `rkey` the record key
- * @returns {object}
+ *   rkey: string, record?: object, cid?: string, nowMs?: number}} commitFields - field
+ *   names follow Jetstream: `did` is the account id of the record's owner,
+ *   `collection` the record type (NSID), `rkey` the record key, `cid` the record's
+ *   fingerprint (see recordCid; creates and updates only)
+ * @returns {object} - the Jetstream-shaped message
  */
 export function buildCommit({
   did: repoDid,
@@ -56,11 +63,12 @@ export function buildCommit({
   collection,
   rkey: recordKey,
   record,
+  cid,
   nowMs = Date.now(),
 }) {
   const commit = { operation, collection, rkey: recordKey };
   if (operation !== "delete") {
-    commit.cid = `bafydev${randomId(24)}`;
+    commit.cid = cid;
     commit.record = record;
   }
   return {
@@ -69,6 +77,20 @@ export function buildCommit({
     kind: "commit",
     commit,
   };
+}
+
+/**
+ * The fingerprint (CID) a PDS gives a record: the hash of its DAG-CBOR encoding. Same
+ * result as cidForLex from @atproto/lex-cbor; the bytes are copied into a Uint8Array
+ * made here first, because the hasher checks `instanceof Uint8Array` and rejects the
+ * encoder's array when it comes from another JavaScript realm (as in the jsdom tests).
+ * @param {object} record - the record's JSON (no floating-point numbers, like every
+ *   AT Protocol record; coordinates are strings)
+ * @returns {Promise<string>} - the CID, e.g. "bafyrei..."
+ */
+export async function recordCid(record) {
+  const encodedRecord = Uint8Array.from(encodeDagCbor(record));
+  return (await cidForCbor(encodedRecord)).toString();
 }
 
 /**
@@ -88,6 +110,7 @@ export function createDevWriter({ api, storage = getStorage("localStorage") }) {
       collection,
       rkey: recordKey,
       record,
+      cid: operation === "delete" ? undefined : await recordCid(record),
     });
     await api.postDevRecord(jetstreamCommit);
     return {

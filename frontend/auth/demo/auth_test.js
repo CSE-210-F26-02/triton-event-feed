@@ -1,6 +1,7 @@
-import { AuthProvider } from "../auth";
+import { AuthProvider } from "../auth.js";
 
-// Just a quick demo of the auth provider.
+// Just a quick demo of the auth provider: both logins, "Log in with Bluesky" (OAuth)
+// and app password, on one page.
 
 // Testing notes:
 // Don't host on Vite's default hostname (localhost), need to specify 127.0.0.1 to statisfy the atproto library's specifications
@@ -25,7 +26,7 @@ auth.onInvalidUserInfo = () => {
 };
 
 // Setup header toggles for when login is successful.
-auth.onSuccessfulLogin = () => {
+auth.onSuccessfulLogin = async () => {
   document.getElementById("fail-header").style.display = "none";
   document.getElementById("invalid-user-header").style.display = "none";
   document.getElementById("logout-header").style.display = "none";

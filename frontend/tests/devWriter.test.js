@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import { cidForLex } from "@atproto/lex-cbor";
 import {
   buildCommit,
   createDevWriter,
   generateTimestampRecordKey,
+  recordCid,
 } from "../src/devWriter.js";
+import {
+  buildSubscriptionRecord,
+  validateSubscription,
+} from "../src/lexicon/validateSubscription.js";
 import { memoryStorage } from "./helpers.js";
 
 describe("generateTid", () => {
@@ -89,5 +95,33 @@ describe("dev writer", () => {
         nowMs: 1731300000000,
       }).time_us,
     ).toBe(1731300000000000);
+  });
+
+  it("gives records the real CID a PDS would, so subscriptions to them validate", async () => {
+    const record = { $type: "app.communitymap.event", name: "Jam" };
+    const cid = await recordCid(record);
+    expect(cid).toMatch(/^bafyrei[a-z2-7]+$/);
+    expect(cid).toBe((await cidForLex(record)).toString()); // the library's own CID
+    expect(await recordCid({ ...record })).toBe(cid); // same content, same CID
+    expect(await recordCid({ ...record, name: "Jam 2" })).not.toBe(cid);
+
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    const writer = createDevWriter({ api, storage: memoryStorage() });
+    const saved = await writer.createEvent({
+      name: "Jam",
+      createdAt: "2026-11-11T00:00:00Z",
+    });
+    expect(api.postDevRecord.mock.calls[0][0].commit.cid).toBe(saved.cid);
+    const subscription = buildSubscriptionRecord(
+      saved,
+      new Date().toISOString(),
+    );
+    expect(validateSubscription(subscription)).toEqual({ ok: true });
+  });
+
+  it("deletes carry no CID", async () => {
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    await createDevWriter({ api, storage: memoryStorage() }).deleteEvent("3k");
+    expect(api.postDevRecord.mock.calls[0][0].commit).not.toHaveProperty("cid");
   });
 });

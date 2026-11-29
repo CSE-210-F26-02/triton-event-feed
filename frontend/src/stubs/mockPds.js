@@ -11,7 +11,8 @@
  * It answers the same XRPC requests (HTTP calls to /xrpc/<method name>) a real one does,
  * so src/atproto.js runs unchanged against it.
  *
- * - Any handle logs in with any non-empty password ("app password").
+ * - Any handle logs in with any non-empty password ("app password"); the mock OAuth
+ *   sign-in (stubs/mockOAuth.js) uses the same session call behind the scenes.
  * - The fake tokens it issues come from frontend/.env (VITE_MOCK_PDS_*_TOKEN_PREFIX,
  *   read by loadMockConfig in src/config.js): each is the prefix + the user's DID.
  * - Records live in localStorage, so they survive reloads (e.g. "Subscribed ✓" stays).
@@ -25,6 +26,8 @@ import { getStorage, storageGet, storageSet } from "../util.js";
 export const MOCK_PDS_ORIGIN = "https://pds.mock.test";
 /** localStorage key holding every mock account's records (its "repo"). */
 export const MOCK_PDS_STORAGE_KEY = "cm:mock-pds";
+/** localStorage key holding each mock account's handle, by DID (for describeRepo). */
+export const MOCK_PDS_HANDLES_STORAGE_KEY = "cm:mock-pds-handles";
 /**
  * A well-formed CID (version fingerprint of a record) returned for every mock record.
  * Real PDSes compute it from the record's content; the app never checks it.
@@ -134,6 +137,34 @@ function createRepoStore(storage) {
 }
 
 /**
+ * Remember each account's handle (username), so describeRepo can answer it.
+ * @param {Storage|null} storage - where the handles are saved
+ * @returns {{remember(accountDid: string, handle: string): void,
+ *   handleOf(accountDid: string): (string|null)}} - the handle book
+ */
+function createHandleBook(storage) {
+  const read = () => {
+    try {
+      return JSON.parse(
+        storageGet(storage, MOCK_PDS_HANDLES_STORAGE_KEY) || "{}",
+      );
+    } catch {
+      return {};
+    }
+  };
+  return {
+    remember(accountDid, handle) {
+      storageSet(
+        storage,
+        MOCK_PDS_HANDLES_STORAGE_KEY,
+        JSON.stringify({ ...read(), [accountDid]: handle }),
+      );
+    },
+    handleOf: (accountDid) => read()[accountDid] ?? null,
+  };
+}
+
+/**
  * Parse a request body as JSON (empty object when absent or malformed).
  * @param {RequestInit} [requestInit]
  * @returns {object}
@@ -147,21 +178,40 @@ function bodyOf(requestInit) {
 }
 
 /**
- * Session handlers: createSession / refreshSession / deleteSession.
- * @param {ReturnType<typeof createTokenIssuer>} tokens
- * @returns {Record<string, (url: URL, init?: RequestInit) => Response>}
+ * Session handlers: createSession / refreshSession / deleteSession, plus describeRepo
+ * (an account's handle for its DID).
+ * @param {ReturnType<typeof createTokenIssuer>} tokens - issues the fake tokens
+ * @param {ReturnType<typeof createHandleBook>} handles - every account's handle
+ * @returns {Record<string, (url: URL, init?: RequestInit) => Response>} - by method
  */
-function sessionHandlers(tokens) {
+function sessionHandlers(tokens, handles) {
   return {
     "com.atproto.server.createSession": (_url, requestInit) => {
       const { identifier, password } = bodyOf(requestInit);
       if (!identifier || !password)
         return xrpcError(401, "AuthenticationRequired", "Invalid password");
       const handle = String(identifier).replace(/^@/, "");
+      const accountDid = mockDidForHandle(handle);
+      handles.remember(accountDid, handle);
+      return respond({ ...tokens.sessionFor(accountDid), handle });
+    },
+    // A token stand-in: the ?mock API never checks it (stubs/mockApi.js), so it only
+    // has to be a non-empty string tied to the logged-in account.
+    "com.atproto.server.getServiceAuth": (url, requestInit) => {
+      const bearerToken = requestInit?.headers?.Authorization ?? "";
+      const accessToken = bearerToken.replace(/^Bearer /, "");
+      if (!accessToken)
+        return xrpcError(401, "AuthenticationRequired", "Log in first");
       return respond({
-        ...tokens.sessionFor(mockDidForHandle(handle)),
-        handle,
+        token: `mock-service-auth:${url.searchParams.get("lxm")}:${accessToken}`,
       });
+    },
+    "com.atproto.repo.describeRepo": (url) => {
+      const repoDid = url.searchParams.get("repo");
+      const handle = handles.handleOf(repoDid);
+      return handle
+        ? respond({ did: repoDid, handle })
+        : xrpcError(400, "RepoNotFound", `Mock PDS: no account ${repoDid}`);
     },
     "com.atproto.server.refreshSession": (_url, requestInit) => {
       const refreshedDid = tokens.didFromRefresh(requestInit);
@@ -265,7 +315,7 @@ function resolveIdentity(url) {
 }
 
 /**
- * Create a fetch replacement for createAtprotoWriter({fetchImpl}).
+ * Create a fetch replacement for new AppPasswordLogin({fetchImpl}).
  * @param {{tokens: {accessTokenPrefix: string, refreshTokenPrefix: string},
  *   storage?: Storage|null}} opts `tokens` is loadMockConfig(env).pds
  * @returns {(url: string, init?: RequestInit) => Promise<Response>}
@@ -277,7 +327,7 @@ export function createMockPdsFetch({
 }) {
   const issuer = createTokenIssuer(tokens);
   const handlers = {
-    ...sessionHandlers(issuer),
+    ...sessionHandlers(issuer, createHandleBook(storage)),
     ...repoHandlers(createRepoStore(storage), issuer),
   };
   return async (url, requestInit) => {

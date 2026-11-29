@@ -6,28 +6,17 @@ See EventView in docs/projects/triton-event-feed/CONTRACTS.md.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from models import EventUpdate, IndexedEvent
+from utils.clock import as_utc
 
 ENDING_SOON = timedelta(hours=1)
 
 Status = Literal["upcoming", "live", "ending_soon", "ended"]
 
 UPDATE_VIEW_FIELDS = {"text", "source_uri", "created_at"}
-
-
-def _as_utc(moment: datetime) -> datetime:
-    """
-    Treat a naive datetime as UTC; leave aware ones unchanged.
-
-    :param moment: the time to normalise.
-    :returns: an aware datetime.
-    """
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=UTC)
-    return moment
 
 
 def event_status(event: IndexedEvent, now: datetime) -> Status:
@@ -38,11 +27,11 @@ def event_status(event: IndexedEvent, now: datetime) -> Status:
     :param now: the current time.
     :returns: The event's status at `now`.
     """
-    now = _as_utc(now)
-    ends_at = _as_utc(event.record.ends_at)
+    now = as_utc(now)
+    ends_at = as_utc(event.record.ends_at)
     if now >= ends_at:
         return "ended"
-    if now < _as_utc(event.record.starts_at):
+    if now < as_utc(event.record.starts_at):
         return "upcoming"
     if ends_at - now <= ENDING_SOON:
         return "ending_soon"

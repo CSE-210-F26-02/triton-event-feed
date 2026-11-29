@@ -18,6 +18,9 @@ list holds the handle. Where that document lives depends on the DID's kind:
   * did:plc:... ids are listed in the public directory at plc.directory;
   * did:web:<domain> ids publish their document on that domain's website,
     at https://<domain>/.well-known/did.json.
+
+Downloading the document (safely: a did:web host must be public) is done by
+identity/did_documents.py, which service auth uses too.
 """
 
 from __future__ import annotations
@@ -27,42 +30,22 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import unquote
 
 import httpx
 
+from identity.did_documents import (
+    DEFAULT_PLC_URL,
+    REQUEST_TIMEOUT_SECONDS,
+    PublicUrlCheck,
+    fetch_did_document,
+    is_public_url_async,
+)
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_PLC_URL = "https://plc.directory"
-DID_PLC_PREFIX = "did:plc:"
-DID_WEB_PREFIX = "did:web:"
 AT_URI_PREFIX = "at://"
-REQUEST_TIMEOUT_SECONDS = 3.0
 CACHE_TTL_SECONDS = 3600
 CACHE_MAX_SIZE = 10_000
-
-
-def did_document_url(did: str, plc_url: str = DEFAULT_PLC_URL) -> str | None:
-    """
-    Where to download an account's DID document (its contact card).
-
-    :param did: the account id, either "did:plc:..." or "did:web:...".
-    :param plc_url: the PLC directory (the public lookup service for
-        did:plc ids).
-    :returns: The document URL, or None.
-    """
-
-    if did.startswith(DID_PLC_PREFIX):
-        return f"{plc_url}/{did}"
-    if did.startswith(DID_WEB_PREFIX):
-        host, *path = did.removeprefix(DID_WEB_PREFIX).split(":")
-        host = unquote(host)
-        if not host:
-            return None
-        if path:
-            return f"https://{host}/{'/'.join(path)}/did.json"
-        return f"https://{host}/.well-known/did.json"
-    return None
 
 
 def handle_from_did_document(did_document: Any) -> str | None:
@@ -111,6 +94,7 @@ class HandleResolver:
         max_size: int = CACHE_MAX_SIZE,
         plc_url: str = DEFAULT_PLC_URL,
         clock: Callable[[], float] = time.monotonic,
+        is_public: PublicUrlCheck = is_public_url_async,
     ) -> None:
         """
         Create a resolver.
@@ -121,13 +105,16 @@ class HandleResolver:
         :param plc_url: the PLC directory (the public lookup service for
             did:plc ids).
         :param clock: returns monotonic seconds (injected for tests).
+        :param is_public: checks a did:web host is on the public internet
+            before its document is downloaded (injected for tests).
         """
 
         self.client = client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS
+            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False
         )
         self.ttl_seconds, self.max_size = ttl_seconds, max_size
         self.plc_url, self.clock = plc_url, clock
+        self.is_public = is_public
         self._cache: OrderedDict[str, tuple[float, str | None]] = OrderedDict()
 
     async def resolve(self, did: str) -> str | None:
@@ -154,18 +141,10 @@ class HandleResolver:
         :returns: the handle, or None when the lookup fails.
         """
 
-        url = did_document_url(did, self.plc_url)
-        if url is None:
-            return None
-        try:
-            response = await self.client.get(
-                url, timeout=REQUEST_TIMEOUT_SECONDS
-            )
-            response.raise_for_status()
-            return handle_from_did_document(response.json())
-        except (httpx.HTTPError, ValueError) as error:
-            logger.info("handle resolution failed for %s: %r", did, error)
-            return None
+        document = await fetch_did_document(
+            self.client, did, self.plc_url, self.is_public
+        )
+        return handle_from_did_document(document)
 
     def _remember(self, did: str, handle: str | None) -> None:
         """

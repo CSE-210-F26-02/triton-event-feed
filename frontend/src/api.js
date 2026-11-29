@@ -43,142 +43,296 @@ export function toQueryString(params = {}) {
   return queryString ? `?${queryString}` : "";
 }
 
+/** How long a request may take before it is abandoned (and a GET falls back). */
+export const DEFAULT_TIMEOUT_MS = 8000;
+
+/** HTTP statuses the client treats specially. */
+const HTTP_NO_CONTENT = 204;
+const HTTP_FIRST_SERVER_ERROR = 500;
+
+/** Header the service worker (sw.js) adds to responses it served from its cache. */
+const STALE_HEADER = "x-cm-stale";
+const STALE_HEADER_VALUE = "1";
+
+/**
+ * The Authorization header carrying a service auth token (proof of which account is
+ * asking; see serviceAuth.js).
+ * @param {string} authToken - the token
+ * @returns {Record<string, string>} - {Authorization: "Bearer <token>"}
+ */
+const bearer = (authToken) => ({ Authorization: `Bearer ${authToken}` });
+
+/** ApiError messages. */
+const OFFLINE_MESSAGE = "Network unavailable";
+const INVALID_JSON_MESSAGE = "The server sent a response that is not JSON";
+
 /**
  * @typedef {{data: any, stale: boolean, savedAt?: number}} GetResult
  */
 
 /**
+ * Everything one API client needs to send requests.
+ * @typedef {object} ApiClientContext
+ * @property {string} root - the API base URL without a trailing "/"
+ * @property {typeof fetch} fetchImpl - sends HTTP requests
+ * @property {import('./cache.js').Cache} cache - the last good GET responses
+ * @property {number} timeoutMs - the request timeout
+ */
+
+/**
+ * Build a request URL.
+ * @param {ApiClientContext} client - the client
+ * @param {string} path - e.g. "/api/events"
+ * @param {Record<string, any>} [params] - query parameters
+ * @returns {string} - the full URL
+ */
+const buildUrl = (client, path, params) =>
+  `${client.root}${path}${toQueryString(params)}`;
+
+/**
+ * Send one HTTP request with a JSON body (if any), abandoning it after the timeout.
+ * @param {ApiClientContext} client - the client
+ * @param {string} method - e.g. "GET" or "POST"
+ * @param {string} requestUrl - the full URL
+ * @param {object} [body] - the JSON body, for writes
+ * @param {Record<string, string>} [extraHeaders] - more headers, e.g. Authorization
+ * @returns {Promise<Response>} - the response, whatever its status
+ * @throws {Error} when the network fails or the timeout passes (fetch rejects)
+ */
+async function request(client, method, requestUrl, body, extraHeaders = {}) {
+  const abortController = new AbortController();
+  const timer = setTimeout(() => abortController.abort(), client.timeoutMs);
+  try {
+    const requestInit = {
+      method,
+      signal: abortController.signal,
+      headers: { Accept: "application/json", ...extraHeaders },
+    };
+    if (body !== undefined) {
+      requestInit.headers["Content-Type"] = "application/json";
+      requestInit.body = JSON.stringify(body);
+    }
+    return await client.fetchImpl(requestUrl, requestInit);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Decode a response body as JSON.
+ * @param {Response} response - the response to read
+ * @returns {Promise<any>} - the decoded body, or null when it is empty
+ * @throws {ApiError} when the body is not valid JSON
+ */
+async function parse(response) {
+  if (response.status === HTTP_NO_CONTENT) return null;
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ApiError(INVALID_JSON_MESSAGE, { status: response.status });
+  }
+}
+
+/**
+ * The ApiError for a failed response, with its decoded body when there is one.
+ * @param {Response} response - a non-2xx response
+ * @returns {Promise<ApiError>} - the error to throw
+ */
+async function errorFrom(response) {
+  let body = null;
+  try {
+    body = await parse(response);
+  } catch {
+    /* non-JSON error body */
+  }
+  return new ApiError(`HTTP ${response.status}`, {
+    status: response.status,
+    body,
+  });
+}
+
+/**
+ * Answer a failed GET from the cache, marked stale.
+ * @param {ApiClientContext} client - the client
+ * @param {string} requestUrl - the URL that failed
+ * @param {boolean} useCache - false for requests that must never be served stale
+ * @param {unknown} error - why the request failed
+ * @returns {GetResult} - the cached response
+ * @throws {ApiError} the server's error, or an offline error, when nothing is cached
+ */
+function fallback(client, requestUrl, useCache, error) {
+  const cachedEntry = useCache ? client.cache.get(requestUrl) : null;
+  if (cachedEntry)
+    return {
+      data: cachedEntry.value,
+      stale: true,
+      savedAt: cachedEntry.savedAt,
+    };
+  if (error instanceof ApiError) throw error;
+  throw new ApiError(OFFLINE_MESSAGE, { offline: true });
+}
+
+/**
+ * GET with cache write-through and stale fallback (network failure, timeout or 5xx).
+ * @param {ApiClientContext} client - the client
+ * @param {string} path - e.g. "/api/events"
+ * @param {Record<string, any>} [params] - query parameters
+ * @param {{useCache?: boolean, headers?: Record<string, string>}} [options] -
+ *   useCache false: never cache or fall back; headers: extra request headers
+ * @returns {Promise<GetResult>} - the data, and whether it is a stale copy
+ * @throws {ApiError} for 4xx responses, or when offline with nothing cached
+ */
+async function get(client, path, params, { useCache = true, headers } = {}) {
+  const requestUrl = buildUrl(client, path, params);
+  let response;
+  try {
+    response = await request(client, "GET", requestUrl, undefined, headers);
+  } catch (error) {
+    return fallback(client, requestUrl, useCache, error);
+  }
+  if (response.status >= HTTP_FIRST_SERVER_ERROR)
+    return fallback(client, requestUrl, useCache, await errorFrom(response));
+  if (!response.ok) throw await errorFrom(response);
+  const responseBody = await parse(response);
+  const servedFromWorkerCache =
+    response.headers?.get?.(STALE_HEADER) === STALE_HEADER_VALUE;
+  if (useCache && !servedFromWorkerCache)
+    client.cache.set(requestUrl, responseBody);
+  return { data: responseBody, stale: servedFromWorkerCache };
+}
+
+/**
+ * Send a write; writes never fall back to the cache.
+ * @param {ApiClientContext} client - the client
+ * @param {string} method - e.g. "POST"
+ * @param {string} path - e.g. "/api/import/ical"
+ * @param {object} body - the JSON body
+ * @param {{params?: Record<string, any>, headers?: Record<string, string>}} [options]
+ *   - query parameters and extra request headers
+ * @returns {Promise<any>} - the decoded response body
+ * @throws {ApiError} for non-2xx responses, or when offline
+ */
+async function send(client, method, path, body, { params, headers } = {}) {
+  let response;
+  try {
+    response = await request(
+      client,
+      method,
+      buildUrl(client, path, params),
+      body,
+      headers,
+    );
+  } catch {
+    throw new ApiError(OFFLINE_MESSAGE, { offline: true });
+  }
+  if (!response.ok) throw await errorFrom(response);
+  return parse(response);
+}
+
+/**
+ * The notification endpoints (backend/api/subscriptions.py). Notifications are given
+ * only to their account: each request carries a service auth token from that account's
+ * own PDS (see serviceAuth.js), and the live stream is opened with a one-time ticket.
+ * @param {ApiClientContext} client - the client
+ * @returns {object} - notifications, notificationStreamTicket, notificationStreamUrl
+ */
+function notificationEndpoints(client) {
+  return {
+    /**
+     * An account's notifications (backend/api/subscriptions.py), given only to that
+     * account: the request carries a service auth token from its own PDS.
+     * @param {string} subscriberId - the subscriber's DID
+     * @param {number|null} since - the last notification id seen, or null
+     * @param {string} authToken - a fresh service auth token for subscriberId
+     * @returns {Promise<GetResult>} - `[Notification]` (never served from cache)
+     */
+    notifications: (subscriberId, since, authToken) =>
+      get(
+        client,
+        "/api/notifications",
+        { subscriberId, since },
+        { useCache: false, headers: bearer(authToken) },
+      ),
+    /**
+     * Buy a one-time ticket for the live stream with a service auth token.
+     * @param {string} subscriberId - the subscriber's DID
+     * @param {string} authToken - a fresh service auth token for subscriberId
+     * @returns {Promise<{data: {ticket: string, expiresInSeconds: number}}>} - the
+     *   ticket, shaped like a GET result
+     */
+    notificationStreamTicket: async (subscriberId, authToken) => ({
+      data: await send(
+        client,
+        "POST",
+        "/api/notifications/stream-ticket",
+        {},
+        {
+          params: { subscriberId },
+          headers: bearer(authToken),
+        },
+      ),
+    }),
+    /**
+     * The live stream's URL, for EventSource.
+     * @param {string} subscriberId - the subscriber's DID
+     * @param {string} ticket - a one-time ticket from notificationStreamTicket
+     * @returns {string} - the URL
+     */
+    notificationStreamUrl: (subscriberId, ticket) =>
+      buildUrl(client, "/api/notifications/stream", { subscriberId, ticket }),
+  };
+}
+
+/**
  * Create the API client.
  * @param {{baseUrl?: string, fetchImpl?: typeof fetch, cache?: import('./cache.js').Cache,
- *          timeoutMs?: number}} [opts]
+ *          timeoutMs?: number}} [options] - all optional; fetchImpl and cache are
+ *   injected for tests and ?mock mode
+ * @returns {object} - one method per backend endpoint (see below)
  */
 export function createApi({
   baseUrl = "",
   fetchImpl = (...fetchArguments) => fetch(...fetchArguments),
   cache = createCache(),
-  timeoutMs = 8000,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
-  const root = baseUrl.replace(/\/$/, "");
-  const url = (path, params) => `${root}${path}${toQueryString(params)}`;
-
-  async function request(method, requestUrl, body) {
-    const abortController = new AbortController();
-    const timer = setTimeout(() => abortController.abort(), timeoutMs);
-    try {
-      const requestInit = {
-        method,
-        signal: abortController.signal,
-        headers: { Accept: "application/json" },
-      };
-      if (body !== undefined) {
-        requestInit.headers["Content-Type"] = "application/json";
-        requestInit.body = JSON.stringify(body);
-      }
-      return await fetchImpl(requestUrl, requestInit);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function parse(response) {
-    if (response.status === 204) return null;
-    const text = await response.text();
-    return text ? JSON.parse(text) : null;
-  }
-
-  async function errorFrom(response) {
-    let body = null;
-    try {
-      body = await parse(response);
-    } catch {
-      /* non-JSON error body */
-    }
-    return new ApiError(`HTTP ${response.status}`, {
-      status: response.status,
-      body,
-    });
-  }
-
-  /** GET with cache write-through and stale fallback. */
-  async function get(path, params, { useCache = true } = {}) {
-    const requestUrl = url(path, params);
-    let response;
-    try {
-      response = await request("GET", requestUrl);
-    } catch (error) {
-      return fallback(requestUrl, useCache, error);
-    }
-    if (response.status >= 500)
-      return fallback(requestUrl, useCache, await errorFrom(response));
-    if (!response.ok) throw await errorFrom(response);
-    const responseBody = await parse(response);
-    // The service worker marks responses it served from its own cache.
-    const swStale = response.headers?.get?.("x-cm-stale") === "1";
-    if (useCache && !swStale) cache.set(requestUrl, responseBody);
-    return swStale
-      ? { data: responseBody, stale: true }
-      : { data: responseBody, stale: false };
-  }
-
-  function fallback(requestUrl, useCache, error) {
-    const cachedEntry = useCache ? cache.get(requestUrl) : null;
-    if (cachedEntry)
-      return {
-        data: cachedEntry.value,
-        stale: true,
-        savedAt: cachedEntry.savedAt,
-      };
-    if (error instanceof ApiError) throw error;
-    throw new ApiError("Network unavailable", { offline: true });
-  }
-
-  async function send(method, path, body) {
-    let response;
-    try {
-      response = await request(method, url(path), body);
-    } catch {
-      throw new ApiError("Network unavailable", { offline: true });
-    }
-    if (!response.ok) throw await errorFrom(response);
-    return parse(response);
-  }
-
+  /** @type {ApiClientContext} */
+  const client = {
+    root: baseUrl.replace(/\/$/, ""),
+    fetchImpl,
+    cache,
+    timeoutMs,
+  };
   return {
     /** @returns {Promise<GetResult>} `{ok:true}` */
-    health: () => get("/api/health", undefined, { useCache: false }),
+    health: () => get(client, "/api/health", undefined, { useCache: false }),
     /** @returns {Promise<GetResult>} `{devMode, jetstreamEnabled, eventNsid, listenerNsid}` */
-    config: () => get("/api/config"),
+    config: () => get(client, "/api/config"),
     /**
      * @param {{tag?: string[], group?: string, q?: string, before?: string, after?: string,
      *          limit?: number, cursor?: string}} [params]
      * @returns {Promise<GetResult>} `{events, cursor}`
      */
-    listEvents: (params) => get("/api/events", params),
+    listEvents: (params) => get(client, "/api/events", params),
     /** @param {string} uri @returns {Promise<GetResult>} EventView & {updates} */
-    getEvent: (uri) => get("/api/event", { uri }),
+    getEvent: (uri) => get(client, "/api/event", { uri }),
     /** @returns {Promise<GetResult>} `[{value,count}]` */
-    tags: () => get("/api/tags"),
+    tags: () => get(client, "/api/tags"),
     /** @returns {Promise<GetResult>} `[{value,count}]` */
-    groups: () => get("/api/groups"),
+    groups: () => get(client, "/api/groups"),
     // Subscriptions (#19) are app.communitymap.subscription records on the user's PDS
     // (see atproto.js / subscriptions.js), so there are no subscription endpoints here.
-    /**
-     * STUB(#5): not served by the backend yet. `subscriberId` is the subscriber's DID.
-     * @param {string} subscriberId @param {number|null} [since] notification id
-     * @returns {Promise<GetResult>} `[Notification]` (never served from cache)
-     */
-    notifications: (subscriberId, since) =>
-      get("/api/notifications", { subscriberId, since }, { useCache: false }),
-    /** @param {string} subscriberId @returns {string} SSE URL for EventSource */
-    notificationStreamUrl: (subscriberId) =>
-      url("/api/notifications/stream", { subscriberId }),
+    ...notificationEndpoints(client),
     /** @param {string} icalUrl @returns {Promise<{imported:number}>} */
-    importIcal: (icalUrl) => send("POST", "/api/import/ical", { url: icalUrl }),
+    importIcal: (icalUrl) =>
+      send(client, "POST", "/api/import/ical", { url: icalUrl }),
     /**
      * Demo mode only: hand the backend a record change as if it came from the network.
      * @param {object} commit a message shaped like a Jetstream commit (see devWriter.js)
      * @returns {Promise<{ok:true}>}
      */
-    postDevRecord: (commit) => send("POST", "/api/dev/records", commit),
+    postDevRecord: (commit) => send(client, "POST", "/api/dev/records", commit),
   };
 }

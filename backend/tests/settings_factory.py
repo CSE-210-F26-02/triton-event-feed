@@ -18,6 +18,8 @@ from config import (
 BASE_TEST_SETTINGS = Settings(
     is_prod=False,
     cors_allowed_origins=[ANY_ORIGIN],
+    public_site_url=None,
+    service_did="did:web:localhost",
     api_host="127.0.0.1",
     api_port=8000,
     log_level="INFO",

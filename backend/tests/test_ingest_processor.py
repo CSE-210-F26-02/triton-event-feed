@@ -9,8 +9,16 @@ from typing import Any
 
 import pytest
 
-from ingest.processor import CommitProcessor, diff_events, extract_hashtags
-from models import EVENT_NSID, LISTENER_NSID, POST_NSID, EventRecord
+from ingest.diff import diff_events
+from ingest.hashtags import extract_hashtags
+from ingest.processor import CommitProcessor
+from models import (
+    EVENT_NSID,
+    LISTENER_NSID,
+    POST_NSID,
+    SUBSCRIPTION_NSID,
+    EventRecord,
+)
 from tests.ingest_fakes import (
     FakeNotifier,
     FakeResolver,
@@ -421,3 +429,159 @@ async def test_post_partial_or_missing_tag_ignored(
 def test_extract_hashtags() -> None:
     record = post("Hi #One, #two! mid#no #thr-ee.")
     assert extract_hashtags(record) == {"one", "two", "thr-ee"}
+
+
+# ---- subscriptions ----------------------------------------------------------
+
+SUBSCRIBER_DID = "did:plc:student"
+
+
+def subscription_record(subject_uri: str = EVENT_URI) -> dict[str, Any]:
+    """
+    Build a subscription record's JSON, as the frontend saves it.
+
+    :param subject_uri: the AT URI of the followed event.
+    :returns: the record.
+    """
+    return {
+        "$type": SUBSCRIPTION_NSID,
+        "subject": {"uri": subject_uri, "cid": "bafy-event"},
+        "createdAt": "2026-11-11T00:00:00Z",
+    }
+
+
+def subscription_uri(record_key: str) -> str:
+    """
+    The AT URI of one of the student's subscription records.
+
+    :param record_key: the record's key.
+    :returns: at://<student DID>/app.communitymap.subscription/<key>.
+    """
+    return f"at://{SUBSCRIBER_DID}/{SUBSCRIPTION_NSID}/{record_key}"
+
+
+async def test_subscription_record_subscribes_its_author(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await processor.handle(
+        commit(
+            SUBSCRIPTION_NSID,
+            "create",
+            "s1",
+            subscription_record(),
+            did=SUBSCRIBER_DID,
+        )
+    )
+    assert store.subscribers_of(EVENT_URI) == [SUBSCRIBER_DID]
+    assert store.subscriptions == {
+        subscription_uri("s1"): (SUBSCRIBER_DID, EVENT_URI)
+    }
+
+
+async def test_deleting_the_record_unsubscribes(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    for record_key in ("s1", "s2"):  # e.g. one per device
+        await processor.handle(
+            commit(
+                SUBSCRIPTION_NSID,
+                "create",
+                record_key,
+                subscription_record(),
+                did=SUBSCRIBER_DID,
+            )
+        )
+    await processor.handle(
+        commit(SUBSCRIPTION_NSID, "delete", "s1", did=SUBSCRIBER_DID)
+    )
+    assert store.subscribers_of(EVENT_URI) == [SUBSCRIBER_DID]
+    await processor.handle(
+        commit(SUBSCRIPTION_NSID, "delete", "s2", did=SUBSCRIBER_DID)
+    )
+    assert store.subscribers_of(EVENT_URI) == []
+
+
+@pytest.mark.parametrize(
+    "invalid_record",
+    [
+        {},
+        {**subscription_record(), "$type": "app.example.other"},
+        subscription_record(f"at://{AUTHOR_DID}/{LISTENER_NSID}/l1"),
+        {**subscription_record(), "subject": {"uri": EVENT_URI}},
+        {**subscription_record(), "createdAt": "yesterday"},
+    ],
+)
+async def test_invalid_subscription_records_are_ignored(
+    processor: CommitProcessor, store: FakeStore, invalid_record
+) -> None:
+    await processor.handle(
+        commit(
+            SUBSCRIPTION_NSID,
+            "create",
+            "s1",
+            invalid_record,
+            did=SUBSCRIBER_DID,
+        )
+    )
+    assert store.subscriptions == {}
+
+
+async def test_an_edit_that_breaks_the_record_ends_the_subscription(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await processor.handle(
+        commit(
+            SUBSCRIPTION_NSID,
+            "create",
+            "s1",
+            subscription_record(),
+            did=SUBSCRIBER_DID,
+        )
+    )
+    await processor.handle(
+        commit(SUBSCRIPTION_NSID, "update", "s1", {}, did=SUBSCRIBER_DID)
+    )
+    assert store.subscriptions == {}
+
+
+async def test_subscribers_are_notified_by_did_when_the_event_changes(
+    store: FakeStore,
+) -> None:
+    notified: list[tuple[str, str]] = []
+
+    class RecordingNotifier(FakeNotifier):
+        """
+        Records which DIDs each publish would reach.
+        """
+
+        async def publish(self, event_uri, kind, message):
+            """
+            Note every subscriber of the event.
+
+            :param event_uri: the event's id (its AT URI).
+            :param kind: what happened.
+            :param message: the readable text.
+            :returns: how many subscribers were notified.
+            """
+            subscribers = store.subscribers_of(event_uri)
+            notified.extend(
+                (subscriber, message) for subscriber in subscribers
+            )
+            return len(subscribers)
+
+    processor = CommitProcessor(store, RecordingNotifier(store))
+    await processor.handle(commit(EVENT_NSID, "create", "ev1", event_record()))
+    await processor.handle(
+        commit(
+            SUBSCRIPTION_NSID,
+            "create",
+            "s1",
+            subscription_record(),
+            did=SUBSCRIBER_DID,
+        )
+    )
+    moved = event_record(location={"name": "Sun God Lawn"})
+    await processor.handle(commit(EVENT_NSID, "update", "ev1", moved))
+    assert notified == [
+        (SUBSCRIBER_DID, "Location changed: Price Center → Sun God Lawn")
+    ]

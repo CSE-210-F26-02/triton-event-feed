@@ -2,6 +2,7 @@
 Tests for the SQLite event index (store/sqlite.py).
 """
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -18,6 +19,7 @@ from models import (
 )
 from seed import seed
 from store.sqlite import SqliteStore, to_iso
+from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 
 
 def uris(page):
@@ -64,7 +66,11 @@ def test_get_event_roundtrip(store, make_event):
 def test_delete_event(store, make_event):
     event = make_event(tags=["food"])
     store.upsert_event(event)
-    store.subscribe("subscriber1", event.uri)
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s1"),
+        SUBSCRIBER_DID,
+        event.uri,
+    )
     assert store.delete_event(event.uri) is True
     assert store.subscribers_of(event.uri) == []
     assert store.delete_event(event.uri) is False
@@ -154,13 +160,17 @@ def test_delete_expired_cascades(store, make_event, now):
     live = make_event("live", start_in_hours=-1, end_in_hours=1, tags=["food"])
     store.upsert_event(old)
     store.upsert_event(live)
-    store.subscribe("subscriber1", old.uri)
-    store.subscribe("subscriber1", live.uri)
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s1"), SUBSCRIBER_DID, old.uri
+    )
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s2"), SUBSCRIBER_DID, live.uri
+    )
     store.add_update(EventUpdate(event_uri=old.uri, text="hi", created_at=now))
     assert store.delete_expired(now) == [old.uri]
     assert store.get_event(old.uri) is None
     assert store.list_updates(old.uri) == []
-    assert store.subscriptions_of("subscriber1") == [live.uri]
+    assert store.subscriptions_of(SUBSCRIBER_DID) == [live.uri]
     assert store.list_tags(now - timedelta(hours=5)) == [
         Count(value="food", count=1)
     ]
@@ -219,15 +229,67 @@ def test_listeners(store, now):
     assert store.listener_dids() == ["did:b"]
 
 
-def test_subscriptions(store):
-    store.subscribe("sub-a", "at://e1")
-    store.subscribe("sub-a", "at://e1")
-    store.subscribe("sub-b", "at://e1")
-    store.subscribe("sub-a", "at://e2")
-    assert store.subscribers_of("at://e1") == ["sub-a", "sub-b"]
-    assert store.subscriptions_of("sub-a") == ["at://e1", "at://e2"]
-    store.unsubscribe("sub-a", "at://e1")
-    assert store.subscribers_of("at://e1") == ["sub-b"]
+def test_subscriptions_are_keyed_by_record_and_listed_by_did(store):
+    alice, bob = "did:plc:alice", "did:plc:bob"
+    alice_first = subscription_record_uri(alice, "s1")
+    alice_duplicate = subscription_record_uri(alice, "s2")
+    store.save_subscription(alice_first, alice, "at://e1")
+    store.save_subscription(alice_first, alice, "at://e1")  # idempotent
+    store.save_subscription(alice_duplicate, alice, "at://e1")
+    store.save_subscription(subscription_record_uri(bob, "s1"), bob, "at://e1")
+    store.save_subscription(
+        subscription_record_uri(alice, "s3"), alice, "at://e2"
+    )
+    assert store.subscribers_of("at://e1") == [alice, bob]  # once each
+    assert store.subscriptions_of(alice) == ["at://e1", "at://e2"]
+    # Two records for one event: deleting one keeps the subscription.
+    store.delete_subscription(alice_first)
+    assert store.subscribers_of("at://e1") == [alice, bob]
+    store.delete_subscription(alice_duplicate)
+    store.delete_subscription(alice_duplicate)  # idempotent
+    assert store.subscribers_of("at://e1") == [bob]
+
+
+def test_updated_subscription_record_follows_its_new_event(store):
+    record_uri = subscription_record_uri(SUBSCRIBER_DID, "s1")
+    store.save_subscription(record_uri, SUBSCRIBER_DID, "at://e1")
+    store.save_subscription(record_uri, SUBSCRIBER_DID, "at://e2")
+    assert store.subscriptions_of(SUBSCRIBER_DID) == ["at://e2"]
+
+
+def test_delete_subscriptions_to_one_event(store):
+    store.save_subscription(
+        subscription_record_uri("did:plc:a", "s1"), "did:plc:a", "at://e1"
+    )
+    store.save_subscription(
+        subscription_record_uri("did:plc:b", "s1"), "did:plc:b", "at://e1"
+    )
+    store.save_subscription(
+        subscription_record_uri("did:plc:a", "s2"), "did:plc:a", "at://e2"
+    )
+    store.delete_subscriptions_to("at://e1")
+    assert store.subscribers_of("at://e1") == []
+    assert store.subscribers_of("at://e2") == ["did:plc:a"]
+
+
+def test_obsolete_anonymous_subscriptions_table_is_dropped(tmp_path):
+    database_path = str(tmp_path / "old.db")
+    old_database = sqlite3.connect(database_path)
+    old_database.execute(
+        "CREATE TABLE subscriptions (subscriber_id TEXT, event_uri TEXT)"
+    )
+    old_database.commit()
+    old_database.close()
+    upgraded = SqliteStore(database_path)
+    tables = {
+        row[0]
+        for row in upgraded._connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    upgraded.close()
+    assert "subscriptions" not in tables
+    assert "subscription_records" in tables
 
 
 def test_notifications(store, now):

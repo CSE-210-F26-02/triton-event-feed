@@ -19,7 +19,14 @@ from fastapi.responses import JSONResponse
 
 from api.deps import get_app_settings, get_store
 from config import Settings
-from models import BoundingBox, EventQuery, SortOrder
+from models import (
+    DEFAULT_PAGE_SIZE,
+    MAX_GROUP_LENGTH,
+    MAX_PAGE_SIZE,
+    BoundingBox,
+    EventQuery,
+    SortOrder,
+)
 from store.base import EventStore
 from utils.views import event_view, update_view
 
@@ -42,12 +49,9 @@ HTTP_UNPROCESSABLE = 422
 # Query-string limits, so a single request cannot ask for unbounded work.
 MAX_TAG_PARAMS = 32
 MAX_TAGS_PARAMS = 400
-MAX_GROUP_LENGTH = 100
 MAX_SEARCH_TEXT_LENGTH = 200
 MAX_BBOX_LENGTH = 100
 MAX_CURSOR_LENGTH = 1000
-DEFAULT_PAGE_SIZE = 20
-MAX_PAGE_SIZE = 100
 
 
 def _visible_cutoff(now: datetime, settings: Settings) -> datetime:
@@ -193,8 +197,8 @@ def list_events(
     :param after: ?after=, only events that end after this time (default:
         now, minus the grace period).
     :param bbox: ?bbox=, only events inside this map area.
-    :param sort: ?sort=, "soonest" (by start time) or "newest" (by index
-        time).
+    :param sort: ?sort=, "soonest" (by start time) or "newest" (by the
+        record's createdAt, newest first).
     :param limit: ?limit=, the page size.
     :param cursor: ?cursor=, the cursor of the previous page.
     :returns: {"events": [...], "cursor": ...} with an ETag.

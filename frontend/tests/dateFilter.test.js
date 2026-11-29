@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { filterEventsByDate } from "../src/filters.js";
-import { compareDayKeys, createDateFilter } from "../src/views/dateFilter.js";
+import { compareDayKeys } from "../src/dateSelection.js";
+import { createDateFilter } from "../src/views/dateFilter.js";
 
 const selection = (dates) => ({ mode: "multiple", dates });
 const event = (startsAt, endsAt) => ({ startsAt, endsAt });

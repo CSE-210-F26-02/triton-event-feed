@@ -4,11 +4,15 @@
  * notifications. Split out of subscriptions.js when subscriptions moved into records in each
  * user's own account, on their PDS (#19).
  *
- * STUB(#5 / delivery): the backend does not serve /api/notifications yet. The stream is
- * keyed by the subscriber's DID (their permanent account id), because the indexer (#5)
- * will learn who to notify from the app.communitymap.subscription records saved in each
- * user's own account. Until then the stream
- * simply fails to connect and retries with backoff, which is harmless.
+ * Keyed by the subscriber's DID (their permanent account id): the backend learns who to
+ * notify from the app.communitymap.subscription records in each user's own account
+ * (delivered by Jetstream; see backend/ingest/processor.py) and serves each account's
+ * notifications at /api/notifications and /api/notifications/stream.
+ *
+ * Only the account itself may read them: every request carries a fresh service auth
+ * token from the user's own PDS (serviceAuth.js, through `getAuthToken`). The live
+ * stream cannot send headers (EventSource), so it is opened with a one-time ticket that
+ * a token buys first (POST /api/notifications/stream-ticket).
  * @module notifications
  */
 import { getStorage, runInBackground, storageGet, storageSet } from "./util.js";
@@ -93,19 +97,246 @@ function showNotification(notification, { toast, NotificationImpl }) {
 }
 
 /**
+ * Everything one notification client remembers and depends on.
+ * @typedef {object} NotificationClient
+ * @property {object} api - the AppView client (notifications, stream ticket, stream URL)
+ * @property {(subscriberId: string) => Promise<string|null>} getAuthToken - a fresh
+ *   service auth token for that DID, or null when there is none (logged out)
+ * @property {Storage|null} storage - where the last seen id is kept per DID
+ * @property {typeof EventSource|null} EventSourceImpl - opens the live stream
+ * @property {typeof Notification|null} NotificationImpl - shows system notifications
+ * @property {(message: string) => void} toast - shows a message in the page
+ * @property {(notification: object) => void} onNotification - told about each one
+ * @property {number} baseDelayMs - the first reconnect delay
+ * @property {string|null} subscriberId - the watched DID, or null
+ * @property {number|null} lastId - the newest notification id delivered
+ * @property {EventSource|null} eventSource - the open stream, or null
+ * @property {boolean} connecting - true while a ticket is being fetched
+ * @property {number} attempts - failed connects since the last success
+ * @property {ReturnType<typeof setTimeout>|null} timer - the pending reconnect
+ */
+
+/**
+ * The storage key of a DID's last seen notification id.
+ * @param {string|null} subscriberId - the DID
+ * @returns {string} - the key
+ */
+const lastIdKey = (subscriberId) => `${LAST_KEY_PREFIX}:${subscriberId}`;
+
+/**
+ * Remember the newest delivered notification id (in memory and in storage).
+ * @param {NotificationClient} client - the client
+ * @param {number|null} id - the id
+ * @returns {void}
+ */
+function setLastId(client, id) {
+  client.lastId = id;
+  storageSet(
+    client.storage,
+    lastIdKey(client.subscriberId),
+    id == null ? null : String(id),
+  );
+}
+
+/**
+ * Show and pass on every notification not delivered yet.
+ * @param {NotificationClient} client - the client
+ * @param {object[]} received - notifications from the stream or a catch-up
+ * @returns {void}
+ */
+function deliverNotifications(client, received) {
+  const { fresh, lastId: newestId } = mergeNotifications(
+    client.lastId,
+    received,
+  );
+  setLastId(client, newestId);
+  for (const notification of fresh) {
+    showNotification(notification, client);
+    client.onNotification(notification);
+  }
+}
+
+/**
+ * Fetch notifications missed while disconnected. The first run for a DID only records
+ * a baseline (old notifications are not replayed as toasts).
+ * @param {NotificationClient} client - the client
+ * @returns {Promise<void>} - resolves once they are delivered (or nothing was fetched)
+ */
+async function catchUp(client) {
+  const forSubscriber = client.subscriberId;
+  if (!forSubscriber) return;
+  try {
+    const authToken = await client.getAuthToken(forSubscriber);
+    if (!authToken || forSubscriber !== client.subscriberId) return;
+    const { data: missedNotifications } = await client.api.notifications(
+      forSubscriber,
+      client.lastId,
+      authToken,
+    );
+    if (forSubscriber !== client.subscriberId) return;
+    if (client.lastId == null)
+      setLastId(
+        client,
+        mergeNotifications(null, missedNotifications).lastId ?? 0,
+      );
+    else deliverNotifications(client, missedNotifications);
+  } catch {
+    /* offline, or the token was refused; the next reconnect retries */
+  }
+}
+
+/**
+ * Close the live stream and cancel a pending reconnect.
+ * @param {NotificationClient} client - the client
+ * @returns {void}
+ */
+function disconnect(client) {
+  clearTimeout(client.timer);
+  client.eventSource?.close();
+  client.eventSource = null;
+}
+
+/**
+ * Try to connect again later, waiting longer after each failure.
+ * @param {NotificationClient} client - the client
+ * @returns {void}
+ */
+function scheduleReconnect(client) {
+  clearTimeout(client.timer);
+  client.timer = setTimeout(
+    () => runInBackground(connect(client), "Reconnecting to notifications"),
+    backoffMs(client.attempts++, client.baseDelayMs),
+  );
+}
+
+/**
+ * A one-time ticket for the watched account's stream, bought with a service auth
+ * token (EventSource cannot send the token itself).
+ * @param {NotificationClient} client - the client
+ * @param {string} forSubscriber - the DID being watched when the attempt started
+ * @returns {Promise<string|null>} - the ticket, or null when there is no token
+ */
+async function streamTicket(client, forSubscriber) {
+  const authToken = await client.getAuthToken(forSubscriber);
+  if (!authToken) return null;
+  const { data } = await client.api.notificationStreamTicket(
+    forSubscriber,
+    authToken,
+  );
+  return typeof data?.ticket === "string" ? data.ticket : null;
+}
+
+/**
+ * Listen on a stream URL: catch up once it opens, deliver its messages, and reconnect
+ * with backoff when it fails.
+ * @param {NotificationClient} client - the client
+ * @param {string} streamUrl - the stream URL, with its ticket
+ * @returns {void}
+ */
+function openEventSource(client, streamUrl) {
+  const eventSource = new client.EventSourceImpl(streamUrl);
+  client.eventSource = eventSource;
+  eventSource.onopen = () => {
+    client.attempts = 0;
+    runInBackground(catchUp(client), "Catching up on notifications");
+  };
+  eventSource.onmessage = (message) => {
+    try {
+      deliverNotifications(client, [JSON.parse(message.data)]);
+    } catch {
+      /* ignore a malformed message */
+    }
+  };
+  eventSource.onerror = () => {
+    disconnect(client);
+    scheduleReconnect(client);
+  };
+}
+
+/**
+ * Open the live stream for the watched account (a no-op when one is open or opening).
+ * @param {NotificationClient} client - the client
+ * @returns {Promise<void>} - resolves once the stream is opening, or the attempt failed
+ *   (a reconnect is then scheduled)
+ */
+async function connect(client) {
+  if (!client.EventSourceImpl || !client.subscriberId) return;
+  if (client.eventSource || client.connecting) return;
+  clearTimeout(client.timer);
+  client.connecting = true;
+  const forSubscriber = client.subscriberId;
+  try {
+    const ticket = await streamTicket(client, forSubscriber);
+    // Stop when logged out (no ticket), or the watched account changed meanwhile.
+    if (!ticket || forSubscriber !== client.subscriberId || client.eventSource)
+      return;
+    openEventSource(
+      client,
+      client.api.notificationStreamUrl(forSubscriber, ticket),
+    );
+  } catch {
+    scheduleReconnect(client);
+  } finally {
+    client.connecting = false;
+  }
+}
+
+/**
+ * Start (or keep) the stream for a DID, or stop it for null. Switching DIDs reconnects.
+ * @param {NotificationClient} client - the client
+ * @param {unknown} id - the subscriber's DID, or null
+ * @returns {void}
+ */
+function watch(client, id) {
+  const nextSubscriberId = typeof id === "string" && id ? id : null;
+  if (nextSubscriberId !== client.subscriberId) {
+    disconnect(client);
+    client.subscriberId = nextSubscriberId;
+    client.attempts = 0;
+    client.lastId = nextSubscriberId
+      ? parseLastId(storageGet(client.storage, lastIdKey(nextSubscriberId)))
+      : null;
+  }
+  if (client.subscriberId)
+    runInBackground(connect(client), "Connecting to live notifications");
+}
+
+/**
+ * Ask for system-notification permission once per browser (first subscribe).
+ * @param {NotificationClient} client - the client
+ * @returns {Promise<void>} - resolves once the user answered (or it was not asked)
+ */
+async function askPermissionOnce({ NotificationImpl, storage }) {
+  if (!NotificationImpl || NotificationImpl.permission !== "default") return;
+  if (storageGet(storage, ASKED_KEY)) return;
+  storageSet(storage, ASKED_KEY, "1");
+  try {
+    await NotificationImpl.requestPermission();
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
  * Create the notification client. Call `watch(did)` while the user has subscriptions and
  * `watch(null)` otherwise.
- * @param {{api: {notifications(id: string, since: number|null): Promise<{data: any}>,
- *   notificationStreamUrl(id: string): string}, storage?: Storage|null,
- *   EventSourceImpl?: typeof EventSource|null, NotificationImpl?: typeof Notification|null,
- *   toast?: (message: string) => void, onNotification?: (notification: object) => void,
- *   baseDelayMs?: number}} opts
+ * @param {{api: {notifications(id: string, since: number|null, authToken: string):
+ *   Promise<{data: any}>, notificationStreamTicket(id: string, authToken: string):
+ *   Promise<{data: {ticket: string}}>, notificationStreamUrl(id: string, ticket: string):
+ *   string}, getAuthToken: (subscriberId: string) => Promise<string|null>,
+ *   storage?: Storage|null, EventSourceImpl?: typeof EventSource|null,
+ *   NotificationImpl?: typeof Notification|null, toast?: (message: string) => void,
+ *   onNotification?: (notification: object) => void, baseDelayMs?: number}} options -
+ *   `getAuthToken` returns a fresh service auth token for that DID, or null when it
+ *   cannot (e.g. logged out), in which case nothing is fetched
  * @returns {{watch(subscriberId: string|null): void, reconnectNow(): void,
  *   catchUp(): Promise<void>, askPermissionOnce(): Promise<void>, disconnect(): void,
- *   readonly subscriberId: string|null}}
+ *   readonly subscriberId: string|null}} - the client
+ * @throws {TypeError} when getAuthToken is missing
  */
 export function createNotifications({
   api,
+  getAuthToken,
   storage = getStorage("localStorage"),
   EventSourceImpl = globalThis.EventSource ?? null,
   NotificationImpl = globalThis.Notification ?? null,
@@ -113,113 +344,38 @@ export function createNotifications({
   onNotification = () => {},
   baseDelayMs = DEFAULT_BASE_DELAY_MS,
 }) {
-  let subscriberId = null;
-  let lastId = null;
-  let eventSource = null;
-  let attempts = 0;
-  let timer = null;
-
-  const lastKey = () => `${LAST_KEY_PREFIX}:${subscriberId}`;
-
-  function setLast(id) {
-    lastId = id;
-    storageSet(storage, lastKey(), id == null ? null : String(id));
-  }
-
-  function deliverNotifications(received) {
-    const { fresh, lastId: newestId } = mergeNotifications(lastId, received);
-    setLast(newestId);
-    fresh.forEach((notification) => {
-      showNotification(notification, { toast, NotificationImpl });
-      onNotification(notification);
-    });
-  }
-
-  /** Fetch notifications missed while disconnected. First run only records a baseline. */
-  async function catchUp() {
-    if (!subscriberId) return;
-    try {
-      const { data: missedNotifications } = await api.notifications(
-        subscriberId,
-        lastId,
-      );
-      if (lastId == null)
-        setLast(mergeNotifications(null, missedNotifications).lastId ?? 0);
-      else deliverNotifications(missedNotifications);
-    } catch {
-      /* offline (or STUB: endpoint missing); the next reconnect retries */
-    }
-  }
-
-  function connect() {
-    if (!EventSourceImpl || eventSource || !subscriberId) return;
-    clearTimeout(timer);
-    eventSource = new EventSourceImpl(api.notificationStreamUrl(subscriberId));
-    eventSource.onopen = () => {
-      attempts = 0;
-      runInBackground(catchUp(), "Catching up on notifications");
-    };
-    eventSource.onmessage = (event) => {
-      try {
-        deliverNotifications([JSON.parse(event.data)]);
-      } catch {
-        /* ignore malformed message */
-      }
-    };
-    eventSource.onerror = () => {
-      disconnect();
-      timer = setTimeout(connect, backoffMs(attempts++, baseDelayMs));
-    };
-  }
-
-  function disconnect() {
-    clearTimeout(timer);
-    if (eventSource) eventSource.close();
-    eventSource = null;
-  }
-
-  /**
-   * Start (or keep) the stream for `id`, or stop it for null. Switching ids reconnects.
-   * @param {string|null} id the subscriber's DID
-   */
-  function watch(id) {
-    const nextSubscriberId = typeof id === "string" && id ? id : null;
-    if (nextSubscriberId === subscriberId)
-      return nextSubscriberId ? connect() : undefined;
-    disconnect();
-    subscriberId = nextSubscriberId;
-    attempts = 0;
-    lastId = nextSubscriberId
-      ? parseLastId(storageGet(storage, lastKey()))
-      : null;
-    connect();
-  }
-
-  /** Ask for system-notification permission once per browser (first subscribe). */
-  async function askPermissionOnce() {
-    if (!NotificationImpl || NotificationImpl.permission !== "default") return;
-    if (storageGet(storage, ASKED_KEY)) return;
-    storageSet(storage, ASKED_KEY, "1");
-    try {
-      await NotificationImpl.requestPermission();
-    } catch {
-      /* ignore */
-    }
-  }
-
+  if (typeof getAuthToken !== "function")
+    throw new TypeError("createNotifications needs getAuthToken");
+  /** @type {NotificationClient} */
+  const client = {
+    api,
+    getAuthToken,
+    storage,
+    EventSourceImpl,
+    NotificationImpl,
+    toast,
+    onNotification,
+    baseDelayMs,
+    subscriberId: null,
+    lastId: null,
+    eventSource: null,
+    connecting: false,
+    attempts: 0,
+    timer: null,
+  };
   return {
-    watch,
+    watch: (id) => watch(client, id),
     /** Reconnect immediately (e.g. on the window "online" event). */
     reconnectNow() {
-      attempts = 0;
-      disconnect();
-      connect();
+      client.attempts = 0;
+      disconnect(client);
+      runInBackground(connect(client), "Reconnecting to notifications");
     },
-    catchUp,
-    askPermissionOnce,
-    disconnect,
+    catchUp: () => catchUp(client),
+    askPermissionOnce: () => askPermissionOnce(client),
+    disconnect: () => disconnect(client),
     get subscriberId() {
-      return subscriberId;
+      return client.subscriberId;
     },
   };
 }

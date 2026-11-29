@@ -13,12 +13,27 @@ from fastapi.testclient import TestClient
 
 from api import events, meta, subscriptions
 from config import Settings
-from models import EVENT_NSID, EventRecord, IndexedEvent, Location
+from identity.stream_tickets import StreamTickets
+from models import (
+    EVENT_NSID,
+    SUBSCRIPTION_NSID,
+    EventRecord,
+    IndexedEvent,
+    Location,
+)
 from notify.service import SubscriptionNotifier
 from store.sqlite import SqliteStore
+from tests.service_auth_fakes import (
+    FakeAccount,
+    make_test_account,
+    make_verifier,
+)
 from tests.settings_factory import make_test_settings
 
 MakeEvent = Callable[..., IndexedEvent]
+
+# The account the API tests subscribe and read notifications as.
+SUBSCRIBER_DID = "did:plc:subscriber123"
 
 
 @pytest.fixture
@@ -130,8 +145,21 @@ def settings() -> Settings:
 
 
 @pytest.fixture
+def subscriber_account() -> FakeAccount:
+    """
+    The test subscriber's account, with its own signing key.
+
+    :returns: an account whose DID is SUBSCRIBER_DID.
+    """
+    return make_test_account(SUBSCRIBER_DID)
+
+
+@pytest.fixture
 def app(
-    store: SqliteStore, notifier: SubscriptionNotifier, settings: Settings
+    store: SqliteStore,
+    notifier: SubscriptionNotifier,
+    settings: Settings,
+    subscriber_account: FakeAccount,
 ) -> FastAPI:
     """
     A FastAPI app with the event, meta and subscription routes.
@@ -139,6 +167,7 @@ def app(
     :param store: the test's event index.
     :param notifier: the test's notifier.
     :param settings: the test's settings.
+    :param subscriber_account: the only account service auth knows.
     :returns: the app, without background loops.
     """
     app = FastAPI()
@@ -147,6 +176,8 @@ def app(
     app.state.store = store
     app.state.notifier = notifier
     app.state.settings = settings
+    app.state.service_auth = make_verifier(subscriber_account)
+    app.state.stream_tickets = StreamTickets()
     return app
 
 
@@ -160,3 +191,14 @@ def client(app: FastAPI) -> Iterator[TestClient]:
     """
     with TestClient(app) as test_client:
         yield test_client
+
+
+def subscription_record_uri(subscriber_did: str, record_key: str) -> str:
+    """
+    The AT URI of a subscription record in a subscriber's account.
+
+    :param subscriber_did: the subscriber's DID (the record's author).
+    :param record_key: the record's key, e.g. "3ksub1".
+    :returns: at://<DID>/app.communitymap.subscription/<record key>.
+    """
+    return f"at://{subscriber_did}/{SUBSCRIPTION_NSID}/{record_key}"

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createAtprotoWriter } from "../src/atproto.js";
+import { recordWriterFor } from "../src/repoRecords.js";
+import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import { buildSubscriptionRecord } from "../src/lexicon/validateSubscription.js";
 import {
+  MOCK_PDS_ORIGIN,
   MOCK_PDS_STORAGE_KEY,
   createMockPdsFetch,
   createTokenIssuer,
@@ -18,9 +20,9 @@ const EVENT = {
   cid: "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy",
 };
 
-/** A real atproto writer talking to the mock PDS. */
+/** A real AppPasswordLogin talking to the mock PDS. */
 function writerOver(local = memoryStorage()) {
-  return createAtprotoWriter({
+  return new AppPasswordLogin({
     plcBase: "https://plc.directory",
     resolverBases: ["https://public.api.bsky.app"],
     fetchImpl: createMockPdsFetch({ tokens: TOKENS, storage: local }),
@@ -31,50 +33,60 @@ function writerOver(local = memoryStorage()) {
 describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", () => {
   it("logs any handle in with any non-empty password", async () => {
     const writer = writerOver();
-    expect(await writer.login("larry.test", "anything")).toEqual({
+    expect(
+      await writer.login({ handle: "larry.test", password: "anything" }),
+    ).toEqual({
       did: mockDidForHandle("larry.test"),
       handle: "larry.test",
     });
   });
 
   it("rejects an empty password", async () => {
-    await expect(writerOver().login("larry.test", "")).rejects.toThrow(
-      "Invalid password",
-    );
+    await expect(
+      writerOver().login({ handle: "larry.test", password: "" }),
+    ).rejects.toThrow("Invalid password");
   });
 
   it("creates, lists and deletes subscription records", async () => {
     const writer = writerOver();
-    await writer.login("larry.test", "pw");
+    await writer.login({ handle: "larry.test", password: "pw" });
     const record = buildSubscriptionRecord(EVENT, "2026-11-26T18:00:00.000Z");
-    const created = await writer.createSubscription(record);
+    const created = await recordWriterFor(writer).createSubscription(record);
     expect(created.uri).toMatch(
       /^at:\/\/did:plc:mock-larry-test\/app\.communitymap\.subscription\/.+/,
     );
-    expect(await writer.listSubscriptions()).toEqual([
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([
       { uri: created.uri, cid: created.cid, value: record },
     ]);
-    await writer.deleteSubscription(created.uri.split("/").pop());
-    expect(await writer.listSubscriptions()).toEqual([]);
+    await recordWriterFor(writer).deleteSubscription(
+      created.uri.split("/").pop(),
+    );
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([]);
   });
 
   it("keeps records in storage, so they survive a reload", async () => {
     const local = memoryStorage();
     const firstWriter = writerOver(local);
-    await firstWriter.login("larry.test", "pw");
-    await firstWriter.createSubscription(buildSubscriptionRecord(EVENT));
+    await firstWriter.login({ handle: "larry.test", password: "pw" });
+    await recordWriterFor(firstWriter).createSubscription(
+      buildSubscriptionRecord(EVENT),
+    );
     const secondWriter = writerOver(local);
-    await secondWriter.login("larry.test", "pw");
-    expect(await secondWriter.listSubscriptions()).toHaveLength(1);
+    await secondWriter.login({ handle: "larry.test", password: "pw" });
+    expect(
+      await recordWriterFor(secondWriter).listSubscriptions(),
+    ).toHaveLength(1);
     expect(local.getItem(MOCK_PDS_STORAGE_KEY)).toContain(EVENT.uri);
   });
 
   it("pages listRecords with limit + cursor", async () => {
     const local = memoryStorage();
     const writer = writerOver(local);
-    await writer.login("larry.test", "pw");
+    await writer.login({ handle: "larry.test", password: "pw" });
     for (let index = 0; index < 3; index++)
-      await writer.createSubscription(buildSubscriptionRecord(EVENT));
+      await recordWriterFor(writer).createSubscription(
+        buildSubscriptionRecord(EVENT),
+      );
     const pdsFetch = createMockPdsFetch({ tokens: TOKENS, storage: local });
     const larryDid = mockDidForHandle("larry.test");
     const response = await pdsFetch(
@@ -84,7 +96,7 @@ describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", 
     const page = await response.json();
     expect(page.records).toHaveLength(2);
     expect(page.cursor).toBe("2");
-    expect(await writer.listSubscriptions()).toHaveLength(3);
+    expect(await recordWriterFor(writer).listSubscriptions()).toHaveLength(3);
   });
 
   it("refuses writes without the user's token", async () => {
@@ -116,8 +128,8 @@ describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", 
     );
     expect(unknownMethodResponse.status).toBe(404);
     const writer = writerOver(local);
-    await writer.login("larry.test", "pw");
-    expect(await writer.listSubscriptions()).toEqual([]);
+    await writer.login({ handle: "larry.test", password: "pw" });
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([]);
   });
 
   it("issues the tokens configured in .env (prefix + DID)", async () => {
@@ -165,6 +177,48 @@ describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", 
     );
     expect(() => createTokenIssuer({ accessTokenPrefix: "a-" })).toThrow(
       TypeError,
+    );
+  });
+});
+
+describe("stubs/mockPds describeRepo", () => {
+  it("answers the handle of an account that has logged in, and 400 otherwise", async () => {
+    const pdsFetch = createMockPdsFetch({
+      tokens: TOKENS,
+      storage: memoryStorage(),
+    });
+    await pdsFetch(`${MOCK_PDS_ORIGIN}/xrpc/com.atproto.server.createSession`, {
+      method: "POST",
+      body: JSON.stringify({ identifier: "larry.test", password: "x" }),
+    });
+    const known = await pdsFetch(
+      `${MOCK_PDS_ORIGIN}/xrpc/com.atproto.repo.describeRepo?repo=${mockDidForHandle("larry.test")}`,
+    );
+    expect(await known.json()).toEqual({
+      did: mockDidForHandle("larry.test"),
+      handle: "larry.test",
+    });
+    const unknown = await pdsFetch(
+      `${MOCK_PDS_ORIGIN}/xrpc/com.atproto.repo.describeRepo?repo=did:plc:nobody`,
+    );
+    expect(unknown.status).toBe(400);
+  });
+});
+
+describe("stubs/mockPds getServiceAuth", () => {
+  it("issues a token stand-in only to a logged-in account", async () => {
+    const pdsFetch = createMockPdsFetch({
+      tokens: TOKENS,
+      storage: memoryStorage(),
+    });
+    const url = `${MOCK_PDS_ORIGIN}/xrpc/com.atproto.server.getServiceAuth?aud=did:web:localhost%23triton_notifications&lxm=app.communitymap.getNotifications`;
+    const loggedOut = await pdsFetch(url, { headers: {} });
+    expect(loggedOut.status).toBe(401);
+    const loggedIn = await pdsFetch(url, {
+      headers: { Authorization: "Bearer some-access-token" },
+    });
+    expect((await loggedIn.json()).token).toContain(
+      "app.communitymap.getNotifications",
     );
   });
 });

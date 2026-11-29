@@ -112,6 +112,19 @@ def test_production_allows_only_the_site_url():
     settings = load_settings(env_with(IS_PROD="TRUE"))
     assert settings.is_prod is True
     assert settings.cors_allowed_origins == ["https://events.example.edu"]
+    assert settings.public_site_url == "https://events.example.edu"
+
+
+def test_public_site_url_is_the_first_origin_without_trailing_slash():
+    origins = "https://a.example.edu/, https://b.example.edu"
+    settings = load_settings(
+        env_with(IS_PROD="true", PRODUCTION_SITE_URL=origins)
+    )
+    assert settings.public_site_url == "https://a.example.edu"
+
+
+def test_development_has_no_public_site_url():
+    assert load_settings(env_with()).public_site_url is None
 
 
 def test_production_accepts_several_origins():
@@ -136,6 +149,7 @@ def test_production_without_site_url_is_same_origin_only(value):
         env_with(IS_PROD="true", PRODUCTION_SITE_URL=value)
     )
     assert settings.cors_allowed_origins == list(SAME_ORIGIN_ONLY) == []
+    assert settings.public_site_url is None
 
 
 def test_development_still_requires_dev_origins():
@@ -335,3 +349,23 @@ def test_load_settings_from_environment_reports_problems(
 ):
     with pytest.raises(ConfigError):
         load_settings_from_environment(tmp_path / "missing.env")
+
+
+def test_service_did_defaults_to_did_web_of_the_public_site():
+    production = load_settings(
+        env_with(IS_PROD="true", PRODUCTION_SITE_URL="https://events.ucsd.edu")
+    )
+    assert production.service_did == "did:web:events.ucsd.edu"
+    with_port = load_settings(
+        env_with(IS_PROD="true", PRODUCTION_SITE_URL="https://a.test:8443")
+    )
+    assert with_port.service_did == "did:web:a.test%3A8443"
+    assert load_settings(env_with()).service_did == "did:web:localhost"
+
+
+def test_service_did_can_be_set_and_must_be_a_did():
+    settings = load_settings(env_with(SERVICE_DID="did:web:api.ucsd.edu"))
+    assert settings.service_did == "did:web:api.ucsd.edu"
+    assert problems_for(env_with(SERVICE_DID="api.ucsd.edu")) == [
+        "SERVICE_DID must be a DID, got 'api.ucsd.edu'"
+    ]

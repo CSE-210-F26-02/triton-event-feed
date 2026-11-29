@@ -11,6 +11,8 @@
         "itertools",
         "Jetstream",
         "NSID",
+        "pyproject",
+        "pytest",
         "rkey",
         "seedtritonfood",
         "SOCKADDR",

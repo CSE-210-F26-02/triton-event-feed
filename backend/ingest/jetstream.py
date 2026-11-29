@@ -15,7 +15,7 @@ re-sends that stream as simple JSON over a WebSocket and lets us filter it:
 
 We open two filtered connections:
 
-  * "events": every account's event and listener records.
+  * "events": every account's event, listener and subscription records.
   * "posts": Bluesky posts (app.bsky.feed.post), but only from hosts that
     have a listener (store.listener_dids()). It only runs while there are
     listeners and restarts whenever that set of hosts changes, so we never
@@ -40,8 +40,8 @@ from urllib.parse import urlencode
 
 import websockets
 
-from ingest.processor import CommitProcessor
-from models import EVENT_NSID, LISTENER_NSID, POST_NSID
+from ingest.commit import MessageHandler
+from models import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from store.base import EventStore
 
 logger = logging.getLogger(__name__)
@@ -190,20 +190,61 @@ class CursorSaver:
         self._last_save = self.clock()
 
 
+class ListenerChangeSignal:
+    """
+    Tells the posts connection that the set of hosts with a listener changed.
+
+    The CommitProcessor notices the change (it stores listener records) and
+    the JetstreamClient acts on it (it restarts the posts connection), but
+    neither should know about the other. main.py creates one signal and
+    hands its notify method to the processor and the signal itself to the
+    client.
+    """
+
+    def __init__(self) -> None:
+        """
+        Create a signal that has not fired yet.
+        """
+        self._changed = asyncio.Event()
+
+    def notify(self, dids: list[str]) -> None:
+        """
+        Fire the signal (the processor's on_listeners_changed callback).
+
+        :param dids: the account ids of every host that now has a listener;
+            the client re-reads them from the store, so only the fact that
+            they changed matters here.
+        """
+        self._changed.set()
+
+    def clear(self) -> None:
+        """
+        Forget earlier changes, before reading the current set of hosts.
+        """
+        self._changed.clear()
+
+    async def wait(self) -> None:
+        """
+        Wait until the set of hosts with a listener changes again.
+        """
+        await self._changed.wait()
+
+
 class JetstreamClient:
     """
     Keeps our Jetstream connections open and feeds every message to a
-    CommitProcessor.
+    MessageHandler (in production, the CommitProcessor).
 
-    Note: installs itself as processor.on_listeners_changed, so the posts
-    connection restarts whenever the set of hosts with a listener changes.
+    The posts connection restarts whenever listener_changes fires, which
+    the processor does whenever the set of hosts with a listener changes.
     """
 
     def __init__(
         self,
         url: str,
-        processor: CommitProcessor,
+        processor: MessageHandler,
         store: EventStore,
+        listener_changes: ListenerChangeSignal | None = None,
         cursor_name: str = DEFAULT_CURSOR_NAME,
         connect: Connect = websockets.connect,
         sleep: Sleep = asyncio.sleep,
@@ -215,6 +256,9 @@ class JetstreamClient:
         :param processor: handles every received message.
         :param store: holds the saved cursors and the account ids (DIDs) of
             hosts with a listener.
+        :param listener_changes: fires when the hosts with a listener change;
+            None creates a signal that only this client can see (the posts
+            connection then never restarts).
         :param cursor_name: name of the saved cursor for the events stream.
         :param connect: opens a WebSocket (injected for tests).
         :param sleep: waits between reconnects (injected for tests).
@@ -225,8 +269,7 @@ class JetstreamClient:
         self.cursor_name = cursor_name
         self.connect = connect
         self.sleep = sleep
-        self._dids_changed = asyncio.Event()
-        processor.on_listeners_changed = self.listeners_changed
+        self.listener_changes = listener_changes or ListenerChangeSignal()
 
     def build_url(
         self, collections: list[str], dids: list[str], cursor: int | None
@@ -250,20 +293,16 @@ class JetstreamClient:
         separator = "&" if "?" in self.url else "?"
         return f"{self.url}{separator}{urlencode(params)}"
 
-    def listeners_changed(self, dids: list[str]) -> None:
-        """
-        Ask the posts connection to reconnect with the new list of hosts.
-
-        :param dids: the account ids of every host that has a listener.
-        """
-        self._dids_changed.set()
-
     async def run_forever(self) -> None:
         """
         Run the events stream and the posts stream until cancelled.
         """
         await asyncio.gather(
-            self.run_stream(self.cursor_name, [EVENT_NSID, LISTENER_NSID], []),
+            self.run_stream(
+                self.cursor_name,
+                [EVENT_NSID, LISTENER_NSID, SUBSCRIPTION_NSID],
+                [],
+            ),
             self._run_posts(),
         )
 
@@ -341,7 +380,7 @@ class JetstreamClient:
         """
         name = f"{self.cursor_name}{POSTS_CURSOR_SUFFIX}"
         while True:
-            self._dids_changed.clear()
+            self.listener_changes.clear()
             dids = self.store.listener_dids()[:MAX_WANTED_DIDS]
             task = None
             if dids:
@@ -349,7 +388,7 @@ class JetstreamClient:
                     self.run_stream(name, [POST_NSID], dids)
                 )
             try:
-                await self._dids_changed.wait()
+                await self.listener_changes.wait()
             finally:
                 if task is not None:
                     task.cancel()

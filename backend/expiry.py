@@ -12,22 +12,11 @@ from config import Settings
 from models import MAX_PAGE_SIZE, EventQuery, IndexedEvent
 from notify.base import Notifier
 from store.base import EventStore
+from utils.clock import as_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    """
-    Treat a naive datetime as UTC; leave aware ones unchanged.
-
-    :param moment: the time to normalise.
-    :returns: an aware datetime.
-    """
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=UTC)
-    return moment
 
 
 def _expired_events(store: EventStore, cutoff: datetime) -> list[IndexedEvent]:
@@ -47,7 +36,7 @@ def _expired_events(store: EventStore, cutoff: datetime) -> list[IndexedEvent]:
         expired += [
             event
             for event in page.events
-            if _as_utc(event.record.ends_at) < cutoff
+            if as_utc(event.record.ends_at) < cutoff
         ]
         if page.cursor is None:
             return expired
@@ -70,8 +59,7 @@ async def _notify_and_unsubscribe(
     await notifier.publish(
         event.uri, "expired", f"{event.record.name} has ended"
     )
-    for subscriber in subscribers:
-        store.unsubscribe(subscriber, event.uri)
+    store.delete_subscriptions_to(event.uri)
 
 
 async def sweep_once(
@@ -91,7 +79,7 @@ async def sweep_once(
     :param purge_days: how long after that an event is deleted.
     :returns: The URIs of the deleted events.
     """
-    expiry_cutoff = _as_utc(now) - timedelta(seconds=grace_seconds)
+    expiry_cutoff = as_utc(now) - timedelta(seconds=grace_seconds)
     for event in _expired_events(store, expiry_cutoff):
         await _notify_and_unsubscribe(store, notifier, event)
 
@@ -117,7 +105,7 @@ async def run_expiry_loop(
             await sweep_once(
                 store,
                 notifier,
-                datetime.now(UTC),
+                utcnow(),
                 settings.expiry_grace_seconds,
                 settings.expiry_purge_days,
             )

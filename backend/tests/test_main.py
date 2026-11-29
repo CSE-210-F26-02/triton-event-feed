@@ -15,10 +15,14 @@ from config import ConfigError
 from main import create_app
 from models import EventQuery
 from store.sqlite import SqliteStore
+from tests.service_auth_fakes import make_test_account
 from tests.settings_factory import make_test_settings
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 BUILT_PAGE_MARKER = "built-frontend-page"
+
+
+SUBSCRIBER_DID = "did:plc:student"
 
 
 def commit(operation: str, record: dict | None = None) -> dict:
@@ -93,18 +97,46 @@ def test_end_to_end(tmp_path):
         assert [event["name"] for event in events] == ["Taco Night"]
         uri = events[0]["uri"]
 
-        subscription_request = {"subscriberId": "tester-123", "eventUri": uri}
+        # A student saves a subscription record in their own account; the
+        # network (here, the dev route) delivers it to the indexer.
+        subscription = {
+            "did": SUBSCRIBER_DID,
+            "time_us": 2,
+            "kind": "commit",
+            "commit": {
+                "operation": "create",
+                "collection": "app.communitymap.subscription",
+                "rkey": "3ksub",
+                "cid": "sub",
+                "record": {
+                    "$type": "app.communitymap.subscription",
+                    "subject": {"uri": uri, "cid": "create"},
+                    "createdAt": "2026-11-11T00:00:00Z",
+                },
+            },
+        }
         assert (
-            client.post(
-                "/api/subscriptions", json=subscription_request
-            ).status_code
-            == 204
+            client.post("/api/dev/records", json=subscription).status_code
+            == 200
         )
 
         moved = {**RECORD, "location": {"name": "Sun God Lawn"}}
         client.post("/api/dev/records", json=commit("update", moved))
+
+        # Only the student may read their notifications: their PDS signs a
+        # service auth token, checked against their published DID document.
+        student = make_test_account(SUBSCRIBER_DID)
+        assert client.post(
+            "/api/dev/did-documents", json=student.did_document()
+        ).json() == {"did": SUBSCRIBER_DID}
+        params = {"subscriberId": SUBSCRIBER_DID}
+        assert (
+            client.get("/api/notifications", params=params).status_code == 401
+        )
         notes = client.get(
-            "/api/notifications", params={"subscriberId": "tester-123"}
+            "/api/notifications",
+            params=params,
+            headers={"Authorization": f"Bearer {student.service_token()}"},
         ).json()
         assert notes[0]["kind"] == "updated"
         assert "Sun God Lawn" in notes[0]["message"]
@@ -271,3 +303,63 @@ def test_seed_main_fills_the_configured_database(
     finally:
         store.close()
     assert len(page.events) == 12
+
+
+def test_production_without_site_url_warns_that_oauth_cannot_work(caplog):
+    settings = make_test_settings(is_prod=True, cors_allowed_origins=[])
+    with caplog.at_level(logging.WARNING):
+        assert main.warn_about_missing_site_url(settings) is True
+    assert "PRODUCTION_SITE_URL" in caplog.text
+
+
+def test_site_url_or_development_does_not_warn():
+    production = make_test_settings(
+        is_prod=True, public_site_url="https://events.example.edu"
+    )
+    assert main.warn_about_missing_site_url(production) is False
+    assert main.warn_about_missing_site_url(make_test_settings()) is False
+
+
+def test_dev_did_documents_route_is_hidden_outside_dev_mode(tmp_path):
+    settings = make_test_settings(database_path=str(tmp_path / "t.db"))
+    with TestClient(create_app(settings, background=False)) as client:
+        response = client.post(
+            "/api/dev/did-documents",
+            json=make_test_account().did_document(),
+        )
+    assert response.status_code == 404
+
+
+def test_dev_did_documents_route_refuses_a_document_without_a_key(tmp_path):
+    settings = make_test_settings(
+        database_path=str(tmp_path / "t.db"), dev_mode=True
+    )
+    with TestClient(create_app(settings, background=False)) as client:
+        response = client.post(
+            "/api/dev/did-documents", json={"id": "did:plc:keyless"}
+        )
+    assert response.status_code == 400
+
+
+def test_the_site_publishes_its_did_document_only_in_production(tmp_path):
+    site = "https://events.example.edu"
+    production = make_test_settings(
+        database_path=str(tmp_path / "p.db"),
+        is_prod=True,
+        cors_allowed_origins=[site],
+        public_site_url=site,
+        service_did="did:web:events.example.edu",
+    )
+    with TestClient(create_app(production, background=False)) as client:
+        document = client.get("/.well-known/did.json").json()
+    assert document["id"] == "did:web:events.example.edu"
+    assert document["service"] == [
+        {
+            "id": "#triton_notifications",
+            "type": "TritonEventFeedNotifications",
+            "serviceEndpoint": site,
+        }
+    ]
+    development = make_test_settings(database_path=str(tmp_path / "d.db"))
+    with TestClient(create_app(development, background=False)) as client:
+        assert client.get("/.well-known/did.json").status_code == 404

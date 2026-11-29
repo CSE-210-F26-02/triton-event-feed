@@ -28,14 +28,27 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from api import dev, events, health_check, imports, meta, subscriptions
+from api import (
+    dev,
+    events,
+    imports,
+    meta,
+    oauth,
+    service_identity,
+    subscriptions,
+)
 from config import Settings, configure_logging, load_settings_from_environment
 from expiry import run_expiry_loop
+from identity.did_documents import SigningKeyResolver
+from identity.service_auth import ServiceAuthVerifier, service_audience
+from identity.stream_tickets import StreamTickets
 from ingest.handles import HandleResolver
 from ingest.ical import run_ical_loop
-from ingest.jetstream import JetstreamClient
+from ingest.jetstream import JetstreamClient, ListenerChangeSignal
 from ingest.processor import CommitProcessor
+from notify.base import Notifier
 from notify.service import SubscriptionNotifier
+from store.base import EventStore
 from store.sqlite import SqliteStore
 
 logger = logging.getLogger(__name__)
@@ -62,14 +75,23 @@ FRONTEND_BUILD_HINT = (
     "frontend/dist (see backend/.env.example)."
 )
 
+NO_PUBLIC_SITE_URL_WARNING = (
+    "IS_PROD is true but PRODUCTION_SITE_URL is unset: GET "
+    "/oauth-client-metadata.json will answer 404, so 'Log in with Bluesky' "
+    "(OAuth) cannot work. Set PRODUCTION_SITE_URL to the site's public "
+    "address."
+)
+
 # Every router the app serves, in the order they are mounted.
 API_ROUTERS = (
-    health_check.health_router,
     meta.router,
     events.router,
     subscriptions.router,
     imports.router,
     dev.router,
+    # Before the frontend mount, which would otherwise serve every path.
+    oauth.router,
+    service_identity.router,
 )
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
@@ -77,9 +99,10 @@ Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
 def _start_background_tasks(
     settings: Settings,
-    store: SqliteStore,
-    notifier: SubscriptionNotifier,
+    store: EventStore,
+    notifier: Notifier,
     processor: CommitProcessor,
+    listener_changes: ListenerChangeSignal,
 ) -> list[asyncio.Task]:
     """
     Start the expiry sweep, the iCal poller and (if enabled) Jetstream.
@@ -89,6 +112,8 @@ def _start_background_tasks(
     :param notifier: tells subscribers about expired or changed events.
     :param processor: turns record changes from the network (Jetstream
         commits) into index changes.
+    :param listener_changes: fired by the processor when the hosts with a
+        listener change, so Jetstream re-filters the posts it follows.
     :returns: The started tasks, so the caller can cancel them on shutdown.
     """
     tasks = [
@@ -97,7 +122,7 @@ def _start_background_tasks(
     ]
     if settings.jetstream_enabled:
         jetstream_client = JetstreamClient(
-            settings.jetstream_url, processor, store
+            settings.jetstream_url, processor, store, listener_changes
         )
         tasks.append(asyncio.create_task(jetstream_client.run_forever()))
     return tasks
@@ -136,22 +161,48 @@ def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
         store = SqliteStore(settings.database_path)
         notifier = SubscriptionNotifier(store)
         resolver = HandleResolver()
-        processor = CommitProcessor(store, notifier, resolver)
+        listener_changes = ListenerChangeSignal()
+        processor = CommitProcessor(
+            store,
+            notifier,
+            resolver,
+            on_listeners_changed=listener_changes.notify,
+        )
+        signing_keys = SigningKeyResolver()
         app.state.settings, app.state.store = settings, store
         app.state.notifier, app.state.processor = notifier, processor
+        app.state.signing_keys = signing_keys
+        app.state.service_auth = ServiceAuthVerifier(
+            service_audience(settings.service_did), signing_keys
+        )
+        app.state.stream_tickets = StreamTickets()
         tasks = []
         if background:
             tasks = _start_background_tasks(
-                settings, store, notifier, processor
+                settings, store, notifier, processor, listener_changes
             )
         try:
             yield
         finally:
             await _cancel_tasks(tasks)
             await resolver.aclose()
+            await signing_keys.aclose()
             store.close()
 
     return lifespan
+
+
+def warn_about_missing_site_url(settings: Settings) -> bool:
+    """
+    Log a warning when production has no public site address.
+
+    :param settings: the validated settings.
+    :returns: True when the warning was logged.
+    """
+    if settings.is_prod and settings.public_site_url is None:
+        logger.warning(NO_PUBLIC_SITE_URL_WARNING)
+        return True
+    return False
 
 
 def _add_middleware(app: FastAPI, settings: Settings) -> None:
@@ -235,6 +286,7 @@ def create_app(
     if settings is None:
         settings = load_settings_from_environment()
         configure_logging(settings)
+    warn_about_missing_site_url(settings)
     app = FastAPI(
         title=APP_TITLE,
         version=APP_VERSION,
