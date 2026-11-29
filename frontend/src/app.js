@@ -53,7 +53,7 @@ import { createStore } from "./store.js";
 import { createSubscriptionController } from "./subscriptionController.js";
 import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
-import { runInBackground } from "./util.js";
+import { runInBackground, settledOrTimedOut } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
 import { createDetailView } from "./views/detailView.js";
@@ -72,6 +72,13 @@ const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
  * record to the AppView (our backend) and it can be listed.
  */
 const INDEXER_RECONCILE_DELAY_MS = 1500;
+
+/**
+ * Longest wait for the first events before the login code (about 80 KB) starts loading
+ * anyway: it waits for them so both do not share a slow connection, but a slow events
+ * request must not keep a saved login from coming back.
+ */
+const LOGIN_CODE_MAX_WAIT_MS = 3000;
 
 /** Toasts after the compose form saved or deleted an event. */
 const EVENT_POSTED_MESSAGE = "Event posted.";
@@ -456,10 +463,12 @@ function followLoginReturnRoute(returnTo, { routerStarted, routeLayout }) {
 }
 
 /**
- * Show the page and load the events, then restore a saved login (its code loads
- * meanwhile) and redraw what depends on it. Back from the Bluesky sign-in page, the URL
- * holds the sign-in result instead of a route, so the router starts only after the
- * login code has read it.
+ * Show the page and load the events, then load the login code, restore a saved login
+ * and redraw what depends on it. The login code (and, in dev mode, the dev writer)
+ * waits for the first events, so on a slow connection they do not compete with what
+ * the first screen shows. Back from the Bluesky sign-in page, the URL holds the
+ * sign-in result instead of a route: the login is then restored at once, and the
+ * router starts only after the login code has read it.
  * @param {{services: object, subscriptionServices: object, header: {render(): void},
  *   render: () => void, routeLayout: {apply(route: object): void}}} app - the app
  * @returns {Promise<void>} - resolves once the login is restored and the route shown
@@ -471,7 +480,10 @@ async function runStartup(app) {
   render();
   if (!routerWaitsForLogin) router.start(routeLayout.apply);
   runInBackground(events.loadFacets(), "Loading tags and groups");
-  runInBackground(events.loadEvents(), "Loading events");
+  const firstEventsLoad = events.loadEvents();
+  runInBackground(firstEventsLoad, "Loading events");
+  if (!routerWaitsForLogin)
+    await settledOrTimedOut(firstEventsLoad, LOGIN_CODE_MAX_WAIT_MS);
   const [, returnTo] = await Promise.all([
     loadServerConfig(services),
     restoreLogins(services),

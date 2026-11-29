@@ -73,6 +73,29 @@ export function runInBackground(
 }
 
 /**
+ * Wait for a task to finish (either way), but no longer than `maxWaitMs`. Used to let
+ * the first screen's requests go first without letting a slow one hold up what follows.
+ * @param {Promise<unknown>|unknown} task - what to wait for
+ * @param {number} maxWaitMs - the longest wait, in milliseconds (at least 0)
+ * @returns {Promise<void>} - resolves when the task settles or time runs out; never
+ *   rejects
+ * @throws {TypeError} when maxWaitMs is not a number of 0 or more
+ */
+export function settledOrTimedOut(task, maxWaitMs) {
+  if (!Number.isFinite(maxWaitMs) || maxWaitMs < 0)
+    throw new TypeError("settledOrTimedOut needs a wait of 0 ms or more");
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(resolve, maxWaitMs);
+  });
+  const settled = Promise.resolve(task).then(
+    () => {},
+    () => {},
+  );
+  return Promise.race([settled, timedOut]).finally(() => clearTimeout(timer));
+}
+
+/**
  * Wrap a loader (usually `() => import("./module.js")`) so it runs once, on first use:
  * every caller shares that one load. A failed load (e.g. offline before the file was
  * cached) is forgotten, so the next call tries again instead of failing forever.

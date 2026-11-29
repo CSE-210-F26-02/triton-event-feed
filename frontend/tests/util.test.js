@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLazyLoader, randomId, runInBackground } from "../src/util.js";
+import {
+  createLazyLoader,
+  randomId,
+  runInBackground,
+  settledOrTimedOut,
+} from "../src/util.js";
 
 const BASE32_ID_PATTERN = /^[a-z2-7]+$/;
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
@@ -144,5 +149,39 @@ describe("createLazyLoader", () => {
   it("refuses something that is not a function", () => {
     for (const notALoader of [undefined, null, "module.js", {}])
       expect(() => createLazyLoader(notALoader)).toThrow(TypeError);
+  });
+});
+
+describe("settledOrTimedOut", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("resolves when the task finishes first, and clears its timer", async () => {
+    vi.useFakeTimers();
+    await settledOrTimedOut(Promise.resolve("events"), 3000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("resolves, without rejecting, when the task fails", async () => {
+    await expect(
+      settledOrTimedOut(Promise.reject(new Error("offline")), 3000),
+    ).resolves.toBeUndefined();
+  });
+
+  it("stops waiting when time runs out", async () => {
+    vi.useFakeTimers();
+    let done = false;
+    settledOrTimedOut(new Promise(() => {}), 3000).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+  });
+
+  it("accepts a plain value, and refuses a bad wait", async () => {
+    await expect(settledOrTimedOut("done", 0)).resolves.toBeUndefined();
+    for (const badWait of [-1, Number.NaN, Infinity, "3000", undefined])
+      expect(() => settledOrTimedOut(Promise.resolve(), badWait)).toThrow(
+        TypeError,
+      );
   });
 });
