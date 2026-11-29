@@ -4,7 +4,7 @@ import {
   buildSubscriptionRecord,
   validateSubscription,
 } from "../src/lexicon/validateSubscription.js";
-import { createMockFetch } from "../src/stubs/mockApi.js";
+import { createMockFetch, eventMatchesQuery } from "../src/stubs/mockApi.js";
 import { memoryStorage } from "./helpers.js";
 
 /** Mock event that intentionally breaks the lexicon (no lat/lng). */
@@ -86,6 +86,53 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
   it("no longer serves the old anonymous /api/subscriptions endpoint", async () => {
     const { status } = await getJson(createMockFetch(), "/api/subscriptions");
     expect(status).toBe(404);
+  });
+
+  it("filters /api/events by group, like the real backend", async () => {
+    const mockFetch = createMockFetch();
+    const all = (await getJson(mockFetch, "/api/events")).body.events;
+    const recClub = (await getJson(mockFetch, "/api/events?group=rec-club"))
+      .body.events;
+    expect(recClub.map((event) => event.name)).toEqual([
+      "Morning Yoga (already ended)",
+    ]);
+    expect(recClub.length).toBeLessThan(all.length);
+    const unknown = await getJson(mockFetch, "/api/events?group=no-such-club");
+    expect(unknown.body.events).toEqual([]);
+  });
+
+  it("filters /api/events by any of the tags, and by search text", async () => {
+    const mockFetch = createMockFetch();
+    const names = async (query) =>
+      (await getJson(mockFetch, `/api/events?${query}`)).body.events.map(
+        (event) => event.name,
+      );
+    expect(await names("tag=%23Food")).toEqual([
+      "Taco Tuesday at Price Center",
+    ]);
+    expect(await names("tag=food&tag=hackathon")).toEqual([
+      "Taco Tuesday at Price Center",
+      "ACM Fall Hack Night",
+    ]);
+    expect(await names("q=HACK")).toEqual(["ACM Fall Hack Night"]);
+    expect(await names("q=scripps")).toEqual([
+      "Sunset Walk (meet-up spot TBD)",
+    ]); // matches the place name
+    expect(await names("tag=food&group=acm-at-ucsd")).toEqual([]);
+  });
+
+  it("eventMatchesQuery tolerates events without tags, group or text", () => {
+    const bareEvent = { uri: "at://x" };
+    expect(eventMatchesQuery(bareEvent, new URLSearchParams())).toBe(true);
+    expect(eventMatchesQuery(bareEvent, new URLSearchParams("tag=food"))).toBe(
+      false,
+    );
+    expect(
+      eventMatchesQuery(bareEvent, new URLSearchParams("group=rec-club")),
+    ).toBe(false);
+    expect(eventMatchesQuery(bareEvent, new URLSearchParams("q=yoga"))).toBe(
+      false,
+    );
   });
 
   it("returns 404 for endpoints it does not know", async () => {

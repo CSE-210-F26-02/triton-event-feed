@@ -50,6 +50,9 @@ const MODE_HINTS = Object.freeze({
   [SELECTION_MODES.range]: "Select the first and last day of your range.",
 });
 
+/** id prefix of the range inputs, e.g. "event-date-start" (each field needs an id). */
+const RANGE_INPUT_ID_PREFIX = "event-date-";
+
 /** Labels of the month buttons, also used to find them again to keep focus. */
 const PREVIOUS_MONTH_LABEL = "Previous month";
 const NEXT_MONTH_LABEL = "Next month";
@@ -295,6 +298,8 @@ function rangeInputs(view) {
       label,
       createElementTree("input", {
         type: "date",
+        id: `${RANGE_INPUT_ID_PREFIX}${field}`,
+        name: field,
         value: view.state.draft[field],
         min: field === "end" ? view.state.draft.start : null,
         onchange: (event) => {

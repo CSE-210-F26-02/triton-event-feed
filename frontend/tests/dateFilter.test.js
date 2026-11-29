@@ -101,6 +101,17 @@ describe("date picker", () => {
     );
   });
 
+  it("gives each range input an id and a name (browsers flag unnamed fields)", () => {
+    const { root } = setup();
+    root.querySelector('[data-mode="range"]').click();
+    const inputs = [...root.querySelectorAll("input[type=date]")];
+    expect(inputs.map((input) => [input.id, input.name])).toEqual([
+      ["event-date-start", "start"],
+      ["event-date-end", "end"],
+    ]);
+    expect(inputs.every((input) => input.labels.length === 1)).toBe(true);
+  });
+
   it("rejects an inverted typed range, and Clear removes the filter", () => {
     const { root, onChange } = setup();
     root.querySelector('[data-mode="range"]').click();

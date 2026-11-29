@@ -173,6 +173,52 @@ function facetCounts(values) {
   return [...counts].map(([value, count]) => ({ value, count }));
 }
 
+/** Leading "#"s a user may type on a tag; stored tags have none (like the backend). */
+const LEADING_HASHTAGS = /^#+/;
+
+/**
+ * A tag as the backend stores and compares it: trimmed, no leading "#", lower case
+ * (`_normalize_tag` in backend/store/sqlite.py).
+ * @param {unknown} tag - the tag as typed
+ * @returns {string} - the normalized tag ("" for anything that is not text)
+ */
+const normalizeTag = (tag) =>
+  typeof tag === "string"
+    ? tag.trim().replace(LEADING_HASHTAGS, "").toLowerCase()
+    : "";
+
+/**
+ * The text ?q= searches, like the backend's: name, description and place name, in
+ * lower case (`_search_text` in backend/store/sqlite.py).
+ * @param {object} event - an EventView
+ * @returns {string} - the searchable text
+ */
+const searchText = (event) =>
+  [event.name, event.description, event.location?.name]
+    .filter((field) => typeof field === "string")
+    .join("\n")
+    .toLowerCase();
+
+/**
+ * Whether an event passes the /api/events filters, with the backend's rules
+ * (`_filter_clauses` in backend/store/sqlite.py): any of the ?tag= values, exactly the
+ * ?group=, and ?q= as a case-insensitive substring.
+ * @param {object} event - an EventView
+ * @param {URLSearchParams} params - the request's query
+ * @returns {boolean} - true when the event should be listed
+ */
+export function eventMatchesQuery(event, params) {
+  const wantedTags = params.getAll("tag").map(normalizeTag).filter(Boolean);
+  const eventTags = (event.tags ?? []).map(normalizeTag);
+  if (wantedTags.length && !wantedTags.some((tag) => eventTags.includes(tag)))
+    return false;
+  const group = params.get("group");
+  if (group && describeGroup(event.group)?.label !== group) return false;
+  const text = params.get("q")?.trim().toLowerCase();
+  if (text && !searchText(event).includes(text)) return false;
+  return true;
+}
+
 /**
  * Minimal Response stand-in understood by createApi.
  * @param {any} body
@@ -202,7 +248,11 @@ export function createMockFetch() {
         notificationsAudience: "did:web:localhost#triton_notifications",
         notificationsMethod: "app.communitymap.getNotifications",
       }),
-    "/api/events": () => respond({ events: events, cursor: null }),
+    "/api/events": (params) =>
+      respond({
+        events: events.filter((event) => eventMatchesQuery(event, params)),
+        cursor: null,
+      }),
     "/api/event": (params) => {
       const event = events.find(
         (candidate) => candidate.uri === params.get("uri"),

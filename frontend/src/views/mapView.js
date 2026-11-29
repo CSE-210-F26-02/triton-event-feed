@@ -3,6 +3,9 @@
  * Everything deployment-specific (Leaflet URLs, tile provider, default view) comes from
  * the app config (src/config.js, read from frontend/.env), so it can be swapped
  * (e.g. Overture/Protomaps) without code changes.
+ *
+ * Nearby pins are merged into one numbered pin (Leaflet.markercluster), so pins never
+ * overlap: each one stays a touch target big enough to tap (WCAG 2.5.8, at least 24px).
  * @module views/mapView
  */
 import { createElementTree } from "../dom.js";
@@ -63,6 +66,108 @@ export function buildMarkers(events, options = {}) {
   });
 }
 
+/**
+ * Options for the map's tile layer. detectRetina asks for sharper tiles on high-density
+ * screens (phones), instead of stretching normal tiles until they look blurry.
+ * @param {MapConfig} mapConfig - the validated map config
+ * @returns {{maxZoom: number, attribution: string, detectRetina: boolean}} - options
+ *   for leaflet.tileLayer
+ */
+export const tileLayerOptions = (mapConfig) => ({
+  maxZoom: mapConfig.maxZoom,
+  attribution: mapConfig.attribution,
+  detectRetina: true,
+});
+
+/** Starts every marker's accessible name, so a pin is not mistaken for the list entry. */
+export const MARKER_LABEL_PREFIX = "Map pin: ";
+
+/**
+ * Options for an event's marker. Leaflet names every marker image "Marker" unless
+ * given an `alt`, so screen readers would announce each pin the same way; the event
+ * name tells them apart, and the prefix tells a pin from the event's card in the list
+ * (`title` is the hover tooltip).
+ * @param {string} eventName - the event shown by the marker
+ * @returns {{title: string, alt: string}} - options for leaflet.marker
+ */
+export const markerOptions = (eventName) => ({
+  title: eventName,
+  alt: `${MARKER_LABEL_PREFIX}${eventName}`,
+});
+
+/** Pins closer than this (in screen pixels) are merged into one cluster pin. */
+const CLUSTER_RADIUS_PX = 60;
+/** Cluster pin sizes, by how many events they hold (the plugin's own size classes). */
+const CLUSTER_ICON_SIZE_PX = 40;
+const MEDIUM_CLUSTER_MIN_EVENTS = 10;
+const LARGE_CLUSTER_MIN_EVENTS = 100;
+
+/**
+ * Load the clustering plugin. It attaches itself to the global Leaflet (`L`), so it
+ * must load after Leaflet; it is bundled from npm (leaflet.markercluster 1.5.x).
+ * @returns {Promise<void>} - resolves once `L.markerClusterGroup` exists
+ */
+export async function loadMarkerClustering() {
+  await Promise.all([
+    import("leaflet.markercluster"),
+    import("leaflet.markercluster/dist/MarkerCluster.css"),
+    import("leaflet.markercluster/dist/MarkerCluster.Default.css"),
+  ]);
+}
+
+/**
+ * The size class of a cluster pin (small, medium or large), as the plugin styles it.
+ * @param {number} eventCount - how many events the cluster holds
+ * @returns {string} - "small", "medium" or "large"
+ */
+const clusterSize = (eventCount) => {
+  if (eventCount >= LARGE_CLUSTER_MIN_EVENTS) return "large";
+  if (eventCount >= MEDIUM_CLUSTER_MIN_EVENTS) return "medium";
+  return "small";
+};
+
+/**
+ * The pin of a cluster: its event count, plus text for screen readers saying what it
+ * is and what pressing it does (it zooms in). Built as an element, not an HTML string.
+ * @param {any} leaflet - the Leaflet library
+ * @param {{getChildCount(): number}} cluster - the plugin's cluster
+ * @returns {any} - a Leaflet divIcon
+ */
+export function clusterIcon(leaflet, cluster) {
+  const eventCount = cluster.getChildCount();
+  const content = createElementTree(
+    "div",
+    null,
+    createElementTree("span", { "aria-hidden": "true" }, String(eventCount)),
+    createElementTree(
+      "span",
+      { class: "visually-hidden" },
+      `${eventCount} events here, zoom in to see them`,
+    ),
+  );
+  return leaflet.divIcon({
+    html: content,
+    className: `marker-cluster marker-cluster-${clusterSize(eventCount)}`,
+    iconSize: leaflet.point(CLUSTER_ICON_SIZE_PX, CLUSTER_ICON_SIZE_PX),
+  });
+}
+
+/**
+ * The layer the main map's pins go on: a clustering layer when the plugin is
+ * available, otherwise a plain one (the map still works, pins may overlap).
+ * @param {any} leaflet - the Leaflet library
+ * @returns {any} - a Leaflet layer with addLayer / clearLayers
+ */
+export function createMarkerLayer(leaflet) {
+  if (typeof leaflet.markerClusterGroup !== "function")
+    return leaflet.layerGroup();
+  return leaflet.markerClusterGroup({
+    maxClusterRadius: CLUSTER_RADIUS_PX,
+    showCoverageOnHover: false,
+    iconCreateFunction: (cluster) => clusterIcon(leaflet, cluster),
+  });
+}
+
 let leafletPromise = null;
 
 /**
@@ -93,20 +198,129 @@ export function loadLeaflet(config) {
 }
 
 /**
+ * A fingerprint of a set of pins: equal fingerprints mean the map would not change.
+ * @param {{uri: string, lat: number, lng: number, title: string, subtitle: string}[]}
+ *   markers - from buildMarkers
+ * @returns {string} - the fingerprint
+ */
+export const markersFingerprint = (markers) =>
+  JSON.stringify(
+    markers.map(({ uri, lat, lng, title, subtitle }) => [
+      uri,
+      lat,
+      lng,
+      title,
+      subtitle,
+    ]),
+  );
+
+/**
+ * Replace every pin on a layer at once. The clustering layer's bulk addLayers is the
+ * plugin's documented way to refill it; a plain layer adds them one by one.
+ * @param {any} layer - from createMarkerLayer
+ * @param {any[]} pins - Leaflet markers
+ * @returns {void}
+ */
+function replacePins(layer, pins) {
+  layer.clearLayers();
+  if (typeof layer.addLayers === "function") layer.addLayers(pins);
+  else for (const pin of pins) layer.addLayer(pin);
+}
+
+/**
+ * Draw one pin per marker on the layer, each with its popup.
+ * @param {{leaflet: any, layer: any,
+ *   markers: {uri: string, lat: number, lng: number, title: string, subtitle: string}[],
+ *   onOpen: ((uri: string) => void)|undefined}} drawing - the Leaflet library, the
+ *   layer from createMarkerLayer, the markers from buildMarkers, and what Details does
+ * @returns {void}
+ */
+function drawPins({ leaflet, layer, markers, onOpen }) {
+  replacePins(
+    layer,
+    markers.map((markerInfo) =>
+      leaflet
+        .marker(
+          [markerInfo.lat, markerInfo.lng],
+          markerOptions(markerInfo.title),
+        )
+        .bindPopup(markerPopup(markerInfo, onOpen)),
+    ),
+  );
+}
+
+/**
+ * Put the main map's container in the page, with a note for screen readers that the
+ * list holds the same events.
+ * @param {HTMLElement} root - the map's place in the page
+ * @returns {HTMLElement} - the container Leaflet draws in
+ */
+function showMapContainer(root) {
+  const mapContainer = createElementTree("div", {
+    class: "map",
+    role: "region",
+    "aria-label": "Event map",
+  });
+  root.replaceChildren(
+    mapContainer,
+    createElementTree(
+      "p",
+      { class: "visually-hidden" },
+      "All events are also available in the adjacent event list.",
+    ),
+  );
+  return mapContainer;
+}
+
+/**
+ * The popup of an event's pin: its name, time and place, and a Details button.
+ * @param {{uri: string, title: string, subtitle: string}} markerInfo - from buildMarkers
+ * @param {((uri: string) => void)|undefined} onOpen - opens the event's detail pane
+ * @returns {HTMLElement} - the popup content
+ */
+function markerPopup(markerInfo, onOpen) {
+  return createElementTree(
+    "div",
+    null,
+    createElementTree("strong", null, markerInfo.title),
+    createElementTree("br"),
+    createElementTree("span", null, markerInfo.subtitle),
+    createElementTree("br"),
+    createElementTree(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        onclick: () => onOpen?.(markerInfo.uri),
+      },
+      "Details",
+    ),
+  );
+}
+
+/**
  * Create the map view.
  * @param {HTMLElement} root
  * @param {{config: MapConfig, onOpen?: (uri: string) => void,
- *   load?: (mapConfig: MapConfig) => Promise<any>}} opts
+ *   load?: (mapConfig: MapConfig) => Promise<any>,
+ *   loadClustering?: () => Promise<void>}} opts - `load` loads Leaflet and
+ *   `loadClustering` its clustering plugin (both injected for tests)
  * @returns {{show(events: object[]): Promise<void>}}
  * @throws {TypeError} when the map config is incomplete
  */
-export function createMapView(root, { onOpen, config, load = loadLeaflet }) {
+export function createMapView(
+  root,
+  { onOpen, config, load = loadLeaflet, loadClustering = loadMarkerClustering },
+) {
   const mapConfig = assertMapConfig(config);
   let map = null;
   let layer = null;
   let leaflet = null;
   let initializing = null;
   let renderSequence = 0;
+  // The pins on the map now; the app redraws on every state change, but rebuilding
+  // identical pins (and re-fitting the view each time) makes the map jump.
+  let shownFingerprint = null;
 
   async function ensureMap() {
     if (map) return map;
@@ -116,29 +330,18 @@ export function createMapView(root, { onOpen, config, load = loadLeaflet }) {
       );
       initializing = (async () => {
         leaflet = await load(mapConfig);
-        const mapContainer = createElementTree("div", {
-          class: "map",
-          role: "region",
-          "aria-label": "Event map",
-        });
-        root.replaceChildren(
-          mapContainer,
-          createElementTree(
-            "p",
-            { class: "visually-hidden" },
-            "All events are also available in the adjacent event list.",
-          ),
-        );
+        if (typeof leaflet.markerClusterGroup !== "function")
+          await loadClustering().catch((error) =>
+            console.warn("Map pins will not be grouped:", error),
+          );
+        const mapContainer = showMapContainer(root);
         map = leaflet
           .map(mapContainer)
           .setView(mapConfig.center, mapConfig.zoom);
         leaflet
-          .tileLayer(mapConfig.tileUrl, {
-            maxZoom: mapConfig.maxZoom,
-            attribution: mapConfig.attribution,
-          })
+          .tileLayer(mapConfig.tileUrl, tileLayerOptions(mapConfig))
           .addTo(map);
-        layer = leaflet.layerGroup().addTo(map);
+        layer = createMarkerLayer(leaflet).addTo(map);
         return map;
       })().catch((error) => {
         initializing = null;
@@ -146,26 +349,6 @@ export function createMapView(root, { onOpen, config, load = loadLeaflet }) {
       });
     }
     return initializing;
-  }
-
-  function popup(markerInfo) {
-    return createElementTree(
-      "div",
-      null,
-      createElementTree("strong", null, markerInfo.title),
-      createElementTree("br"),
-      createElementTree("span", null, markerInfo.subtitle),
-      createElementTree("br"),
-      createElementTree(
-        "button",
-        {
-          type: "button",
-          class: "btn",
-          onclick: () => onOpen?.(markerInfo.uri),
-        },
-        "Details",
-      ),
-    );
   }
 
   async function show(events) {
@@ -184,14 +367,13 @@ export function createMapView(root, { onOpen, config, load = loadLeaflet }) {
       return;
     }
     if (sequence !== renderSequence) return;
-    layer.clearLayers();
-    const markers = buildMarkers(events);
-    for (const markerInfo of markers)
-      leaflet
-        .marker([markerInfo.lat, markerInfo.lng], { title: markerInfo.title })
-        .bindPopup(popup(markerInfo))
-        .addTo(layer);
+    // Always re-measure: the map may have been hidden while another pane was open.
     map.invalidateSize();
+    const markers = buildMarkers(events);
+    const fingerprint = markersFingerprint(markers);
+    if (fingerprint === shownFingerprint) return;
+    shownFingerprint = fingerprint;
+    drawPins({ leaflet, layer, markers, onOpen });
     if (markers.length)
       map.fitBounds(
         markers.map((markerInfo) => [markerInfo.lat, markerInfo.lng]),
@@ -254,13 +436,10 @@ export function createPinMap(root, { config, load = loadLeaflet }) {
     root.replaceChildren(mapElement);
     pinMap = leaflet.map(mapElement).setView([coords.lat, coords.lng], 17);
     leaflet
-      .tileLayer(mapConfig.tileUrl, {
-        maxZoom: mapConfig.maxZoom,
-        attribution: mapConfig.attribution,
-      })
+      .tileLayer(mapConfig.tileUrl, tileLayerOptions(mapConfig))
       .addTo(pinMap);
     leaflet
-      .marker([coords.lat, coords.lng], { title: event.name })
+      .marker([coords.lat, coords.lng], markerOptions(event.name))
       .addTo(pinMap);
     pinMap.invalidateSize();
   }

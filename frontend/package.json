@@ -33,6 +33,7 @@
     "@atproto/lex-password-session": "^0.3.8",
     "@atproto/lexicon": "^0.7.22",
     "@atproto/oauth-client": "^0.9.8",
-    "@atproto/oauth-client-browser": "^0.5.19"
+    "@atproto/oauth-client-browser": "^0.5.19",
+    "leaflet.markercluster": "^1.5.3"
   }
 }

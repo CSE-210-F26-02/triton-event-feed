@@ -3,7 +3,9 @@ import { SORT_OPTIONS, createFilterBar } from "../src/views/filterBar.js";
 import {
   assertMapConfig,
   buildMarkers,
+  clusterIcon,
   createMapView,
+  createMarkerLayer,
   createPinMap,
 } from "../src/views/mapView.js";
 import { createGeo } from "../src/geo.js";
@@ -46,6 +48,7 @@ describe("mapView.buildMarkers", () => {
       expect.objectContaining({
         maxZoom: TEST_MAP_CONFIG.maxZoom,
         attribution: TEST_MAP_CONFIG.attribution,
+        detectRetina: true, // sharp tiles on phones
       }),
     );
     expect(leaflet.marker).toHaveBeenCalledTimes(1);
@@ -90,7 +93,108 @@ describe("mapView.buildMarkers", () => {
     expect(leaflet.marker).toHaveBeenCalledTimes(1);
     expect(leaflet.marker).toHaveBeenCalledWith([32.88, -117.23], {
       title: "Updated event",
+      alt: "Map pin: Updated event", // screen readers hear the event, not "Marker"
     });
+  });
+});
+
+describe("mapView marker clustering (no overlapping pins)", () => {
+  /** A fake Leaflet that also has the clustering plugin's markerClusterGroup. */
+  function leafletWithClustering() {
+    const leaflet = fakeLeaflet();
+    const clusterLayer = leaflet.layerGroup();
+    leaflet.layerGroup.mockClear();
+    leaflet.markerClusterGroup = vi.fn(() => clusterLayer);
+    leaflet.divIcon = vi.fn((options) => options);
+    leaflet.point = vi.fn((width, height) => ({ width, height }));
+    return leaflet;
+  }
+
+  it("puts the main map's pins in a clustering layer when the plugin is there", async () => {
+    const leaflet = leafletWithClustering();
+    const loadClustering = vi.fn();
+    await createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering,
+    }).show([sampleEvent()]);
+    expect(loadClustering).not.toHaveBeenCalled(); // already loaded
+    expect(leaflet.markerClusterGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        maxClusterRadius: expect.any(Number),
+        showCoverageOnHover: false,
+      }),
+    );
+    expect(leaflet.layerGroup).not.toHaveBeenCalled();
+  });
+
+  it("loads the plugin after Leaflet, and falls back to plain pins if it fails", async () => {
+    const leaflet = fakeLeaflet();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const loadClustering = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering,
+    }).show([sampleEvent()]);
+    expect(loadClustering).toHaveBeenCalledOnce();
+    expect(leaflet.layerGroup).toHaveBeenCalledOnce();
+    expect(leaflet.marker).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("rebuilds pins only when they change, but always re-measures the map", async () => {
+    const leaflet = leafletWithClustering();
+    const clusterLayer = leaflet.markerClusterGroup();
+    clusterLayer.addLayers = vi.fn();
+    clusterLayer.clearLayers = vi.fn();
+    const invalidateSize = vi.fn();
+    leaflet.map = vi.fn(() => ({
+      setView() {
+        return this;
+      },
+      invalidateSize,
+      fitBounds() {},
+    }));
+    const view = createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering: vi.fn(),
+    });
+    await view.show([sampleEvent()]);
+    await view.show([sampleEvent()]); // the same events: nothing to redraw
+    expect(clusterLayer.addLayers).toHaveBeenCalledOnce();
+    expect(clusterLayer.addLayers.mock.calls[0][0]).toHaveLength(1); // in bulk
+    expect(invalidateSize).toHaveBeenCalledTimes(2);
+    await view.show([sampleEvent({ name: "Renamed" })]);
+    expect(clusterLayer.clearLayers).toHaveBeenCalledTimes(2);
+    expect(clusterLayer.addLayers).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses a plain layer without the plugin", () => {
+    const leaflet = fakeLeaflet();
+    createMarkerLayer(leaflet);
+    expect(leaflet.layerGroup).toHaveBeenCalledOnce();
+  });
+
+  it("cluster pins say how many events they hold, for screen readers too", () => {
+    const leaflet = leafletWithClustering();
+    for (const [count, size] of [
+      [3, "small"],
+      [10, "medium"],
+      [150, "large"],
+    ]) {
+      const icon = clusterIcon(leaflet, { getChildCount: () => count });
+      expect(icon.className).toBe(`marker-cluster marker-cluster-${size}`);
+      expect(icon.html).toBeInstanceOf(HTMLElement);
+      expect(icon.html.textContent).toContain(
+        `${count} events here, zoom in to see them`,
+      );
+      expect(icon.html.querySelector(".visually-hidden")).not.toBeNull();
+    }
   });
 });
 
@@ -143,7 +247,12 @@ describe("mapView.createPinMap", () => {
     expect(root.querySelector(".map")).not.toBeNull();
     expect(leaflet.marker).toHaveBeenCalledWith([32.8797, -117.2362], {
       title: "Taco Tuesday",
+      alt: "Map pin: Taco Tuesday",
     });
+    expect(leaflet.tileLayer).toHaveBeenCalledWith(
+      TEST_MAP_CONFIG.tileUrl,
+      expect.objectContaining({ detectRetina: true }),
+    );
   });
 
   it("explains when the event has no coordinates", async () => {
@@ -191,6 +300,7 @@ function fakeLeaflet() {
       return this;
     },
     clearLayers() {},
+    addLayer() {},
     invalidateSize() {},
     fitBounds() {},
   });

@@ -19,3 +19,4 @@ e2e/playwright-report/
 
 # macOS
 .DS_Store
+.mcp.json

@@ -79,6 +79,7 @@ describe("app (smoke)", () => {
         return this;
       },
       clearLayers: vi.fn(),
+      addLayer: vi.fn(),
     };
     const marker = {
       bindPopup() {
@@ -198,6 +199,7 @@ describe("app (smoke)", () => {
     );
     expect(leaflet.marker).toHaveBeenLastCalledWith([32.8797, -117.2362], {
       title: "Selected day event",
+      alt: "Map pin: Selected day event",
     });
   });
 
@@ -381,6 +383,7 @@ async function bootApp(
       return this;
     },
     clearLayers() {},
+    addLayer() {},
     invalidateSize() {},
     fitBounds() {},
     remove() {},

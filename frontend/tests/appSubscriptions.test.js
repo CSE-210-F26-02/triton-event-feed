@@ -49,6 +49,7 @@ function fakeLeaflet() {
       return this;
     },
     clearLayers() {},
+    addLayer() {},
     invalidateSize() {},
     fitBounds() {},
     remove() {},
