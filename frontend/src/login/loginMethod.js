@@ -33,6 +33,8 @@
  * @property {string} [autocomplete] browser autofill hint, e.g. "username"
  * @property {string} [placeholder] example value
  * @property {string} [hint] help text shown under the label
+ * @property {{href: string, text: string}} [hintLink] a link shown after the hint
+ *   (opens in a new tab), e.g. where to create an app password
  */
 
 /**

@@ -11,7 +11,12 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module views/loginView
  */
-import { closeDialog, createElementTree, openDialog } from "../dom.js";
+import {
+  closeDialog,
+  createElementTree,
+  openDialog,
+  safeHttpUrl,
+} from "../dom.js";
 
 /** Title of the dialog. */
 export const LOGIN_DIALOG_TITLE = "Log in with Bluesky";
@@ -45,6 +50,24 @@ function renderLoginReason(reason) {
 }
 
 /**
+ * The link after a field's hint, when the field has one and its address is http(s).
+ * @param {import('../login/loginMethod.js').LoginField} field
+ * @returns {(string|HTMLElement)[]|null} a space and the link, or null
+ */
+function hintLinkOf(field) {
+  const href = field.hintLink && safeHttpUrl(field.hintLink.href);
+  if (!href) return null;
+  return [
+    " ",
+    createElementTree(
+      "a",
+      { href, target: "_blank", rel: "noopener noreferrer" },
+      field.hintLink.text,
+    ),
+  ];
+}
+
+/**
  * One labelled input of a login form.
  * @param {string} methodId the login method's id (keeps element ids unique)
  * @param {import('../login/loginMethod.js').LoginField} field
@@ -57,7 +80,13 @@ function renderField(methodId, field) {
     "div",
     { class: "field" },
     createElementTree("label", { for: id }, field.label),
-    hintId && createElementTree("p", { class: "hint", id: hintId }, field.hint),
+    hintId &&
+      createElementTree(
+        "p",
+        { class: "hint", id: hintId },
+        field.hint,
+        hintLinkOf(field),
+      ),
     createElementTree("input", {
       id,
       name: field.name,

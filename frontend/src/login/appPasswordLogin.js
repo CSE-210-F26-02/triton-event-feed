@@ -35,6 +35,90 @@ const TOKEN_REJECTED_STATUSES = new Set([400, 401]);
 export const PASSWORD_SESSION_EXPIRED_MESSAGE =
   "Your login session has expired";
 
+/** Bluesky's settings page where users create app passwords. */
+export const APP_PASSWORDS_SETTINGS_URL = "https://bsky.app/settings/app-passwords";
+
+/**
+ * What the login form says when a login fails, one message per cause. The PDS's own
+ * messages ("Invalid identifier or password", "Failed to fetch") don't say what to do.
+ */
+export const LOGIN_FAILURE_MESSAGES = Object.freeze({
+  handleNotFound:
+    "We couldn't find that Bluesky handle. Check the spelling, e.g. alice.bsky.social.",
+  directoryUnreachable:
+    "Couldn't reach Bluesky to look up that handle. Check your connection and try again.",
+  noPds:
+    "That account doesn't list a Bluesky server (PDS), so it can't log in here.",
+  pdsUnreachable:
+    "Couldn't reach your Bluesky server (PDS). Check your connection, or try again in a minute.",
+  wrongPassword:
+    "That app password didn't work. Check it, or create a new one in Bluesky's settings.",
+  needsAppPassword:
+    "This account asked for an email code, which means a main password was used. Log in with an app password instead.",
+});
+
+/** A login that failed for a known reason; `code` names the reason, `cause` the original error. */
+export class LoginError extends Error {
+  /**
+   * @param {keyof typeof LOGIN_FAILURE_MESSAGES} code
+   * @param {unknown} cause
+   */
+  constructor(code, cause) {
+    super(LOGIN_FAILURE_MESSAGES[code], { cause });
+    this.name = "LoginError";
+    this.code = code;
+  }
+}
+
+/** HTTP status from which a server error means "the PDS is down", not "you got it wrong". */
+const SERVER_ERROR_STATUS = 500;
+
+/**
+ * Run one step of the login, turning its failure into a LoginError.
+ * @template T
+ * @param {() => Promise<T>} step
+ * @param {(error: unknown) => (keyof typeof LOGIN_FAILURE_MESSAGES|null)} codeFor
+ *   the reason for a failure, or null to rethrow it unchanged
+ * @returns {Promise<T>}
+ */
+async function loginStep(step, codeFor) {
+  try {
+    return await step();
+  } catch (error) {
+    const code = codeFor(error);
+    throw code ? new LoginError(code, error) : error;
+  }
+}
+
+/**
+ * Why a handle or DID document lookup failed: the server answered "no such account",
+ * or it could not be reached at all (fetch rejects with a TypeError).
+ * @param {unknown} error
+ * @returns {"handleNotFound"|"directoryUnreachable"|null}
+ */
+const lookupFailure = (error) => {
+  if (error instanceof XrpcError)
+    return error.status >= SERVER_ERROR_STATUS
+      ? "directoryUnreachable"
+      : "handleNotFound";
+  if (error instanceof TypeError) return "directoryUnreachable";
+  return null;
+};
+
+/**
+ * Why createSession failed.
+ * @param {unknown} error
+ * @returns {"wrongPassword"|"needsAppPassword"|"pdsUnreachable"|null}
+ */
+const sessionFailure = (error) => {
+  if (error instanceof TypeError) return "pdsUnreachable";
+  if (!(error instanceof XrpcError)) return null;
+  if (error.status >= SERVER_ERROR_STATUS) return "pdsUnreachable";
+  if (error.error === "AuthFactorTokenRequired") return "needsAppPassword";
+  if (error.status === 401) return "wrongPassword";
+  return null;
+};
+
 /** The login form: handle + app password. */
 const APP_PASSWORD_FORM = Object.freeze({
   tabLabel: "App password",
@@ -51,6 +135,10 @@ const APP_PASSWORD_FORM = Object.freeze({
       type: "password",
       autocomplete: "current-password",
       hint: "Create one in Bluesky → Settings → Privacy and security → App passwords. Never use your main password.",
+      hintLink: Object.freeze({
+        href: APP_PASSWORDS_SETTINGS_URL,
+        text: "Open app password settings",
+      }),
     }),
   ]),
   submitLabel: "Log in",
@@ -85,7 +173,8 @@ function assertServiceUrls(resolverBases, plcBase) {
  * @param {string} appPassword a password the user created for this app only
  * @returns {Promise<{did: string, handle: string, accessJwt: string, refreshJwt: string,
  *   pds: string}>} the new session
- * @throws {Error|XrpcError} when the account cannot be found or the login is refused
+ * @throws {LoginError} when the account cannot be found, its servers cannot be
+ *   reached or the login is refused (message says which and what to do)
  */
 async function createPasswordSession(services, identifier, appPassword) {
   const { fetchImpl, resolverBases, plcBase } = services;
@@ -94,17 +183,23 @@ async function createPasswordSession(services, identifier, appPassword) {
     .replace(/^@/, "");
   const accountDid = loginName.startsWith("did:")
     ? loginName
-    : await resolveHandle(fetchImpl, resolverBases, loginName);
-  const didDocument = await sendXrpc(
-    fetchImpl,
-    didDocumentUrl(accountDid, plcBase),
+    : await loginStep(
+        () => resolveHandle(fetchImpl, resolverBases, loginName),
+        lookupFailure,
+      );
+  const didDocument = await loginStep(
+    () => sendXrpc(fetchImpl, didDocumentUrl(accountDid, plcBase)),
+    lookupFailure,
   );
   const pdsUrl = pdsUrlFromDidDocument(didDocument);
-  if (!pdsUrl) throw new Error("No PDS found in DID document");
-  const created = await sendXrpc(
-    fetchImpl,
-    `${pdsUrl}/xrpc/com.atproto.server.createSession`,
-    { method: "POST", body: { identifier: loginName, password: appPassword } },
+  if (!pdsUrl) throw new LoginError("noPds", null);
+  const created = await loginStep(
+    () =>
+      sendXrpc(fetchImpl, `${pdsUrl}/xrpc/com.atproto.server.createSession`, {
+        method: "POST",
+        body: { identifier: loginName, password: appPassword },
+      }),
+    sessionFailure,
   );
   const { did, handle, accessJwt, refreshJwt } = created;
   return { did, handle, accessJwt, refreshJwt, pds: pdsUrl };

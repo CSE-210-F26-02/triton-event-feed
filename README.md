@@ -61,6 +61,7 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
+| Log in with an app password: success, wrong password, unknown handle, PDS down, reload, log out (#3) | `e2e/tests/app-password-login.spec.js` (fake account server: `e2e/tests/mockPasswordPds.js`) |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
 | Publish an event and subscribe to it before it is indexed | `e2e/tests/publish-and-subscribe.spec.js` |
 | Small phones (280px and 320px wide): every button fits, nothing scrolls sideways | `e2e/tests/mobile-layout.spec.js` |
