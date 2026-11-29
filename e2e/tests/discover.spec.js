@@ -21,15 +21,18 @@ test.describe('Student discovers events', () => {
 
   // The group filter is applied by the backend (?group=), and in ?mock mode by the
   // in-browser stand-in (frontend/src/stubs/mockApi.js), which must filter the same way.
+  // A group is a link to a group record; until group records exist (#17) its label is
+  // the record's key, e.g. "acm-at-ucsd". The option's value is the record's address.
   for (const { path, group } of [
-    { path: '/', group: 'ACM at UCSD' },
+    { path: '/', group: 'acm-at-ucsd' },
     { path: '/?mock', group: 'rec-club' },
   ]) {
     test(`choosing a group shows only that group's events (${path})`, async ({ page }) => {
       await page.goto(path);
       await page.locator('article.card').first().waitFor();
       const cardCountBefore = await page.locator('article.card').count();
-      await page.locator('#f-group').selectOption(group);
+      const option = page.locator('#f-group option', { hasText: `${group} (` });
+      await page.locator('#f-group').selectOption(await option.getAttribute('value'));
       const cards = page.locator('article.card');
       await expect(cards.first()).toBeVisible();
       await expect.poll(() => cards.count()).toBeLessThan(cardCountBefore);

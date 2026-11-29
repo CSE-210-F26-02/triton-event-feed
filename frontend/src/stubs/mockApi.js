@@ -7,7 +7,7 @@
  * @module stubs/mockApi
  */
 import { describeGroup } from "../lexicon/eventView.js";
-import { EVENT_NSID } from "../lexicon/validateEvent.js";
+import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { storageGet, storageSet, getStorage } from "../util.js";
 
 /** Collection the mock groups live in (the group lexicon itself is still #17). */

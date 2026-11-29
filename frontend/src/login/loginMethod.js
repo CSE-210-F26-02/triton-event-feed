@@ -7,7 +7,7 @@
  * to know which method the user picked. To add a method:
  *   1. write a class that `extends LoginMethod` and implements the members marked
  *      "abstract" below (see AppPasswordLogin and OAuthLogin for examples);
- *   2. add an instance to the LoginMethods list in login/loginSetup.js.
+ *   2. add an instance to the LoginMethods list in login/loginMethodsFactory.js.
  * The login dialog builds a tab for it from its `form` description automatically.
  *
  * What a subclass provides (abstract):

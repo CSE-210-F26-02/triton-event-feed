@@ -53,7 +53,7 @@ describe("renderCard", () => {
       "openstreetmap.org/?mlat=32.8797&mlon=-117.2362",
     );
     expect(locationLink.rel).toContain("noopener");
-    expect(card.textContent).toContain("Triton Eats");
+    expect(card.textContent).toContain("triton-eats");
     expect(
       [...card.querySelectorAll(".chip")].map((chip) => chip.textContent),
     ).toEqual(["#food", "#free"]);

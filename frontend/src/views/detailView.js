@@ -19,11 +19,11 @@ import {
   osmUrl,
 } from "../format.js";
 import {
-  findLexiconIssues,
   isEventUri,
   isPlainObject,
   toDisplayEvent,
 } from "../lexicon/eventView.js";
+import { createLazyLoader, runInBackground } from "../util.js";
 import { createPinMap } from "./mapView.js";
 import { renderStatusBadges } from "./statusBadges.js";
 import {
@@ -36,6 +36,36 @@ import {
 /** Banner shown when an event's record does not match the lexicon. */
 export const INVALID_RECORD_NOTICE =
   "Some details of this event may be missing or incorrect.";
+
+/**
+ * Loads the lexicon check (lexicon/eventIssues.js) the first time an event is shown: it
+ * brings the validator (about 90 KB), which the first screen does not need.
+ */
+const loadEventIssueFinder = createLazyLoader(
+  () => import("../lexicon/eventIssues.js"),
+);
+
+/**
+ * Check an EventView's record against the event lexicon, loading the check on demand.
+ * @param {object} event - the EventView shown in the pane
+ * @returns {Promise<import('../lexicon/validateEvent.js').ValidationIssue[]>} - the
+ *   problems found (empty when the record matches the lexicon)
+ */
+export async function findEventIssuesOnDemand(event) {
+  const { findLexiconIssues } = await loadEventIssueFinder();
+  return findLexiconIssues(event);
+}
+
+/**
+ * The notice shown on an event whose record breaks the lexicon.
+ * @returns {HTMLElement} - the notice paragraph
+ */
+const renderInvalidRecordNotice = () =>
+  createElementTree(
+    "p",
+    { class: "notice detail__invalid" },
+    INVALID_RECORD_NOTICE,
+  );
 
 /**
  * Shown on an event this browser just posted: it is already saved in the host's account,
@@ -70,7 +100,10 @@ const warnInvalidRecord = (uri, issues) =>
 
 /**
  * @typedef {ActionOpts & {stale?: boolean, now?: Date, locale?: string, timeZone?: string,
- *   onClose?: () => void, onCopyLink?: (uri: string) => void}} DetailOpts
+ *   onClose?: () => void, onCopyLink?: (uri: string) => void,
+ *   lexiconIssues?: import('../lexicon/validateEvent.js').ValidationIssue[]}} DetailOpts
+ *   `lexiconIssues` is the result of the record check, when it has already run; left
+ *   out, the article is drawn without it and applyLexiconIssues adds it later.
  */
 
 /**
@@ -120,12 +153,7 @@ const renderHeaderNotices = (event, options, ended) => [
       { class: "hint detail__pending", role: "status" },
       PENDING_EVENT_NOTICE,
     ),
-  event.issues.length > 0 &&
-    createElementTree(
-      "p",
-      { class: "notice detail__invalid" },
-      INVALID_RECORD_NOTICE,
-    ),
+  options.lexiconIssues?.length > 0 && renderInvalidRecordNotice(),
   isUpdated(event) &&
     createElementTree(
       "p",
@@ -448,7 +476,9 @@ export function renderDetail(event, options = {}) {
       "aria-labelledby": "detail-title",
       dataset: {
         ...(view.uri ? { uri: view.uri } : {}),
-        lexiconValid: String(view.issues.length === 0),
+        ...(Array.isArray(options.lexiconIssues)
+          ? { lexiconValid: String(options.lexiconIssues.length === 0) }
+          : {}),
       },
     },
     renderToolbar(options, view.uri),
@@ -478,6 +508,27 @@ export function renderDetail(event, options = {}) {
         ),
       ),
     renderUpdates(view.updates, options),
+  );
+}
+
+/**
+ * Add the record check's result to an article drawn without it: record it on the
+ * article (data-lexicon-valid) and, when the record breaks the lexicon, show the notice
+ * under the title (before "Updated ..."), as renderDetail would have.
+ * @param {HTMLElement} article - from renderDetail
+ * @param {import('../lexicon/validateEvent.js').ValidationIssue[]} issues - the
+ *   problems found (empty when the record is valid)
+ * @returns {void}
+ */
+export function applyLexiconIssues(article, issues) {
+  if (!article || !Array.isArray(issues)) return;
+  article.dataset.lexiconValid = String(issues.length === 0);
+  const header = article.querySelector(".detail__header");
+  if (!issues.length || !header || header.querySelector(".detail__invalid"))
+    return;
+  header.insertBefore(
+    renderInvalidRecordNotice(),
+    header.querySelector(".detail__updated"),
   );
 }
 
@@ -547,7 +598,11 @@ const renderLoadError = (options) =>
  *   onCopyLink?: (uri: string) => void, mapConfig?: import('../config.js').MapConfig,
  *   pinMapFactory?: (root: HTMLElement) => ReturnType<typeof createPinMap>,
  *   now?: () => Date, onInvalidRecord?: (uri: string,
- *   issues: import('../lexicon/eventView.js').ValidationIssue[]) => void}} DetailDeps
+ *   issues: import('../lexicon/validateEvent.js').ValidationIssue[]) => void,
+ *   findEventIssues?: (event: object) =>
+ *   Promise<import('../lexicon/validateEvent.js').ValidationIssue[]>}} DetailDeps
+ *   `findEventIssues` checks a record against the lexicon (default: loads the check on
+ *   first use, findEventIssuesOnDemand).
  */
 
 /**
@@ -571,8 +626,9 @@ const withRequestedUri = (eventView, requestedUri) =>
  * from the feed still render from the feed copy, while deep links show "Could not load".
  *
  * Only at:// URIs of app.communitymap.event records are fetched; anything else shows
- * "Event not found" without a request. Records that break the lexicon are reported to
- * `onInvalidRecord` (default: console.warn) and still rendered best-effort.
+ * "Event not found" without a request. An event is shown first and checked against the
+ * lexicon after (the check loads on demand); records that break it get a notice, are
+ * reported to `onInvalidRecord` (default: console.warn), and stay rendered best-effort.
  * @param {HTMLElement} root
  * @param {DetailDeps} dependencies
  * @returns {{open(uri: string|null): Promise<void>, close(): void, refreshActions(): void,
@@ -586,6 +642,7 @@ export function createDetailView(root, dependencies) {
       createPinMap(container, { config: dependencies.mapConfig }),
     now = () => new Date(),
     onInvalidRecord = warnInvalidRecord,
+    findEventIssues = findEventIssuesOnDemand,
   } = dependencies;
   let displayed = null; // {uri, event, stale}
   let pinMap = null;
@@ -609,16 +666,31 @@ export function createDetailView(root, dependencies) {
     if (focus) node.querySelector("#detail-title")?.focus();
   }
 
-  /** Report lexicon problems with an event (rendering continues regardless). */
-  function reportLexiconIssues(event) {
-    const issues = findLexiconIssues(event);
+  /**
+   * Check a shown event against the lexicon, then report problems and mark the article
+   * (if it is still on screen). The event stays rendered whatever the outcome; when the
+   * check cannot load (offline before it was cached), the event is simply not marked.
+   * @param {object} event - the EventView shown
+   * @param {HTMLElement} article - its article in the pane
+   * @returns {Promise<void>} - resolves once the check is done
+   */
+  async function checkShownRecord(event, article) {
+    let issues;
+    try {
+      issues = await findEventIssues(event);
+    } catch {
+      return;
+    }
     if (issues.length) onInvalidRecord(event.uri, issues);
+    if (root.contains(article)) applyLexiconIssues(article, issues);
   }
 
-  /** Render an event (and its pin map). */
+  /**
+   * Render an event (and its pin map), then check its record.
+   * @returns {Promise<void>} - resolves once the record check is done
+   */
   function showEvent(event, stale, options) {
     displayed = { uri: event.uri, event, stale };
-    reportLexiconIssues(event);
     const article = renderDetail(event, {
       stale,
       now: now(),
@@ -631,6 +703,7 @@ export function createDetailView(root, dependencies) {
     pinMap.show(toDisplayEvent(event)).catch(() => {
       /* createPinMap renders its own error notice */
     });
+    return checkShownRecord(event, article);
   }
 
   const showMissing = () => {
@@ -675,7 +748,11 @@ export function createDetailView(root, dependencies) {
     if (!isEventUri(uri)) return showMissing();
     displayed = { uri, event: null, stale: false };
     const cached = findEvent(uri);
-    if (cached) showEvent(cached, false, { focus: true });
+    if (cached)
+      runInBackground(
+        showEvent(cached, false, { focus: true }),
+        "Checking the event record",
+      );
     else
       mount(
         createElementTree(
@@ -695,7 +772,8 @@ export function createDetailView(root, dependencies) {
     } catch (error) {
       result = { error };
     }
-    if (sequence === loadSequence) settle(result ?? undefined, uri, cached);
+    if (sequence === loadSequence)
+      await settle(result ?? undefined, uri, cached);
   }
 
   /** Re-render only the action buttons (subscription / edit rights changed). */

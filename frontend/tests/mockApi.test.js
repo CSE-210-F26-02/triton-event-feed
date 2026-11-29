@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { findLexiconIssues } from "../src/lexicon/eventView.js";
+import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
 import {
   buildSubscriptionRecord,
   validateSubscription,

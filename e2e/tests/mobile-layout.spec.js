@@ -1,6 +1,7 @@
 // Story: on a small phone every button stays inside its card or dialog. Buttons are
 // flex boxes whose long text wraps onto a second line instead of spilling out, and the
-// page never scrolls sideways.
+// page never scrolls sideways. A row that scrolls sideways on purpose (the tag chips)
+// may hold buttons beyond its edge: they are reached by scrolling that row.
 //
 // Uses the ?mock preview (fake API + fake account server) so the logged-in screens
 // can be checked without a Bluesky account.
@@ -27,9 +28,17 @@ const layoutProblems = (page) =>
   page.evaluate(
     ({ buttonSelector, containerSelector }) => {
       const problems = [];
+      const scrollsSideways = (element) => ['auto', 'scroll'].includes(getComputedStyle(element).overflowX);
       for (const button of document.querySelectorAll(buttonSelector)) {
         const box = button.getBoundingClientRect();
         if (!box.width || !button.offsetParent) continue; // not shown
+        let ancestor = button.parentElement;
+        while (ancestor && !scrollsSideways(ancestor)) ancestor = ancestor.parentElement;
+        if (ancestor) {
+          // Inside a sideways-scrolling row: only its own text must fit.
+          if (button.scrollWidth > button.clientWidth + 1) problems.push(`"${button.textContent.trim()}": text wider than the button`);
+          continue;
+        }
         const container = (button.closest(containerSelector) ?? button.parentElement).getBoundingClientRect();
         const name = (button.textContent || button.getAttribute('aria-label') || '').trim().slice(0, 30);
         if (button.scrollWidth > button.clientWidth + 1) problems.push(`"${name}": text wider than the button`);
@@ -62,7 +71,9 @@ for (const width of PHONE_WIDTHS) {
     await check('feed, logged out');
 
     await page.getByRole('button', { name: 'Log in' }).click();
+    // Dialogs are loaded the first time they open, so wait for them before measuring.
     const loginDialog = page.getByRole('dialog');
+    await loginDialog.waitFor();
     await check('login dialog');
     // Bluesky (OAuth) is the first tab; this check logs in on the App password tab.
     await loginDialog.getByRole('tab', { name: 'App password' }).click();
@@ -78,8 +89,11 @@ for (const width of PHONE_WIDTHS) {
     await check('event detail pane');
 
     await page.getByRole('button', { name: 'New event' }).click();
+    const composeDialog = page.getByRole('dialog', { name: 'New event' });
+    await composeDialog.waitFor();
     await check('compose dialog');
     await page.keyboard.press('Escape');
+    await composeDialog.waitFor({ state: 'hidden' });
 
     await page.getByRole('button', { name: 'My subscriptions' }).click();
     await check('My subscriptions');

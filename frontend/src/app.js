@@ -15,28 +15,37 @@
  * The logic itself lives in the modules: what to list (eventsController.js), who may
  * write (writers.js), how to draw (appRenderer.js, routeLayout.js, views/), logins
  * (login/), subscriptions (subscriptions.js, subscriptionController.js).
+ *
+ * Features the first screen does not need are loaded on first use, so the page's first
+ * download stays small: the login code (DeferredLoginMethods, loaded while the events
+ * load), the login dialog and the compose form (createDeferredView), and the lexicon
+ * validator (loaded by the views that check records). Startup draws the page and loads
+ * events first, then restores a saved login (runStartup).
  * @module app
  */
 import { createApi } from "./api.js";
 import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
-import { createDevWriter } from "./devWriter.js";
 import { copyEventLink } from "./eventLinks.js";
 import { pendingEventView, upsertEvent } from "./eventList.js";
 import { createEventsController } from "./eventsController.js";
 import { EMPTY_FILTERS } from "./filters.js";
 import { createGeo } from "./geo.js";
 import {
+  VIEW_UNAVAILABLE_MESSAGE,
+  createDeferredView,
+} from "./deferredView.js";
+import { DeferredLoginMethods } from "./login/deferredLoginMethods.js";
+import {
   SESSION_EXPIRED_MESSAGE,
-  createDefaultAuthProvider,
-  createLoginMethods,
+  isOAuthCallbackUrl,
   reportRestoredLogins,
   returnToRoute,
 } from "./login/loginSetup.js";
 import { mockOptions } from "./mockMode.js";
 import { createNotifications } from "./notifications.js";
 import { createRouteLayout } from "./routeLayout.js";
-import { createRouter } from "./router.js";
+import { createRouter, parseHash } from "./router.js";
 import { notificationsTarget, requestServiceAuthToken } from "./serviceAuth.js";
 import { createSignal } from "./signal.js";
 import { configOrReport, reportStartupFailure } from "./startupProblems.js";
@@ -46,7 +55,6 @@ import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
 import { runInBackground } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
-import { createComposeView } from "./views/composeView.js";
 import { createDateFilter } from "./views/dateFilter.js";
 import { createDetailView } from "./views/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
@@ -119,8 +127,8 @@ const initialState = () => ({
  * Build the services every view depends on.
  * @param {{appConfig: import('./config.js').AppConfig,
  *   mockSetup: import('./mockMode.js').MockSetup,
- *   createAuthProvider: (appConfig: object) => (object|null)}} setup - the config, the
- *   ?mock overrides and the OAuth factory
+ *   createAuthProvider?: ((appConfig: object) => (object|null))}} setup - the config,
+ *   the ?mock overrides and the OAuth factory (left out: the real one)
  * @returns {object} - api, toast, geo, store, router, signals, loginMethods, writers,
  *   events and appConfig
  */
@@ -136,14 +144,21 @@ function createServices({ appConfig, mockSetup, createAuthProvider }) {
     eventSaved: createSignal(),
     eventDeleted: createSignal(),
   };
-  const loginMethods = createLoginMethods({
-    appConfig,
-    mockSetup,
-    createAuthProvider,
-    onSessionExpired: () => {
-      toast(SESSION_EXPIRED_MESSAGE, { kind: "error" });
-      runInBackground(signals.session.emit({ loggedIn: false }), "Logging out");
-    },
+  const loginMethods = new DeferredLoginMethods(async () => {
+    const { createLoginMethods } =
+      await import("./login/loginMethodsFactory.js");
+    return createLoginMethods({
+      appConfig,
+      mockSetup,
+      createAuthProvider,
+      onSessionExpired: () => {
+        toast(SESSION_EXPIRED_MESSAGE, { kind: "error" });
+        runInBackground(
+          signals.session.emit({ loggedIn: false }),
+          "Logging out",
+        );
+      },
+    });
   });
   const writers = createWriters({ getAccount: () => loginMethods.active });
   const events = createEventsController({ api, store, geo, toast });
@@ -219,14 +234,24 @@ function createSubscriptionServices(services, login) {
 function createPanes(services, { subscribing }, login) {
   const { api, appConfig, geo, toast, store, router, signals } = services;
   const { writers, events } = services;
-  const compose = createComposeView({
-    getWriter: writers.current,
-    geo,
-    toast,
-    onSaved: (savedEvent) =>
-      runInBackground(signals.eventSaved.emit(savedEvent), "Showing the event"),
-    onDeleted: (uri) =>
-      runInBackground(signals.eventDeleted.emit(uri), "Removing the event"),
+  const compose = createDeferredView({
+    loadView: async () => {
+      const { createComposeView } = await import("./views/composeView.js");
+      return createComposeView({
+        getWriter: writers.current,
+        geo,
+        toast,
+        onSaved: (savedEvent) =>
+          runInBackground(
+            signals.eventSaved.emit(savedEvent),
+            "Showing the event",
+          ),
+        onDeleted: (uri) =>
+          runInBackground(signals.eventDeleted.emit(uri), "Removing the event"),
+      });
+    },
+    methodNames: ["open", "remove"],
+    onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
   });
   const detail = createDetailView(findElement("#panel-detail"), {
     api,
@@ -379,7 +404,9 @@ function connectSignals(app) {
 
 /**
  * Turn demo posting on when the backend runs in dev mode (best-effort: offline with
- * nothing cached, the app stays read-only).
+ * nothing cached, the app stays read-only). The dev writer is loaded only then: it
+ * brings the record encoding libraries (CBOR, CIDs) that no other part of the app
+ * needs, so a production page never downloads them.
  * @param {object} services - from createServices
  * @returns {Promise<void>} - resolves once the server config was read (or not)
  */
@@ -387,28 +414,75 @@ async function loadServerConfig({ api, store, writers }) {
   try {
     const { data: serverConfig } = await api.config();
     store.set({ config: serverConfig });
-    if (serverConfig?.devMode) writers.enableDemoMode(createDevWriter({ api }));
+    if (!serverConfig?.devMode) return;
+    const { createDevWriter } = await import("./devWriter.js");
+    writers.enableDemoMode(createDevWriter({ api }));
   } catch {
-    /* offline with nothing cached: read-only */
+    /* offline with nothing cached (or the dev writer failed to load): read-only */
   }
 }
 
 /**
- * Restore logins, show the first route, and load the data.
+ * Load the login code, restore a saved login, and tell the user about a login that
+ * left the page. A login code that cannot load (offline, not cached yet) leaves the
+ * user logged out instead of stopping the app.
+ * @param {{loginMethods: DeferredLoginMethods, toast: Function}} services - the login
+ *   methods and the toaster
+ * @returns {Promise<string|null>} - the route the login started from, if any
+ */
+async function restoreLogins({ loginMethods, toast }) {
+  try {
+    return reportRestoredLogins(await loginMethods.restoreAll(), toast);
+  } catch (error) {
+    console.warn("Saved logins could not be restored:", error);
+    return null;
+  }
+}
+
+/**
+ * Go back to the route a login started from. Before the router runs, rewriting the URL
+ * is enough (the router reads it when it starts); once it runs, the new route is shown
+ * too, since rewriting the URL does not tell the router.
+ * @param {string|null} returnTo - from restoreLogins
+ * @param {{routerStarted: boolean, routeLayout: {apply(route: object): void}}} routing -
+ *   whether the router already runs, and what shows a route
+ * @returns {void}
+ */
+function followLoginReturnRoute(returnTo, { routerStarted, routeLayout }) {
+  const hashBefore = globalThis.location.hash;
+  returnToRoute(returnTo);
+  if (routerStarted && globalThis.location.hash !== hashBefore)
+    routeLayout.apply(parseHash(globalThis.location.hash));
+}
+
+/**
+ * Show the page and load the events, then restore a saved login (its code loads
+ * meanwhile) and redraw what depends on it. Back from the Bluesky sign-in page, the URL
+ * holds the sign-in result instead of a route, so the router starts only after the
+ * login code has read it.
  * @param {{services: object, subscriptionServices: object, header: {render(): void},
  *   render: () => void, routeLayout: {apply(route: object): void}}} app - the app
- * @returns {Promise<void>} - resolves once the app is showing its first route
+ * @returns {Promise<void>} - resolves once the login is restored and the route shown
  */
 async function runStartup(app) {
   const { services, subscriptionServices, header, render, routeLayout } = app;
-  const { loginMethods, toast, router, events } = services;
-  await loadServerConfig(services);
-  returnToRoute(reportRestoredLogins(await loginMethods.restoreAll(), toast));
-  header.render();
+  const { router, events } = services;
+  const routerWaitsForLogin = isOAuthCallbackUrl();
   render();
-  router.start(routeLayout.apply);
+  if (!routerWaitsForLogin) router.start(routeLayout.apply);
   runInBackground(events.loadFacets(), "Loading tags and groups");
   runInBackground(events.loadEvents(), "Loading events");
+  const [, returnTo] = await Promise.all([
+    loadServerConfig(services),
+    restoreLogins(services),
+  ]);
+  followLoginReturnRoute(returnTo, {
+    routerStarted: !routerWaitsForLogin,
+    routeLayout,
+  });
+  header.render();
+  render(); // the restored login may edit some of the events shown
+  if (routerWaitsForLogin) router.start(routeLayout.apply);
   runInBackground(
     subscriptionServices.subscribing.reload(),
     "Loading subscriptions",
@@ -422,9 +496,17 @@ async function runStartup(app) {
  * @returns {object} - everything runStartup needs
  */
 function buildApp(services) {
-  const login = createLoginView({
-    methods: services.loginMethods.all,
-    onLoggedIn: () => services.signals.session.emit({ loggedIn: true }),
+  const { loginMethods, signals, toast } = services;
+  const login = createDeferredView({
+    loadView: async () => {
+      await loginMethods.load();
+      return createLoginView({
+        methods: loginMethods.all,
+        onLoggedIn: () => signals.session.emit({ loggedIn: true }),
+      });
+    },
+    methodNames: ["open"],
+    onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
   });
   const subscriptionServices = createSubscriptionServices(services, login);
   const panes = createPanes(services, subscriptionServices, login);
@@ -457,11 +539,7 @@ function buildApp(services) {
  *   pass configs, and an AuthProvider factory (returning null turns OAuth off)
  * @returns {Promise<void>} - resolves once the app is running (or showed why not)
  */
-export async function start({
-  config,
-  mockConfig,
-  createAuthProvider = createDefaultAuthProvider,
-} = {}) {
+export async function start({ config, mockConfig, createAuthProvider } = {}) {
   const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
   if (!appConfig) return;
   const mockSetup = await mockOptions(

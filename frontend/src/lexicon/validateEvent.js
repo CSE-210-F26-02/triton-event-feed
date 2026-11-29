@@ -21,9 +21,12 @@
  * create-event form rule (issue #6); otherwise every event that has already
  * happened would become invalid.
  */
-import { eventLexicon, lexiconIssues } from "./registry.js";
+import { lexiconIssues } from "./registry.js";
+import { EVENT_LIMITS, EVENT_NSID, countGraphemes } from "./eventSchema.js";
 
-export const EVENT_NSID = "app.communitymap.event";
+// Re-exported so existing imports keep working; modules that do not validate should
+// import these from ./eventSchema.js, which does not load the validator.
+export { EVENT_LIMITS, EVENT_NSID, countGraphemes };
 
 /**
  * @typedef {object} Location
@@ -60,23 +63,6 @@ export const EVENT_NSID = "app.communitymap.event";
 /**
  * @typedef {{ ok: true } | { ok: false, errors: ValidationIssue[] }} ValidationResult
  */
-
-const eventProps = eventLexicon.defs.main.record.properties;
-const locationProps = eventLexicon.defs.location.properties;
-
-/**
- * Size limits read from the lexicon, for character counters in the
- * create-event form (#6). "Graphemes" are characters as a person sees them
- * (one emoji = 1). Because they're read from the JSON, they can't go stale.
- */
-export const EVENT_LIMITS = Object.freeze({
-  nameMaxGraphemes: eventProps.name.maxGraphemes,
-  descriptionMaxGraphemes: eventProps.description.maxGraphemes,
-  tagsMaxCount: eventProps.tags.maxLength,
-  tagMaxGraphemes: eventProps.tags.items.maxGraphemes,
-  locationNameMaxGraphemes: locationProps.name.maxGraphemes,
-  addressMaxGraphemes: locationProps.address.maxGraphemes,
-});
 
 // A plain decimal number such as "32.8801" or "-117.2375". Stricter than
 // Number(), which would also accept "", "0x20" or "1e2".

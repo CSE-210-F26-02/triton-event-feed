@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from models import EventRecord
+from models import EventRecord, StrongRef, group_label
 
 # Joins several change lines into the one message a subscriber receives.
 DIFF_SEPARATOR = "; "
@@ -38,6 +38,16 @@ def _format_list(items: list[str]) -> str:
     :returns: e.g. "food, free", or "none" for an empty list.
     """
     return ", ".join(items) or _NO_VALUE
+
+
+def _format_group(group: StrongRef | None) -> str:
+    """
+    Name a group for a change message.
+
+    :param group: the event's group link, or None.
+    :returns: its label (record key until #17), or "none".
+    """
+    return group_label(group.uri) if group else _NO_VALUE
 
 
 def _changed(label: str, old_value: str, new_value: str) -> str:
@@ -94,7 +104,9 @@ def _location_changes(
     if old_record.location.name != new_record.location.name:
         return [
             _changed(
-                "Location", old_record.location.name, new_record.location.name
+                "Location",
+                old_record.location.name or _NO_VALUE,
+                new_record.location.name or _NO_VALUE,
             )
         ]
     if old_record.location != new_record.location:
@@ -130,8 +142,8 @@ def diff_events(old_record: EventRecord, new_record: EventRecord) -> list[str]:
         changes.append(
             _changed(
                 "Group",
-                old_record.group or _NO_VALUE,
-                new_record.group or _NO_VALUE,
+                _format_group(old_record.group),
+                _format_group(new_record.group),
             )
         )
     return changes

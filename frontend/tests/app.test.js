@@ -52,7 +52,13 @@ function routes(url) {
       cursor: null,
     },
     "/api/tags": [{ value: "food", count: 1 }],
-    "/api/groups": [{ value: "Triton Eats", count: 1 }],
+    "/api/groups": [
+      {
+        value: "at://did:plc:abc/app.communitymap.group/triton-eats",
+        label: "triton-eats",
+        count: 1,
+      },
+    ],
     "/api/subscriptions": [],
   }[path];
 }
@@ -428,21 +434,29 @@ const toLocalInputValue = (date) =>
     .slice(0, 16);
 
 /**
- * Open the compose form from the header, fill in a valid new event and submit it.
+ * Open the compose form from the header, fill in a valid new event and submit it. The
+ * form is loaded on first use (createDeferredView), so this waits for it to appear.
  * @param {string} eventName the new event's name
- * @returns {void}
+ * @returns {Promise<void>} - resolves once the form was submitted
  */
-function postEventFromComposeForm(eventName) {
+async function postEventFromComposeForm(eventName) {
   [...document.querySelectorAll("#account button")]
     .find((button) => button.textContent === "New event")
     .click();
-  const form = document.querySelector("form.compose");
+  const form = await vi.waitFor(() => {
+    const composeForm = document.querySelector("form.compose");
+    if (!composeForm) throw new Error("the compose form is still loading");
+    return composeForm;
+  });
   const startsAt = new Date(Date.now() + ONE_DAY_MS);
   const formValues = {
     name: eventName,
     startsAt: toLocalInputValue(startsAt),
     endsAt: toLocalInputValue(new Date(+startsAt + ONE_HOUR_MS)),
     locationName: "Geisel",
+    // Every event needs a map position (lexicons/app/communitymap/event.json).
+    lat: "32.8812",
+    lng: "-117.2375",
   };
   for (const [fieldName, value] of Object.entries(formValues))
     form.elements[fieldName].value = value;
@@ -480,7 +494,7 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
 
   it("lists the new event and opens its detail pane before it is indexed", async () => {
     const { postedCommits } = await bootAppWithUnindexedWrites();
-    postEventFromComposeForm("Optimistic jam");
+    await postEventFromComposeForm("Optimistic jam");
     // Saving computes the record's CID first (async), then posts the commit.
     await vi.waitFor(() => expect(postedCommits).toHaveLength(1));
     await flush();
@@ -506,7 +520,7 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
     const { fetchMock } = await bootAppWithUnindexedWrites();
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
-      postEventFromComposeForm("Still here");
+      await postEventFromComposeForm("Still here");
       await vi.waitFor(() =>
         expect(document.querySelector("#list").textContent).toContain(
           "Still here",
@@ -737,9 +751,14 @@ describe("Log in with Bluesky (OAuth, #4) in the app", () => {
     [...document.querySelectorAll("#account button")]
       .find((button) => button.textContent === "Log in")
       .click();
-    const dialog = document.querySelector(
-      "dialog[aria-labelledby=login-title]",
-    );
+    // The login dialog is created on first use (createDeferredView).
+    const dialog = await vi.waitFor(() => {
+      const loginDialog = document.querySelector(
+        "dialog[aria-labelledby=login-title][open]",
+      );
+      if (!loginDialog) throw new Error("the login dialog is still loading");
+      return loginDialog;
+    });
     const [firstTab] = dialog.querySelectorAll("[role=tab]");
     expect(firstTab.getAttribute("aria-selected")).toBe("true");
     const oAuthForm = dialog.querySelector("#login-panel-oauth form");

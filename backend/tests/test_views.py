@@ -17,10 +17,10 @@ def test_event_view_shape(make_event, now):
         "description", "startsAt", "endsAt", "location", "tags", "group",
         "sourceUrl", "indexedAt", "updatedAt", "status", "createdAt",
     }  # fmt: skip
+    assert view["group"]["uri"].endswith("/app.communitymap.group/ACM")
     assert view["authorHandle"] == "acm.bsky.social"
-    assert view["location"] == {
-        "name": "Price Center", "address": None,
-        "lat": "32.8797", "lng": "-117.2362",
+    assert view["location"] == {  # optional fields it lacks are left out
+        "name": "Price Center", "lat": "32.8797", "lng": "-117.2362",
     }  # fmt: skip
     assert view["tags"] == ["food"]
     assert isinstance(view["startsAt"], str)

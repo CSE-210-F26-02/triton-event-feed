@@ -19,6 +19,10 @@ import { OAUTH_BASE_URL, logInWithBluesky } from './oauthHelpers.js';
 
 /** The record type of a subscription (its NSID). */
 const SUBSCRIPTION_NSID = 'app.communitymap.subscription';
+/** The backend path of the live notification stream (Server-Sent Events). */
+const NOTIFICATION_STREAM_PATH = '/api/notifications/stream';
+/** The backend path the app catches up from (the notifications it missed). */
+const NOTIFICATIONS_PATH = '/api/notifications';
 
 /**
  * Open a new browser for the student and log them in with Bluesky (OAuth).
@@ -49,10 +53,13 @@ export async function subscribeAndIndex({ page, seen }, request, eventName) {
   await page.getByPlaceholder('Search events').fill(eventName);
   await card(page, eventName).getByRole('button', { name: eventName }).click();
   // After the first subscription the app proves who it is (a service auth token buys a
-  // stream ticket) and opens the live stream; wait for it, so nothing sent before the
-  // stream is open is mistaken for old history.
+  // stream ticket) and opens the live stream. Once it is open the app catches up once;
+  // on a first visit that catch-up only records "everything so far is old history".
+  // Wait for both, so a notification sent afterwards is the only thing that can show.
   const streamOpened = page.waitForRequest((request) =>
-    new URL(request.url()).pathname === '/api/notifications/stream');
+    new URL(request.url()).pathname === NOTIFICATION_STREAM_PATH);
+  const firstCatchUpDone = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === NOTIFICATIONS_PATH);
   await detailPane(page).getByRole('button', { name: 'Subscribe' }).click();
   await expect(detailPane(page).getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();
   const saved = seen.createdRecords.find((created) => created.collection === SUBSCRIPTION_NSID);
@@ -60,4 +67,5 @@ export async function subscribeAndIndex({ page, seen }, request, eventName) {
   await commit(request, OAUTH_ACCOUNT.did, SUBSCRIPTION_NSID, 'create', saved.rkey, saved.record);
   const streamRequest = await streamOpened;
   expect(new URL(streamRequest.url()).searchParams.get('ticket'), 'the stream is opened with a ticket').toBeTruthy();
+  await firstCatchUpDone;
 }

@@ -10,17 +10,18 @@
  * (uri: its address, cid: its version fingerprint, authorDid: the host's account id,
  * authorHandle: their username, indexedAt, updatedAt, status, updates, ...).
  * This module:
- *   1. pulls the lexicon record back out of an EventView and validates it with the
- *      shared validator (validateEvent.js), so views can flag records that break the
- *      schema instead of trusting them; and
+ *   1. pulls the lexicon record back out of an EventView (extractEventRecord), so it
+ *      can be checked against the schema by lexicon/eventIssues.js; and
  *   2. turns an EventView, valid or not, into a "display event" whose every field has a
  *      safe, known type, so a malformed record renders best-effort instead of crashing.
+ * The check itself lives in eventIssues.js because it needs the validator (about
+ * 90 KB); the list imports this module, so it must not load the validator itself.
  *
  * Nothing here talks to the network; every function is pure.
  * @module lexicon/eventView
  */
 import { parseAtUri } from "../records.js";
-import { EVENT_NSID, validateEvent } from "./validateEvent.js";
+import { EVENT_NSID } from "./eventSchema.js";
 
 /** The record fields defined by the lexicon (everything else on an EventView is metadata). */
 export const LEXICON_RECORD_FIELDS = Object.freeze([
@@ -36,16 +37,6 @@ export const LEXICON_RECORD_FIELDS = Object.freeze([
 
 /** Title shown when a record has no usable name. */
 export const UNTITLED_EVENT_NAME = "Untitled event";
-
-/** Issue reported when the value handed to this module is not an object at all. */
-const NOT_AN_OBJECT_ISSUE = Object.freeze({
-  path: "",
-  message: "Event must be an object",
-});
-
-/**
- * @typedef {import('./validateEvent.js').ValidationIssue} ValidationIssue
- */
 
 /**
  * @typedef {object} DisplayGroup
@@ -84,7 +75,6 @@ const NOT_AN_OBJECT_ISSUE = Object.freeze({
  * @property {string|null} updatedAt
  * @property {string|null} sourceUrl
  * @property {DisplayUpdate[]} updates Only well-formed announcements.
- * @property {ValidationIssue[]} issues Lexicon problems with the record (empty = valid).
  * @property {boolean} pending True for an event this browser just posted that the
  *   AppView has not indexed yet (see pendingEventView in eventList.js).
  */
@@ -148,33 +138,16 @@ export function extractEventRecord(eventView) {
 }
 
 /**
- * Validate the lexicon record inside an EventView.
- * @param {unknown} eventView
- * @returns {ValidationIssue[]} empty when the record matches the lexicon
- */
-export function findLexiconIssues(eventView) {
-  const record = extractEventRecord(eventView);
-  if (!record) return [{ ...NOT_AN_OBJECT_ISSUE }];
-  const result = validateEvent(record);
-  return result.ok ? [] : result.errors;
-}
-
-/**
  * Describe an event's group for display.
  *
  * The lexicon stores `group` as a com.atproto.repo.strongRef ({uri, cid}) pointing at an
  * app.communitymap.group record. STUB(#17): that lexicon is not defined yet, so there is
  * no group name to look up; the group's record key stands in as its label until #17 can
- * resolve the latest group record by `uri` (see the Event Lexicon ADR). Plain strings,
- * from events indexed before the lexicon change, are still shown as-is.
- * @param {unknown} group
- * @returns {DisplayGroup|null} null when there is no usable group
+ * resolve the latest group record by `uri` (see the Event Lexicon ADR).
+ * @param {unknown} group - the event's group value (untrusted)
+ * @returns {DisplayGroup|null} - null when there is no usable group
  */
 export function describeGroup(group) {
-  if (typeof group === "string") {
-    const label = group.trim();
-    return label ? { label, uri: null } : null;
-  }
   if (!isPlainObject(group) || typeof group.uri !== "string") return null;
   const parsed = parseAtUri(group.uri);
   return parsed ? { label: parsed.recordKey, uri: group.uri } : null;
@@ -221,7 +194,8 @@ function sanitizeUpdates(updates) {
 
 /**
  * Turn an EventView into a DisplayEvent: every field has a safe type, so views can
- * render it without further checks, and `issues` lists what broke the lexicon.
+ * render it without further checks. Whether the record matches the lexicon is a
+ * separate, on-demand check (findLexiconIssues in eventIssues.js).
  * @param {unknown} eventView
  * @returns {DisplayEvent}
  */
@@ -243,7 +217,6 @@ export function toDisplayEvent(eventView) {
     updatedAt: parseableDateOrNull(safeEventView.updatedAt),
     sourceUrl: stringOrNull(safeEventView.sourceUrl),
     updates: sanitizeUpdates(safeEventView.updates),
-    issues: findLexiconIssues(eventView),
     pending: safeEventView.pending === true,
   };
 }

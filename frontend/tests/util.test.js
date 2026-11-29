@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { randomId, runInBackground } from "../src/util.js";
+import { createLazyLoader, randomId, runInBackground } from "../src/util.js";
 
 const BASE32_ID_PATTERN = /^[a-z2-7]+$/;
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
@@ -109,5 +109,40 @@ describe("runInBackground", () => {
       expect.any(Error),
     );
     consoleError.mockRestore();
+  });
+});
+
+describe("createLazyLoader", () => {
+  it("loads once, on first use, and shares the result", async () => {
+    const load = vi.fn(async () => ({ feature: true }));
+    const loadOnce = createLazyLoader(load);
+    expect(load).not.toHaveBeenCalled();
+    const [first, second] = await Promise.all([loadOnce(), loadOnce()]);
+    expect(first).toBe(second);
+    expect(await loadOnce()).toBe(first);
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("forgets a failed load so the next call retries", async () => {
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce("loaded");
+    const loadOnce = createLazyLoader(load);
+    await expect(loadOnce()).rejects.toThrow("offline");
+    await expect(loadOnce()).resolves.toBe("loaded");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("turns a loader that throws synchronously into a rejection", async () => {
+    const loadOnce = createLazyLoader(() => {
+      throw new Error("bad import");
+    });
+    await expect(loadOnce()).rejects.toThrow("bad import");
+  });
+
+  it("refuses something that is not a function", () => {
+    for (const notALoader of [undefined, null, "module.js", {}])
+      expect(() => createLazyLoader(notALoader)).toThrow(TypeError);
   });
 });

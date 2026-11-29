@@ -23,9 +23,13 @@
 
     <header class="site-header">
       <h1 class="site-title">
+        <!-- sizes repeats the icon's CSS width (.site-title__icon in styles.css), so a
+             phone, where it is 40px wide, downloads the small copy. -->
         <img
           class="site-title__icon"
-          src="./assets/triton.jpg"
+          src="./assets/triton-228.webp"
+          srcset="./assets/triton-120.webp 120w, ./assets/triton-228.webp 228w"
+          sizes="clamp(2.5rem, 7vw, 4.75rem)"
           alt=""
           width="76"
           height="76"
@@ -41,7 +45,27 @@
         class="filters"
         role="search"
         aria-label="Filter events"
-      ></section>
+      >
+        <!--
+          Placeholder shaped like the filter bar (same flex layout, same heights), so the
+          page does not jump when src/views/filterBar.js replaces it after loading.
+        -->
+        <div class="filters__row" aria-hidden="true">
+          <span
+            class="filters__placeholder filters__placeholder--select"
+          ></span>
+          <span
+            class="filters__placeholder filters__placeholder--search"
+          ></span>
+          <span
+            class="filters__placeholder filters__placeholder--select"
+          ></span>
+          <span
+            class="filters__placeholder filters__placeholder--button"
+          ></span>
+        </div>
+        <div class="chips" aria-hidden="true"></div>
+      </section>
 
       <div class="events-layout">
         <section

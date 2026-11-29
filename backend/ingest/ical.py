@@ -17,14 +17,16 @@ from pydantic import ValidationError
 
 from config import Settings
 from ingest.indexing import index_event
-from models import (
-    MAX_DESCRIPTION_LENGTH,
-    MAX_NAME_LENGTH,
+from lexicon.event import (
+    MAX_DESCRIPTION_GRAPHEMES,
+    MAX_LOCATION_NAME_GRAPHEMES,
+    MAX_NAME_GRAPHEMES,
+    MAX_TAG_GRAPHEMES,
     MAX_TAGS,
-    EventRecord,
-    IndexedEvent,
-    Location,
+    parse_event,
+    truncate_text,
 )
+from models import EVENT_NSID, HASHTAG_PREFIX, EventRecord, IndexedEvent
 from notify.base import Notifier
 from store.base import EventStore
 from utils.clock import utcnow
@@ -34,7 +36,9 @@ logger = logging.getLogger(__name__)
 FETCH_TIMEOUT_SECONDS = 10.0
 DEFAULT_DURATION = timedelta(hours=1)
 ALL_DAY_DURATION = timedelta(days=1)
-NO_LOCATION = "TBA"
+# Unbounded text read from a feed is cut to this before it is shortened to
+# a lexicon limit, so a huge property cannot make that slow.
+MAX_PROPERTY_LENGTH = 100_000
 UNKNOWN_HOST = "unknown"
 ICAL_AUTHOR_PREFIX = "ical:"
 FEED_HASH_LENGTH = 12
@@ -144,50 +148,92 @@ def _text_property(
     return str(value).strip()[:max_length] or None
 
 
-def _location(vevent: Event) -> Location:
+def _location_json(vevent: Event) -> dict[str, str]:
     """
-    Build the event's Location from its LOCATION and GEO properties.
+    Build the event's location from its GEO and LOCATION properties.
+
+    Every event needs map coordinates (lexicon: location.lat and .lng are
+    required), so a VEVENT without GEO cannot become an event record.
 
     :param vevent: one event (VEVENT) from the feed.
-    :returns: the location; NO_LOCATION names it when LOCATION is blank.
+    :returns: the location JSON, with the place name when there is one.
+    :raises ValueError: when the VEVENT has no GEO coordinates.
     """
-    name = _text_property(vevent, "LOCATION", MAX_NAME_LENGTH) or NO_LOCATION
     geo_coordinates = vevent.get("GEO")
     if geo_coordinates is None:
-        return Location(name=name)
-    return Location(
-        name=name,
-        lat=str(geo_coordinates.latitude),
-        lng=str(geo_coordinates.longitude),
-    )
+        raise ValueError("VEVENT without GEO coordinates (needed for the map)")
+    location = {
+        "lat": str(geo_coordinates.latitude),
+        "lng": str(geo_coordinates.longitude),
+    }
+    name = _text_property(vevent, "LOCATION", MAX_PROPERTY_LENGTH)
+    if name:
+        location["name"] = truncate_text(name, MAX_LOCATION_NAME_GRAPHEMES)
+    return location
+
+
+def _tags(vevent: Event) -> list[str]:
+    """
+    The event's tags, from its CATEGORIES, shortened to fit the lexicon.
+
+    :param vevent: one event (VEVENT) from the feed.
+    :returns: at most MAX_TAGS distinct, non-empty tags.
+    """
+    tags: list[str] = []
+    for category in vevent.categories:
+        tag = str(category).strip().lstrip(HASHTAG_PREFIX).lower()
+        tag = truncate_text(tag, MAX_TAG_GRAPHEMES)
+        if tag and tag not in tags:
+            tags.append(tag)
+    return tags[:MAX_TAGS]
+
+
+def _datetime_json(moment: datetime) -> str:
+    """
+    Format a time the way AT Protocol records write it.
+
+    :param moment: an aware datetime.
+    :returns: e.g. "2026-12-01T18:00:00Z".
+    """
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _event_record(vevent: Event, now: datetime) -> EventRecord:
     """
     Build our event record from one calendar entry (VEVENT).
 
-    The result has the same shape as an app.communitymap.event record that
-    a host publishes, so imported and published events are handled alike.
+    The result is checked against the same lexicon as an
+    app.communitymap.event record a host publishes, so imported and
+    published events are handled alike.
 
     :param vevent: one event (VEVENT) from the feed.
     :param now: the current time, used as createdAt when CREATED is absent.
     :returns: the event record.
-    :raises ValidationError: when the VEVENT does not make a valid record.
+    :raises ValueError: when the VEVENT does not make a valid record (no
+        GEO, no SUMMARY, ...); InvalidEventRecord is a ValueError.
     """
     starts_at, ends_at = _start_and_end(vevent)
     created = vevent.get("CREATED")
-    description = _text_property(vevent, "DESCRIPTION", MAX_DESCRIPTION_LENGTH)
-    categories = [str(category) for category in vevent.categories]
-    return EventRecord(
-        name=_text_property(vevent, "SUMMARY", MAX_NAME_LENGTH) or "",
-        description=description or "",
-        starts_at=starts_at,
-        ends_at=ends_at,
-        location=_location(vevent),
-        tags=categories[:MAX_TAGS],
-        source_url=_text_property(vevent, "URL", MAX_URL_LENGTH),
-        created_at=_to_utc(created.dt) if created is not None else now,
-    )
+    summary = _text_property(vevent, "SUMMARY", MAX_PROPERTY_LENGTH) or ""
+    record: dict[str, object] = {
+        "$type": EVENT_NSID,
+        "name": truncate_text(summary, MAX_NAME_GRAPHEMES),
+        "startsAt": _datetime_json(starts_at),
+        "endsAt": _datetime_json(ends_at),
+        "location": _location_json(vevent),
+        "createdAt": _datetime_json(
+            _to_utc(created.dt) if created is not None else now
+        ),
+    }
+    description = _text_property(vevent, "DESCRIPTION", MAX_PROPERTY_LENGTH)
+    if description:
+        record["description"] = truncate_text(
+            description, MAX_DESCRIPTION_GRAPHEMES
+        )
+    tags = _tags(vevent)
+    if tags:
+        record["tags"] = tags
+    return parse_event(record)
 
 
 def _indexed_event(
@@ -213,6 +259,7 @@ def _indexed_event(
         uri=event_uri(feed_url, uid),
         author_did=author,
         source="ical",
+        source_url=_text_property(vevent, "URL", MAX_URL_LENGTH),
         record=record,
         indexed_at=now,
         updated_at=now,

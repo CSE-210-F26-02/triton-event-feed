@@ -28,6 +28,21 @@ export function localInput(hours) {
   return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}T${padToTwoDigits(date.getHours())}:${padToTwoDigits(date.getMinutes())}`;
 }
 
+/** A spot on campus (Geisel Library), for events that need a map position. */
+export const CAMPUS_POSITION = Object.freeze({ lat: '32.8812', lng: '-117.2375' });
+
+/**
+ * Fill in an event's map position on the compose form: every event needs one
+ * (lexicons/app/communitymap/event.json requires location.lat and .lng).
+ * @param {import('@playwright/test').Locator} form - the compose dialog
+ * @param {{lat: string, lng: string}} [position] - where the event is
+ * @returns {Promise<void>} - resolves once both fields are filled
+ */
+export async function fillPosition(form, position = CAMPUS_POSITION) {
+  await form.getByLabel('Latitude').fill(position.lat);
+  await form.getByLabel('Longitude').fill(position.lng);
+}
+
 /** Fill and submit the "New event" dialog in demo mode. */
 export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
   await page.getByRole('button', { name: 'New event' }).click();
@@ -36,6 +51,7 @@ export async function createEvent(page, { name, location, tags = '', hashtag = '
   await dialog.getByLabel('Starts').fill(localInput(1));
   await dialog.getByLabel('Ends').fill(localInput(3));
   await dialog.getByLabel('Location name').fill(location);
+  await fillPosition(dialog);
   if (tags) await dialog.getByLabel('Tags').fill(tags);
   if (hashtag) await dialog.getByLabel(/Bluesky hashtag/).fill(hashtag);
   await dialog.getByRole('button', { name: 'Create event' }).click();

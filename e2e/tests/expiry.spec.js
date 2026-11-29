@@ -11,7 +11,7 @@ test('an ended event disappears from the feed', async ({ page, request }) => {
   const name = `Flash Sale ${Date.now()}`;
   const record = (endsAt) => ({
     $type: 'app.communitymap.event', name, startsAt: inHours(-2), endsAt,
-    location: { name: 'Library Walk' }, createdAt: inHours(-3),
+    location: { name: 'Library Walk', lat: '32.8795', lng: '-117.2373' }, createdAt: inHours(-3),
   });
   await commit(request, 'did:plc:shop', 'app.communitymap.event', 'create', 'sale1', record(inHours(1)));
   await openFeed(page);

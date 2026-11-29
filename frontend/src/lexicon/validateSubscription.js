@@ -22,21 +22,19 @@
  * @module lexicon/validateSubscription
  */
 import { parseAtUri } from "../records.js";
+import { EVENT_NSID } from "./eventSchema.js";
 import { lexiconIssues } from "./registry.js";
-import { EVENT_NSID } from "./validateEvent.js";
+import {
+  SUBSCRIPTION_NSID,
+  buildSubscriptionRecord,
+} from "./subscriptionSchema.js";
 
-export const SUBSCRIPTION_NSID = "app.communitymap.subscription";
+// Re-exported so existing imports keep working; modules that do not validate should
+// import these from ./subscriptionSchema.js, which does not load the validator.
+export { SUBSCRIPTION_NSID, buildSubscriptionRecord };
 
 /**
  * @typedef {import('./registry.js').ValidationIssue} ValidationIssue
- * @typedef {import('./validateEvent.js').StrongRef} StrongRef
- */
-
-/**
- * @typedef {object} SubscriptionRecord
- * @property {"app.communitymap.subscription"} $type
- * @property {StrongRef} subject The app.communitymap.event being followed.
- * @property {string} createdAt ISO datetime with timezone.
  */
 
 /**
@@ -83,22 +81,4 @@ export function validateSubscription(record) {
       : []),
   ];
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
-}
-
-/**
- * Build a subscription record for an event. Does not validate; call
- * validateSubscription on the result before publishing it.
- * @param {{uri?: unknown, cid?: unknown}} event the EventView being subscribed to
- * @param {string} [createdAt] ISO datetime; defaults to now
- * @returns {SubscriptionRecord}
- */
-export function buildSubscriptionRecord(
-  event,
-  createdAt = new Date().toISOString(),
-) {
-  return {
-    $type: SUBSCRIPTION_NSID,
-    subject: { uri: event?.uri, cid: event?.cid },
-    createdAt,
-  };
 }

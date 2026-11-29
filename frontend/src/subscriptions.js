@@ -13,16 +13,35 @@
  * The backend's indexer reads the same records from the network (Jetstream), so it
  * knows to notify this account (by its DID) when a subscribed event changes; see
  * notifications.js. Records that break the schema (lexicon), e.g. written by another
- * app, are ignored here and by the indexer.
+ * app, are ignored here and by the indexer. The schema check (validateSubscription)
+ * needs the lexicon validator (about 90 KB), so it is loaded the first time it is
+ * needed, which is only once someone is logged in.
  * @module subscriptions
  */
 import { isEnded } from "./filters.js";
 import { isPlainObject } from "./lexicon/eventView.js";
-import {
-  buildSubscriptionRecord,
-  validateSubscription,
-} from "./lexicon/validateSubscription.js";
+import { buildSubscriptionRecord } from "./lexicon/subscriptionSchema.js";
 import { parseAtUri } from "./records.js";
+import { createLazyLoader } from "./util.js";
+
+/**
+ * @typedef {(record: unknown) => ({ok: true}|{ok: false,
+ *   errors: import('./lexicon/registry.js').ValidationIssue[]})} SubscriptionValidator
+ */
+
+/** Loads lexicon/validateSubscription.js on first use (see the module comment). */
+const loadValidateSubscriptionModule = createLazyLoader(
+  () => import("./lexicon/validateSubscription.js"),
+);
+
+/**
+ * Load the subscription record check on demand.
+ * @returns {Promise<SubscriptionValidator>} - validateSubscription
+ */
+export async function loadSubscriptionValidator() {
+  const { validateSubscription } = await loadValidateSubscriptionModule();
+  return validateSubscription;
+}
 
 /** Why a subscribe / unsubscribe request was refused before reaching the user's PDS. */
 export const SUBSCRIPTION_ERROR = Object.freeze({
@@ -62,9 +81,10 @@ export class SubscriptionError extends Error {
  * kept so unsubscribing removes every one. Invalid records are counted, not kept.
  * @param {unknown} listed the subscription records read back from the user's account
  *   (com.atproto.repo.listRecords entries)
+ * @param {SubscriptionValidator} validateSubscription - checks one record's schema
  * @returns {{recordKeysByEvent: Map<string, string[]>, skippedCount: number}}
  */
-export function indexSubscriptionRecords(listed) {
+export function indexSubscriptionRecords(listed, validateSubscription) {
   const recordKeysByEvent = new Map();
   let skippedCount = 0;
   for (const entry of Array.isArray(listed) ? listed : []) {
@@ -86,10 +106,11 @@ export function indexSubscriptionRecords(listed) {
  * Check an event can be subscribed to and build its validated record.
  * @param {unknown} event EventView
  * @param {Date} now
+ * @param {SubscriptionValidator} validateSubscription - checks the record's schema
  * @returns {object} app.communitymap.subscription record
  * @throws {SubscriptionError} eventEnded or invalidEvent
  */
-function subscriptionRecordFor(event, now) {
+function subscriptionRecordFor(event, now, validateSubscription) {
   if (!isPlainObject(event))
     throw new SubscriptionError(
       SUBSCRIPTION_ERROR.invalidEvent,
@@ -114,8 +135,9 @@ function subscriptionRecordFor(event, now) {
 /**
  * Create the subscription store.
  * @param {{getRepo: () => SubscriptionRepo|null, onChange?: (subscribed: Set<string>) => void,
- *   now?: () => Date}} deps `getRepo` returns the logged-in account writer, or null
- *   when logged out
+ *   now?: () => Date, loadValidator?: () => Promise<SubscriptionValidator>}} deps
+ *   `getRepo` returns the logged-in account writer, or null when logged out;
+ *   `loadValidator` gives the record check (default: loaded on first use)
  * @returns {{load(): Promise<void>, subscribe(event: object): Promise<boolean>,
  *   unsubscribe(uri: string): Promise<boolean>, toggle(event: object): Promise<boolean>,
  *   clear(): void, has(uri: string): boolean, readonly subscribed: Set<string>,
@@ -125,6 +147,7 @@ export function createSubscriptions({
   getRepo,
   onChange = () => {},
   now = () => new Date(),
+  loadValidator = loadSubscriptionValidator,
 }) {
   let recordKeysByEvent = new Map();
   let ownerDid = null;
@@ -146,9 +169,13 @@ export function createSubscriptions({
   async function load() {
     const sequence = ++loadSequence;
     const repo = getRepo();
-    const listed = repo ? await repo.listSubscriptions() : [];
+    const [listed, validateSubscription] = repo
+      ? await Promise.all([repo.listSubscriptions(), loadValidator()])
+      : [[], null];
     if (sequence !== loadSequence) return; // a newer load / clear won
-    recordKeysByEvent = indexSubscriptionRecords(listed).recordKeysByEvent;
+    recordKeysByEvent = repo
+      ? indexSubscriptionRecords(listed, validateSubscription).recordKeysByEvent
+      : new Map();
     ownerDid = repo?.did ?? null;
     changed();
   }
@@ -158,9 +185,11 @@ export function createSubscriptions({
     const repo = requireRepo();
     const uri = event?.uri;
     if (recordKeysByEvent.has(uri) || pending.has(uri)) return true;
-    const record = subscriptionRecordFor(event, now());
+    // Marked pending before the first await, so a second click while the record check
+    // loads cannot save a second record.
     pending.add(uri);
     try {
+      const record = subscriptionRecordFor(event, now(), await loadValidator());
       const created = await repo.createSubscription(record);
       const recordKey = parseAtUri(created?.uri)?.recordKey;
       if (recordKey) recordKeysByEvent.set(uri, [recordKey]);

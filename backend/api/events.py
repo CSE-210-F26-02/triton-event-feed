@@ -21,7 +21,7 @@ from api.deps import get_app_settings, get_store
 from config import Settings
 from models import (
     DEFAULT_PAGE_SIZE,
-    MAX_GROUP_LENGTH,
+    MAX_GROUP_URI_LENGTH,
     MAX_PAGE_SIZE,
     BoundingBox,
     EventQuery,
@@ -171,7 +171,9 @@ def list_events(
     tags: Annotated[
         list[str], Query(default_factory=list, max_length=MAX_TAGS_PARAMS)
     ],
-    group: Annotated[str | None, Query(max_length=MAX_GROUP_LENGTH)] = None,
+    group: Annotated[
+        str | None, Query(max_length=MAX_GROUP_URI_LENGTH)
+    ] = None,
     search_text: Annotated[
         str | None, Query(alias="q", max_length=MAX_SEARCH_TEXT_LENGTH)
     ] = None,
@@ -191,7 +193,8 @@ def list_events(
     :param settings: the validated backend settings.
     :param tag: ?tag=, repeatable; an event matching any tag is listed.
     :param tags: ?tags=, comma-separated tags (same meaning as tag).
-    :param group: ?group=, only events of this group.
+    :param group: ?group=, only events of this group (the group record's
+        AT URI, as /api/groups lists it).
     :param search_text: ?q=, text to find in the name, description or place.
     :param before: ?before=, only events that start before this time.
     :param after: ?after=, only events that end after this time (default:
@@ -268,7 +271,9 @@ def list_tags(
     """
     cutoff = _visible_cutoff(datetime.now(UTC), settings)
     counts = store.list_tags(cutoff)
-    return _cached_json(request, [count.model_dump() for count in counts])
+    return _cached_json(
+        request, [count.model_dump(exclude_none=True) for count in counts]
+    )
 
 
 @router.get("/groups")
@@ -282,7 +287,8 @@ def list_groups(
         header).
     :param store: the event index.
     :param settings: the validated backend settings.
-    :returns: [{"value": group, "count": n}, ...], with an ETag.
+    :returns: [{"value": group record AT URI, "count": n, "label": name to
+        show}, ...], with an ETag.
     """
     cutoff = _visible_cutoff(datetime.now(UTC), settings)
     counts = store.list_groups(cutoff)

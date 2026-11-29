@@ -7,6 +7,9 @@ docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md):
   * "Record" models (EventRecord, ListenerRecord) mirror, field for field,
     the JSON that users store in their own accounts. The allowed fields of
     each record type are defined by its lexicon (a schema) in lexicons/.
+    An event record is checked against its lexicon by lexicon/event.py
+    (parse_event), the single place its rules live; EventRecord is only the
+    typed shape of a record that passed.
   * Index models (IndexedEvent, Listener, ...) are our own: a record plus
     what we know about it, such as its address and its author.
 
@@ -18,7 +21,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -34,6 +37,11 @@ from pydantic.alias_generators import to_camel
 EVENT_NSID = "app.communitymap.event"
 LISTENER_NSID = "app.communitymap.listener"
 SUBSCRIPTION_NSID = "app.communitymap.subscription"
+# The record type an event's group points at; its lexicon is still to come
+# (#17), so for now only its address (and so its record key) is known.
+GROUP_NSID = "app.communitymap.group"
+# Separator before an AT URI's last part, its record key.
+URI_PATH_SEPARATOR = "/"
 POST_NSID = "app.bsky.feed.post"
 
 # An account's permanent id (DID), e.g. "did:plc:ab12cd". Subscriptions and
@@ -42,14 +50,11 @@ POST_NSID = "app.bsky.feed.post"
 DID_PATTERN = r"^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$"
 MAX_DID_LENGTH = 2048
 
-# Field limits shared with the lexicon (lexicons/*.json).
-MAX_NAME_LENGTH = 200
-MAX_DESCRIPTION_LENGTH = 3000
-MAX_ADDRESS_LENGTH = 300
-MAX_TAGS = 10
-MAX_TAG_LENGTH = 32
-MAX_GROUP_LENGTH = 100
+# The event lexicon's field limits live in lexicons/app/communitymap/event.json
+# and are applied by lexicon/event.py; they are not repeated here.
 MAX_HASHTAG_LENGTH = 64
+# Longest ?group= accepted: a group is named by its record's AT URI.
+MAX_GROUP_URI_LENGTH = 1000
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 BBOX_PARTS = 4
@@ -69,45 +74,53 @@ class _Camel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
+class StrongRef(_Camel):
+    """
+    A pointer to one exact version of a record (com.atproto.repo.strongRef):
+    its address (AT URI) and a fingerprint of that version (CID).
+    """
+
+    uri: str
+    cid: str
+
+
+def group_label(group_uri: str) -> str:
+    """
+    The name shown for a group until group records (#17) are indexed: its
+    record key, the last part of its AT URI.
+
+    :param group_uri: e.g. "at://did:plc:acm/app.communitymap.group/acm".
+    :returns: e.g. "acm".
+    """
+    return group_uri.rsplit(URI_PATH_SEPARATOR, 1)[-1]
+
+
 class Location(_Camel):
     """
-    Where an event happens; lat/lng are decimal strings.
+    Where an event happens: map coordinates (decimal strings, because
+    lexicons have no float type), plus an optional place name and address.
     """
 
-    name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
-    address: str | None = Field(default=None, max_length=MAX_ADDRESS_LENGTH)
-    lat: str | None = None
-    lng: str | None = None
-
-    @field_validator("lat", "lng")
-    @classmethod
-    def _require_numeric(cls, coordinate: str | None) -> str | None:
-        """
-        Reject coordinates that are not numbers.
-
-        :param coordinate: lat or lng as a string, or None.
-        :returns: the coordinate, unchanged.
-        :raises ValueError: when it is not a number.
-        """
-        if coordinate is not None:
-            float(coordinate)  # raises ValueError -> validation error
-        return coordinate
+    lat: str
+    lng: str
+    name: str | None = None
+    address: str | None = None
 
 
 class EventRecord(_Camel):
     """
     The content of one event, exactly as the host stored it in their
-    account (an app.communitymap.event record).
+    account (an app.communitymap.event record). Build it with
+    lexicon.event.parse_event, which checks the lexicon's rules first.
     """
 
-    name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
-    description: str = Field(default="", max_length=MAX_DESCRIPTION_LENGTH)
+    name: str
+    description: str = ""
     starts_at: datetime
     ends_at: datetime
     location: Location
-    tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS)
-    group: str | None = Field(default=None, max_length=MAX_GROUP_LENGTH)
-    source_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    group: StrongRef | None = None
     created_at: datetime
 
     @field_validator("tags")
@@ -122,22 +135,21 @@ class EventRecord(_Camel):
         normalized: list[str] = []
         for tag in tags:
             cleaned = tag.strip().lstrip(HASHTAG_PREFIX).lower()
-            cleaned = cleaned[:MAX_TAG_LENGTH]
             if cleaned and cleaned not in normalized:
                 normalized.append(cleaned)
         return normalized
 
-    @model_validator(mode="after")
-    def _ends_after_start(self) -> EventRecord:
+    def record_json(self) -> dict[str, Any]:
         """
-        Reject events that end before they start.
+        The record as its lexicon spells it: camelCase, with its $type, and
+        without the optional fields it does not have.
 
-        :returns: the record, unchanged.
-        :raises ValueError: when endsAt is earlier than startsAt.
+        :returns: the JSON-ready record.
         """
-        if self.ends_at < self.starts_at:
-            raise ValueError("endsAt must be >= startsAt")
-        return self
+        return {
+            "$type": EVENT_NSID,
+            **self.model_dump(mode="json", by_alias=True, exclude_none=True),
+        }
 
 
 Source = Literal["atproto", "ical"]
@@ -160,6 +172,9 @@ class IndexedEvent(_Camel):
     :ivar author_handle: the author's username, e.g.
         "tritonfood.bsky.social", if it could be looked up.
     :ivar source: "atproto" (from the network) or "ical" (from a feed).
+    :ivar source_url: for calendar events, the page the feed links to (the
+        feed's URL property); not part of the record, which has no such
+        field.
     :ivar record: the event's content.
     :ivar indexed_at: when we first stored the event.
     :ivar updated_at: when we last stored a change to it.
@@ -170,6 +185,7 @@ class IndexedEvent(_Camel):
     author_did: str
     author_handle: str | None = None
     source: Source = "atproto"
+    source_url: str | None = None
     record: EventRecord
     indexed_at: datetime
     updated_at: datetime
@@ -255,10 +271,16 @@ class Page(_Camel):
 class Count(_Camel):
     """
     How many visible events share one tag or group value.
+
+    :ivar value: the tag, or the group's record address (AT URI).
+    :ivar count: how many visible events have it.
+    :ivar label: for groups, the name to show; until group records (#17)
+        are indexed this is the group record's key.
     """
 
     value: str
     count: int
+    label: str | None = None
 
 
 SortOrder = Literal["soonest", "newest"]

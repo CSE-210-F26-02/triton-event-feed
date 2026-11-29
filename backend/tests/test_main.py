@@ -50,10 +50,11 @@ def commit(operation: str, record: dict | None = None) -> dict:
 
 
 RECORD = {
+    "$type": "app.communitymap.event",
     "name": "Taco Night",
     "startsAt": "2099-01-01T18:00:00Z",
     "endsAt": "2099-01-01T20:00:00Z",
-    "location": {"name": "Price Center"},
+    "location": {"name": "Price Center", "lat": "32.8797", "lng": "-117.2362"},
     "tags": ["food"],
     "createdAt": "2098-12-01T00:00:00Z",
 }
@@ -120,7 +121,14 @@ def test_end_to_end(tmp_path):
             == 200
         )
 
-        moved = {**RECORD, "location": {"name": "Sun God Lawn"}}
+        moved = {
+            **RECORD,
+            "location": {
+                "name": "Sun God Lawn",
+                "lat": "32.8785",
+                "lng": "-117.2394",
+            },
+        }
         client.post("/api/dev/records", json=commit("update", moved))
 
         # Only the student may read their notifications: their PDS signs a
@@ -233,8 +241,13 @@ def test_built_frontend_files_are_served(tmp_path):
         frontend_dir=str(make_built_frontend(tmp_path)),
     )
     with TestClient(create_app(settings, background=False)) as client:
-        assert client.get("/sw.js").status_code == 200
-        assert client.get("/assets/index-abc123.js").status_code == 200
+        worker = client.get("/sw.js")
+        hashed_bundle = client.get("/assets/index-abc123.js")
+        assert worker.status_code == 200
+        assert hashed_bundle.status_code == 200
+        # Hashed build files are kept for a year; the rest is revalidated.
+        assert "immutable" in hashed_bundle.headers["cache-control"]
+        assert worker.headers["cache-control"] == "no-cache"
         assert client.get("/api/health").json() == {"ok": True}
 
 

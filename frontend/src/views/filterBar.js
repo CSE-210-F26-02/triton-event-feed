@@ -42,12 +42,24 @@ function createSortSelect(onChange) {
   );
 }
 
+/** Separator before an AT URI's last part, its record key. */
+const URI_PATH_SEPARATOR = "/";
+
+/**
+ * The name shown for a group: the label /api/groups gives, else the last part of the
+ * group record's address (its record key, the label until group records exist, #17).
+ * @param {{value: string, label?: string}} groupFacet - one /api/groups entry
+ * @returns {string} - the name to show
+ */
+const groupLabel = (groupFacet) =>
+  groupFacet.label || groupFacet.value.split(URI_PATH_SEPARATOR).pop();
+
 /**
  * @param {HTMLElement} root
  * @param {{onChange: (patch: Partial<import('../filters.js').FilterState>) => void,
  *   debounceMs?: number, geoSupported?: boolean}} opts
  * @returns {{render(state: import('../filters.js').FilterState,
- *   options: {tags: {value: string, count: number}[], groups: {value: string, count: number}[],
+ *   options: {tags: {value: string, count: number}[], groups: {value: string, count: number, label?: string}[],
  *   nearMeBusy?: boolean}): void}}
  */
 export function createFilterBar(
@@ -144,12 +156,18 @@ export function createFilterBar(
         createElementTree(
           "option",
           { value: groupFacet.value },
-          `${groupFacet.value} (${groupFacet.count})`,
+          `${groupLabel(groupFacet)} (${groupFacet.count})`,
         ),
       ),
     ];
     if (selected && !groups.some((groupFacet) => groupFacet.value === selected))
-      options.push(createElementTree("option", { value: selected }, selected));
+      options.push(
+        createElementTree(
+          "option",
+          { value: selected },
+          groupLabel({ value: selected }),
+        ),
+      );
     group.replaceChildren(...options);
     group.value = selected || "";
   }

@@ -6,6 +6,7 @@ paging, ETags and tag/group counts.
 from datetime import timedelta
 
 from models import EventUpdate, Location
+from tests.conftest import group_ref
 
 
 def test_health_and_config(client):
@@ -60,7 +61,7 @@ def test_list_events_filters(client, store, make_event, now):
         return [event["uri"].rsplit("/", 1)[1] for event in events]
 
     assert names(tag=["food", "music"]) == ["a", "b"]
-    assert names(group="ACM") == ["a"]
+    assert names(group=group_ref("ACM").uri) == ["a"]
     assert names(q="PIZ") == ["a"]
     before = (now + timedelta(hours=2)).isoformat()
     assert names(before=before) == ["a"]
@@ -128,7 +129,9 @@ def test_tags_and_groups(client, store, make_event):
         {"value": "free", "count": 2},
         {"value": "food", "count": 1},
     ]
-    assert client.get("/api/groups").json() == [{"value": "ACM", "count": 2}]
+    assert client.get("/api/groups").json() == [
+        {"value": group_ref("ACM").uri, "count": 2, "label": "ACM"}
+    ]
 
 
 def _store_campus_and_downtown_events(store, make_event, now):

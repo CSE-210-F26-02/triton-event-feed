@@ -8,11 +8,13 @@ lexicons, so anything can arrive in a record; these validators reject what
 does not fit. See docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md.
 """
 
-from .event import EVENT_NSID, validate_event
+from .event import EVENT_NSID, InvalidEventRecord, parse_event, validate_event
 from .subscription import SUBSCRIPTION_NSID, validate_subscription
 
 __all__ = [
     "EVENT_NSID",
+    "InvalidEventRecord",
+    "parse_event",
     "SUBSCRIPTION_NSID",
     "validate_event",
     "validate_subscription",

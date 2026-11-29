@@ -73,6 +73,32 @@ export function runInBackground(
 }
 
 /**
+ * Wrap a loader (usually `() => import("./module.js")`) so it runs once, on first use:
+ * every caller shares that one load. A failed load (e.g. offline before the file was
+ * cached) is forgotten, so the next call tries again instead of failing forever.
+ * Used to keep features the first screen does not need (login, the compose form, the
+ * lexicon validator) out of the page's first download.
+ * @template T
+ * @param {() => Promise<T>} load - starts the load
+ * @returns {() => Promise<T>} - resolves with what `load` resolved with
+ * @throws {TypeError} when `load` is not a function
+ */
+export function createLazyLoader(load) {
+  if (typeof load !== "function")
+    throw new TypeError("createLazyLoader needs a function that loads");
+  let pendingLoad = null;
+  return () => {
+    pendingLoad ??= Promise.resolve()
+      .then(load)
+      .catch((error) => {
+        pendingLoad = null;
+        throw error;
+      });
+    return pendingLoad;
+  };
+}
+
+/**
  * Safely obtain a Web Storage object (access itself can throw in private modes).
  * @param {'localStorage'|'sessionStorage'} name
  * @returns {Storage|null}

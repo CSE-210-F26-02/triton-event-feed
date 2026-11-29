@@ -19,7 +19,7 @@ from models import (
 )
 from seed import seed
 from store.sqlite import SqliteStore, to_iso
-from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
+from tests.conftest import SUBSCRIBER_DID, group_ref, subscription_record_uri
 
 
 def uris(page):
@@ -108,8 +108,9 @@ def test_query_filters(store, make_event, now):
         store.query_events(EventQuery(tags=["music", "free"]), now)
     ) == ["1", "2"]
     assert uris(store.query_events(EventQuery(tags=["#Food"]), now)) == ["1"]
-    assert uris(store.query_events(EventQuery(group="ACM"), now)) == ["1"]
-    assert uris(store.query_events(EventQuery(group="acm"), now)) == []
+    acm = group_ref("ACM").uri
+    assert uris(store.query_events(EventQuery(group=acm), now)) == ["1"]
+    assert uris(store.query_events(EventQuery(group=acm.lower()), now)) == []
     assert uris(store.query_events(EventQuery(text="pizza"), now)) == ["1"]
     assert uris(store.query_events(EventQuery(text="jazz"), now)) == ["2"]
     assert uris(store.query_events(EventQuery(text="geisel"), now)) == ["3"]
@@ -191,8 +192,8 @@ def test_list_tags_and_groups(store, make_event, now):
         Count(value="music", count=1),
     ]
     assert store.list_groups(now) == [
-        Count(value="ACM", count=2),
-        Count(value="KSDT", count=1),
+        Count(value=group_ref("ACM").uri, count=2, label="ACM"),
+        Count(value=group_ref("KSDT").uri, count=1, label="KSDT"),
     ]
 
 
@@ -389,13 +390,13 @@ def test_query_sort_newest_and_pagination(store, make_event, now):
 
 
 def test_query_bbox_and_antimeridian(store, make_event, now):
-    def store_event_at(rkey: str, lat: str | None, lng: str | None):
+    def store_event_at(rkey: str, lat: str, lng: str):
         """
         Store an event at a position.
 
         :param rkey: the record key, also used as the place name.
-        :param lat: the latitude, or None.
-        :param lng: the longitude, or None.
+        :param lat: the latitude.
+        :param lng: the longitude.
         """
         event = make_event(rkey)
         record = event.record.model_copy(
@@ -405,7 +406,6 @@ def test_query_bbox_and_antimeridian(store, make_event, now):
 
     store_event_at("ucsd", "32.88", "-117.24")
     store_event_at("downtown", "32.71", "-117.16")
-    store_event_at("nocoords", None, None)
     store_event_at("fiji_e", "-18.0", "178.0")
     store_event_at("fiji_w", "-18.0", "-178.0")
 
@@ -415,3 +415,30 @@ def test_query_bbox_and_antimeridian(store, make_event, now):
     dateline = BoundingBox(west=175.0, south=-20.0, east=-175.0, north=-15.0)
     dateline_events = store.query_events(EventQuery(bbox=dateline), now)
     assert set(uris(dateline_events)) == {"fiji_e", "fiji_w"}
+
+
+def test_a_database_from_the_old_flat_lexicon_is_cleared_not_crashed(
+    tmp_path,
+):
+    database_path = str(tmp_path / "flat.db")
+    old_database = sqlite3.connect(database_path)
+    old_database.executescript(
+        "CREATE TABLE events (uri TEXT PRIMARY KEY, record TEXT);"
+        "INSERT INTO events VALUES ('at://x', '{\"group\": \"ACM\"}');"
+        "CREATE TABLE cursors (name TEXT PRIMARY KEY, value INTEGER);"
+        "INSERT INTO cursors VALUES ('jetstream', 42);"
+    )
+    old_database.commit()
+    old_database.close()
+
+    upgraded = SqliteStore(database_path)
+    try:
+        assert upgraded.get_event("at://x") is None
+        assert upgraded.get_cursor("jetstream") == 42  # other tables kept
+        version = upgraded._connection.execute("PRAGMA user_version")
+        assert version.fetchone()[0] == 2
+    finally:
+        upgraded.close()
+    # Opening it again changes nothing.
+    reopened = SqliteStore(database_path)
+    reopened.close()

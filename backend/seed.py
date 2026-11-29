@@ -11,10 +11,12 @@ Run from the backend/ folder: python seed.py
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from config import load_settings_from_environment
-from models import EVENT_NSID, EventRecord, IndexedEvent, Location
+from lexicon.event import parse_event
+from models import EVENT_NSID, GROUP_NSID, IndexedEvent
 from store.base import EventStore
 
 PLACES: dict[str, tuple[str, str, str]] = {
@@ -34,6 +36,11 @@ PLACES: dict[str, tuple[str, str, str]] = {
 SEED_ADDRESS = "9500 Gilman Dr, La Jolla, CA"
 # Real version fingerprints (CIDs) start with "bafyrei"; fake ones reuse it.
 SEED_CID_PREFIX = "bafyreiseed"
+# A well-formed CID for the sample groups' records (the event lexicon
+# requires a real CID in a strongRef; the same value as fixtures/event/).
+SEED_GROUP_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
+# Characters a group's name loses when it becomes its record key.
+_NOT_RECORD_KEY_CHARACTERS = re.compile(r"[^a-z0-9]+")
 
 # (record key, author DID, author handle, name, description, place, start
 #  offset in hours, duration in hours, tags, group)
@@ -188,6 +195,34 @@ SEED: list[SeedRow] = [
 ]
 
 
+def _group_ref(group_name: str, owner_did: str) -> dict[str, str]:
+    """
+    The strongRef to a sample group's record, owned by the event's author.
+
+    Group records (#17) do not exist yet, so the record key is made readable
+    ("ACM at UCSD" -> "acm-at-ucsd"): the app shows it as the group's name.
+
+    :param group_name: the group's name.
+    :param owner_did: the account whose group record it is.
+    :returns: {"uri": ..., "cid": ...}.
+    """
+    record_key = _NOT_RECORD_KEY_CHARACTERS.sub("-", group_name.lower())
+    return {
+        "uri": f"at://{owner_did}/{GROUP_NSID}/{record_key.strip('-')}",
+        "cid": SEED_GROUP_CID,
+    }
+
+
+def _datetime_json(moment: datetime) -> str:
+    """
+    Format a time the way AT Protocol records write it.
+
+    :param moment: an aware datetime.
+    :returns: e.g. "2026-12-01T18:00:00Z".
+    """
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 def _seed_event(row: SeedRow, now: datetime) -> IndexedEvent:
     """
     Build one sample event from a SEED row, timed relative to now.
@@ -200,18 +235,24 @@ def _seed_event(row: SeedRow, now: datetime) -> IndexedEvent:
     start_hours, duration_hours, tags, group = row[6:]
     location_name, lat, lng = PLACES[place]
     starts = now + timedelta(hours=start_hours)
-    record = EventRecord(
-        name=name,
-        description=description,
-        starts_at=starts,
-        ends_at=starts + timedelta(hours=duration_hours),
-        location=Location(
-            name=location_name, address=SEED_ADDRESS, lat=lat, lng=lng
-        ),
-        tags=tags,
-        group=group,
-        created_at=now,
-    )
+    record_json: dict[str, object] = {
+        "$type": EVENT_NSID,
+        "name": name,
+        "description": description,
+        "startsAt": _datetime_json(starts),
+        "endsAt": _datetime_json(starts + timedelta(hours=duration_hours)),
+        "location": {
+            "lat": lat,
+            "lng": lng,
+            "name": location_name,
+            "address": SEED_ADDRESS,
+        },
+        "tags": tags,
+        "createdAt": _datetime_json(now),
+    }
+    if group:
+        record_json["group"] = _group_ref(group, did)
+    record = parse_event(record_json)
     return IndexedEvent(
         uri=f"at://{did}/{EVENT_NSID}/{rkey}",
         cid=f"{SEED_CID_PREFIX}{rkey}",

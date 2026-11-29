@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { saveErrorMessage } from "../src/eventPublisher.js";
+import { validateEventRecord } from "../src/eventRecordValidation.js";
+import { validateEvent } from "../src/lexicon/validateEvent.js";
+import { buildEventRecord, parseTags } from "../src/records.js";
 import {
-  buildEventRecord,
-  parseTags,
-  validateEventRecord,
-} from "../src/records.js";
-import {
+  COMPOSE_FIELD_AUTOCOMPLETE,
   buildForm,
   createComposeView,
   isoToLocalInput,
@@ -23,12 +22,17 @@ const valid = {
   endsAt: "2026-11-12T20:00",
   locationName: "Geisel",
   address: "",
-  lat: "",
-  lng: "",
+  lat: "32.8812",
+  lng: "-117.2375",
   tags: "#Study, quiet, study",
-  group: "",
   hashtag: "",
 };
+
+/** A group link, as an edited event already has one. */
+const GROUP = Object.freeze({
+  uri: "at://did:plc:abc/app.communitymap.group/triton-eats",
+  cid: "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy",
+});
 
 describe("records", () => {
   it("normalizes tags like the backend", () => {
@@ -44,7 +48,7 @@ describe("records", () => {
       lat: 32.5,
       lng: "-117",
       tags: "",
-      group: "",
+      group: null,
     });
     expect(record).toEqual({
       $type: "app.communitymap.event",
@@ -56,12 +60,35 @@ describe("records", () => {
     });
     expect(new Date(record.createdAt).toISOString()).toBe(record.createdAt);
   });
+
+  it("passes an existing group link through, and never builds one from text", () => {
+    const base = { name: "X", startsAt: "s", endsAt: "e", lat: "1", lng: "2" };
+    expect(buildEventRecord({ ...base, group: GROUP }).group).toEqual(GROUP);
+    expect(
+      buildEventRecord({ ...base, group: "Triton Eats" }),
+    ).not.toHaveProperty("group");
+  });
+
+  it("leaves out an optional place name, and keeps missing coordinates missing", () => {
+    const record = buildEventRecord({ name: "X", startsAt: "s", endsAt: "e" });
+    expect(record.location).toEqual({});
+  });
 });
 
 describe("compose validation", () => {
   it("accepts a valid form and converts datetime-local to ISO", () => {
     const { record, errors } = validateForm(valid);
     expect(errors).toEqual({});
+    // What the form accepts, the lexicon accepts (the backend checks the same rules).
+    expect(validateEvent(record)).toEqual({ ok: true });
+    expect(
+      validateEvent(
+        validateForm(valid, {
+          createdAt: "2026-11-01T00:00:00.000Z",
+          group: GROUP,
+        }).record,
+      ),
+    ).toEqual({ ok: true });
     expect(record.startsAt).toBe(new Date("2026-11-12T18:00").toISOString());
     expect(record.tags).toEqual(["study", "quiet"]);
   });
@@ -82,13 +109,13 @@ describe("compose validation", () => {
     ]);
   });
 
-  it("rejects endsAt before startsAt (equal is allowed)", () => {
+  it("rejects endsAt at or before startsAt (the lexicon requires end after start)", () => {
     expect(
       validateForm({ ...valid, endsAt: "2026-11-12T17:59" }).errors.endsAt,
     ).toMatch(/after start/);
-    expect(validateForm({ ...valid, endsAt: valid.startsAt }).errors).toEqual(
-      {},
-    );
+    expect(
+      validateForm({ ...valid, endsAt: valid.startsAt }).errors.endsAt,
+    ).toMatch(/after start/);
   });
 
   it("enforces lexicon lengths and the 10-tag limit", () => {
@@ -98,37 +125,43 @@ describe("compose validation", () => {
     ).join(",");
     const { errors } = validateForm({
       ...valid,
-      name: "x".repeat(201),
+      name: "x".repeat(101),
       description: "d".repeat(3001),
       tags,
-      group: "g".repeat(101),
       address: "a".repeat(301),
+      locationName: "p".repeat(101),
     });
     expect(Object.keys(errors).sort()).toEqual([
       "address",
       "description",
-      "group",
+      "locationName",
       "name",
       "tags",
     ]);
     expect(
       validateForm({ ...valid, tags: "x".repeat(33) }).errors.tags,
     ).toMatch(/32/);
-    // byte length, not code units: 67 x 3-byte chars > 200 bytes
-    expect(
-      validateEventRecord(
-        buildEventRecord({
-          ...valid,
-          name: "€".repeat(67),
-          startsAt: "x",
-          endsAt: "x",
-        }),
-      ).name,
-    ).toBeDefined();
+    // Limits count characters as a person sees them: one emoji is 1.
+    const record = (name) =>
+      buildEventRecord({
+        ...valid,
+        name,
+        startsAt: "2026-11-12T18:00:00.000Z",
+        endsAt: "2026-11-12T20:00:00.000Z",
+      });
+    expect(validateEventRecord(record("🌮".repeat(100)))).toEqual({});
+    expect(validateEventRecord(record("🌮".repeat(101))).name).toMatch(/100/);
   });
 
-  it("validates coordinates (both or neither, in range)", () => {
-    expect(validateForm({ ...valid, lat: "32.88" }).errors.lat).toMatch(/both/);
+  it("requires map coordinates, in range", () => {
+    for (const missing of [
+      { lat: "", lng: "" },
+      { lat: "32.88", lng: "" },
+      { lat: "", lng: "-117.23" },
+    ])
+      expect(validateForm({ ...valid, ...missing }).errors.lat).toMatch(
+        /map position/,
+      );
     expect(validateForm({ ...valid, lat: "91", lng: "0" }).errors.lat).toMatch(
       /Latitude/,
     );
@@ -173,8 +206,19 @@ describe("compose validation", () => {
       locationName: "Price Center",
       lat: "32.8797",
       tags: "food, free",
-      group: "Triton Eats",
     });
+    expect(form.elements.group).toBeUndefined(); // no group field until #17
+  });
+
+  it("turns autofill off on every field (they describe the event, not the user)", () => {
+    for (const event of [null, sampleEvent()]) {
+      const fields = [...buildForm(event).querySelectorAll("input, textarea")];
+      expect(fields.length).toBeGreaterThan(0);
+      for (const input of fields)
+        expect(input.getAttribute("autocomplete"), input.name).toBe(
+          COMPOSE_FIELD_AUTOCOMPLETE,
+        );
+    }
   });
 });
 
@@ -226,6 +270,7 @@ describe("compose submit", () => {
     const [recordKey, record] = writer.updateEvent.mock.calls[0];
     expect(recordKey).toBe("3kabc");
     expect(record.createdAt).toBe("2026-11-01T00:00:00.000Z");
+    expect(record.group).toEqual(event.group); // the group link survives the edit
     expect(writer.createListener).not.toHaveBeenCalled();
   });
 

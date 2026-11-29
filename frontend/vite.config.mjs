@@ -1,5 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { inlineStylesheetPlugin } from "./build/inlineStylesheetBuild.js";
+import { mapResourceHintsPlugin } from "./build/mapResourceHintsBuild.js";
 import {
   SERVICE_WORKER_FILE_NAME,
   serviceWorkerPlugin,
@@ -7,6 +9,14 @@ import {
 
 /** Folder `vite build` writes the site to; the FastAPI backend serves it. */
 const BUILD_OUTPUT_DIR = "dist";
+
+/**
+ * Never inline small files as base64 (Vite's default inlines anything under 4 KB).
+ * Inlined into index.html, which is revalidated on every visit, a file would be
+ * downloaded again after each deploy; as its own hashed file in assets/ the backend
+ * lets browsers keep it for a year (backend/utils/static_files.py).
+ */
+const ASSET_INLINE_LIMIT_BYTES = 0;
 
 export default defineConfig({
   server: {
@@ -19,8 +29,15 @@ export default defineConfig({
   build: {
     outDir: BUILD_OUTPUT_DIR,
     emptyOutDir: true,
+    assetsInlineLimit: ASSET_INLINE_LIMIT_BYTES,
   },
   plugins: [
+    // Copies the app's small stylesheet into dist/index.html, so the first paint does
+    // not wait for a second file.
+    inlineStylesheetPlugin(),
+    // Adds Leaflet preloads and a tile server preconnect (URLs from .env) to
+    // dist/index.html.
+    mapResourceHintsPlugin(),
     // Emits dist/sw.js with a precache list of the hashed build files.
     serviceWorkerPlugin({
       sourcePath: fileURLToPath(

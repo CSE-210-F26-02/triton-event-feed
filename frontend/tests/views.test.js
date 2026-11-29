@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { SORT_OPTIONS, createFilterBar } from "../src/views/filterBar.js";
 import {
+  MAP_LOADING_MESSAGE,
+  MAP_ON_SCREEN_ROOT_MARGIN,
+  MAP_WAITING_MESSAGE,
   assertMapConfig,
   buildMarkers,
   clusterIcon,
   createMapView,
   createMarkerLayer,
   createPinMap,
+  whenOnScreen,
 } from "../src/views/mapView.js";
 import { createGeo } from "../src/geo.js";
 import { sampleEvent, testConfig } from "./helpers.js";
@@ -86,6 +90,8 @@ describe("mapView.buildMarkers", () => {
         location: { lat: 32.88, lng: -117.23 },
       }),
     ]);
+    // Leaflet starts loading once the map is on screen (at once here: no observer).
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
     finishLoading(leaflet);
     await Promise.all([firstShow, latest]);
     expect(load).toHaveBeenCalledTimes(1);
@@ -398,5 +404,120 @@ describe("geo", () => {
     geo.clear();
     expect(geo.position).toBeNull();
     await expect(createGeo({ geolocation: null }).request()).rejects.toThrow();
+  });
+});
+
+/**
+ * A fake IntersectionObserver the test drives by hand.
+ * @returns {{Impl: Function, observers: object[]}} - the class, and every instance
+ */
+function fakeIntersectionObserver() {
+  const observers = [];
+  class FakeObserver {
+    constructor(callback, options) {
+      this.callback = callback;
+      this.options = options;
+      this.observed = [];
+      this.disconnect = vi.fn();
+      observers.push(this);
+    }
+    observe(element) {
+      this.observed.push(element);
+    }
+    report(isIntersecting) {
+      this.callback([{ isIntersecting, target: this.observed[0] }]);
+    }
+  }
+  return { Impl: FakeObserver, observers };
+}
+
+describe("map loads once it is on screen", () => {
+  it("whenOnScreen waits for the element to scroll onto the screen", async () => {
+    const { Impl, observers } = fakeIntersectionObserver();
+    const element = document.createElement("div");
+    let resolved = false;
+    const onScreen = whenOnScreen(element, {
+      IntersectionObserverImpl: Impl,
+    }).then(() => (resolved = true));
+    const [observer] = observers;
+    expect(observer.observed).toEqual([element]);
+    expect(observer.options.rootMargin).toBe(MAP_ON_SCREEN_ROOT_MARGIN);
+    observer.report(false);
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    observer.report(true);
+    await onScreen;
+    expect(resolved).toBe(true);
+    expect(observer.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it("whenOnScreen resolves at once without IntersectionObserver or element", async () => {
+    await expect(
+      whenOnScreen(document.createElement("div"), {
+        IntersectionObserverImpl: undefined,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(whenOnScreen(null)).resolves.toBeUndefined();
+  });
+
+  it("shows a placeholder, and loads Leaflet only once the map is on screen", async () => {
+    let comeOnScreen;
+    const waitUntilOnScreen = vi.fn(
+      () => new Promise((resolve) => (comeOnScreen = resolve)),
+    );
+    const load = vi.fn(async () => fakeLeaflet());
+    const root = document.createElement("div");
+    const view = createMapView(root, {
+      config: TEST_MAP_CONFIG,
+      load,
+      waitUntilOnScreen,
+    });
+    const shown = view.show([sampleEvent()]);
+    await Promise.resolve();
+    expect(waitUntilOnScreen).toHaveBeenCalledWith(root);
+    expect(load).not.toHaveBeenCalled();
+    const placeholder = root.querySelector(".map-placeholder");
+    expect(placeholder.textContent).toBe(MAP_WAITING_MESSAGE);
+    expect(placeholder.hasAttribute("role")).toBe(false);
+    comeOnScreen();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await shown;
+    expect(root.querySelector(".map-placeholder")).toBeNull();
+  });
+
+  it("says it is loading (to screen readers too) while Leaflet downloads", async () => {
+    let finishLoading;
+    const root = document.createElement("div");
+    const view = createMapView(root, {
+      config: TEST_MAP_CONFIG,
+      load: () => new Promise((resolve) => (finishLoading = resolve)),
+      waitUntilOnScreen: async () => {},
+    });
+    const shown = view.show([]);
+    await vi.waitFor(() => expect(finishLoading).toBeTypeOf("function"));
+    const placeholder = root.querySelector(".map-placeholder");
+    expect(placeholder.textContent).toBe(MAP_LOADING_MESSAGE);
+    expect(placeholder.getAttribute("role")).toBe("status");
+    finishLoading(fakeLeaflet());
+    await shown;
+  });
+
+  it("asks for the screen only once, even when the first load fails", async () => {
+    const waitUntilOnScreen = vi.fn(async () => {});
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(fakeLeaflet());
+    const root = document.createElement("div");
+    const view = createMapView(root, {
+      config: TEST_MAP_CONFIG,
+      load,
+      waitUntilOnScreen,
+    });
+    await view.show([]);
+    expect(root.querySelector("[role=alert]")).not.toBeNull();
+    await view.show([]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(waitUntilOnScreen).toHaveBeenCalledOnce();
   });
 });

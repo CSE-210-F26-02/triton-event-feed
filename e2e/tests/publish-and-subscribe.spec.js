@@ -6,7 +6,7 @@
 // account" happen without a Bluesky account. The mock AppView never indexes new
 // events, which is exactly the "posted but not indexed yet" moment #8 handles.
 import { test, expect } from '@playwright/test';
-import { detailPane, localInput } from './helpers.js';
+import { detailPane, fillPosition, localInput } from './helpers.js';
 
 /** Log in on the dialog's App password tab (the fake PDS accepts any password). */
 async function logIn(page, handle) {
@@ -37,6 +37,7 @@ async function publishEvent(page, name) {
   await dialog.getByLabel('Starts').fill(localInput(1));
   await dialog.getByLabel('Ends').fill(localInput(3));
   await dialog.getByLabel('Location name').fill('Geisel Library');
+  await fillPosition(dialog);
   await dialog.getByRole('button', { name: 'Create event' }).click();
   await expect(dialog).toBeHidden();
 }
@@ -96,8 +97,10 @@ test('logging in with Bluesky in ?mock mode survives a reload, and both logins r
   await page.reload();
   await expect(page.locator('#account')).toContainText('@oauth-student.test');
 
-  // Subscribe to a listed event with the Bluesky login ...
-  await page.locator('article.card').first().getByRole('button').first().click();
+  // Subscribe to an upcoming mock event with the Bluesky login (not "the first card":
+  // mock events are timed relative to now, so the order changes during the day) ...
+  const upcoming = 'Taco Tuesday at Price Center';
+  await page.locator('article.card', { hasText: upcoming }).getByRole('button', { name: upcoming }).click();
   const pane = detailPane(page);
   await pane.getByRole('button', { name: 'Subscribe' }).click();
   await expect(pane.getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();

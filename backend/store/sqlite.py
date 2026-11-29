@@ -29,12 +29,23 @@ from models import (
     Notification,
     Page,
     SortOrder,
+    group_label,
 )
 from store.base import UpsertResult
 
 IN_MEMORY_PATH = ":memory:"
 CURSOR_SEPARATOR = "|"
 CURSOR_PARTS = 3
+
+# Version of the tables' layout (SQLite's PRAGMA user_version). Version 2:
+# events follow the nested lexicon (ADR 0001): location.lat/lng required,
+# group is a strongRef whose AT URI is stored in grp, and source_url is a
+# column (index metadata for iCal events), not part of the record.
+SCHEMA_VERSION = 2
+# Tables holding events stored in an older layout; they are emptied by the
+# upgrade, and refilled from the network and seed.py (the index can always be
+# rebuilt, because the events themselves live in their hosts' accounts).
+TABLES_DROPPED_BY_UPGRADE = ("events", "event_tags", "updates")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -51,6 +62,7 @@ CREATE TABLE IF NOT EXISTS events (
     lat REAL,
     lng REAL,
     grp TEXT,
+    source_url TEXT,
     indexed_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -134,8 +146,8 @@ SORT_AFTER_CURSOR = {
 INSERT_EVENT_SQL = (
     "INSERT OR REPLACE INTO events (uri, cid, author_did, author_handle,"
     " source, record, search, starts_at, ends_at, created_at, lat, lng,"
-    " grp, indexed_at, updated_at)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " grp, source_url, indexed_at, updated_at)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 
@@ -144,11 +156,9 @@ def _coordinates(record: EventRecord) -> tuple[float | None, float | None]:
     Return the event's position as numbers.
 
     :param record: the event's content.
-    :returns: (latitude, longitude) as floats, or (None, None) when the
-        event has no coordinates.
+    :returns: (latitude, longitude) as floats, or (None, None) when they
+        are not finite numbers.
     """
-    if record.location.lat is None or record.location.lng is None:
-        return None, None
     lat, lng = float(record.location.lat), float(record.location.lng)
     if not (math.isfinite(lat) and math.isfinite(lng)):
         return None, None
@@ -232,7 +242,7 @@ def _search_text(record: EventRecord) -> str:
     :param record: the event's content.
     :returns: its name, description and place name, one per line.
     """
-    fields = [record.name, record.description, record.location.name]
+    fields = [record.name, record.description, record.location.name or ""]
     return "\n".join(fields).lower()
 
 
@@ -243,7 +253,7 @@ def _record_json(record: EventRecord) -> str:
     :param record: the event's content.
     :returns: the record as camelCase JSON, as stored in the host's account.
     """
-    return record.model_dump_json(by_alias=True)
+    return json.dumps(record.record_json(), separators=(",", ":"))
 
 
 def _event_row(
@@ -272,7 +282,8 @@ def _event_row(
         to_iso(record.created_at),
         lat,
         lng,
-        record.group,
+        record.group.uri if record.group else None,
+        event.source_url,
         indexed_at,
         to_iso(event.updated_at),
     )
@@ -379,6 +390,7 @@ def _row_to_event(row: sqlite3.Row) -> IndexedEvent:
         author_did=columns["author_did"],
         author_handle=columns["author_handle"],
         source=columns["source"],
+        source_url=columns["source_url"],
         record=EventRecord.model_validate(json.loads(columns["record"])),
         indexed_at=from_iso(columns["indexed_at"]),
         updated_at=from_iso(columns["updated_at"]),
@@ -448,7 +460,26 @@ class SqliteStore:
         self._connection.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._connection.execute("PRAGMA journal_mode=WAL")
+        self._upgrade_old_layout()
         self._connection.executescript(SCHEMA)
+        self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _upgrade_old_layout(self) -> None:
+        """
+        Empty the event tables of a database made before SCHEMA_VERSION.
+
+        Their events follow the old flat lexicon and can no longer be read;
+        the network and seed.py refill the index.
+        """
+        version = self._connection.execute("PRAGMA user_version").fetchone()[0]
+        has_events = self._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+            " AND name = 'events'"
+        ).fetchone()
+        if version >= SCHEMA_VERSION or not has_events:
+            return
+        for table in TABLES_DROPPED_BY_UPGRADE:
+            self._connection.execute(f"DROP TABLE IF EXISTS {table}")
 
     def close(self) -> None:
         """
@@ -629,14 +660,19 @@ class SqliteStore:
         Count the events that are still visible, per group.
 
         :param now: the current time; events that have ended are not counted.
-        :returns: one Count per group, most used first.
+        :returns: one Count per group (value: the group record's AT URI,
+            label: the name to show), most used first.
         """
-        return self._counts(
+        counts = self._counts(
             "SELECT grp AS value, COUNT(*) AS n FROM events"
             " WHERE ends_at >= ? AND grp IS NOT NULL AND grp != ''"
             " GROUP BY grp ORDER BY n DESC, value",
             now,
         )
+        return [
+            count.model_copy(update={"label": group_label(count.value)})
+            for count in counts
+        ]
 
     def _counts(self, sql: str, now: datetime) -> list[Count]:
         """

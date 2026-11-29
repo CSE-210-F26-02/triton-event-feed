@@ -103,7 +103,8 @@ class EventStore(Protocol):
         Count the events that are still visible, per group.
 
         :param now: the current time; events that have ended are not counted.
-        :returns: one Count per group, most used first.
+        :returns: one Count per group (value: the group record's AT URI,
+            label: the name to show), most used first.
         """
         pass
 

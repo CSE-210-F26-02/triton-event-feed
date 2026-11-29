@@ -13,11 +13,9 @@ import {
   saveErrorMessage,
   unpublishEvent,
 } from "../eventPublisher.js";
-import {
-  buildEventRecord,
-  validateEventRecord,
-  validateHashtag,
-} from "../records.js";
+import { validateEventRecord } from "../eventRecordValidation.js";
+import { EVENT_LIMITS } from "../lexicon/eventSchema.js";
+import { buildEventRecord, validateHashtag } from "../records.js";
 import { runInBackground } from "../util.js";
 
 /**
@@ -53,9 +51,14 @@ const FIELDS = [
   "lat",
   "lng",
   "tags",
-  "group",
   "hashtag",
 ];
+
+/** Longest listener hashtag (lexicons/app.communitymap.listener.json, maxLength). */
+const MAX_HASHTAG_LENGTH = 64;
+
+/** Form-only rule: the lexicon makes the place name optional, the form asks for it. */
+const LOCATION_NAME_REQUIRED = "Location name is required.";
 
 /**
  * Read raw values from the compose form.
@@ -74,9 +77,12 @@ export function readForm(form) {
 /**
  * Turn form values into a record and validate it.
  * Error keys are form field names (coords errors are reported on "lat").
- * @param {Record<string, string>} values
- * @param {{createdAt?: string, sourceUrl?: string}} [base] preserved fields when editing
- * @returns {{record: object, errors: Record<string, string>}}
+ * @param {Record<string, string>} values - the form's values (readForm)
+ * @param {{createdAt?: string, group?: {uri: string, cid: string}}} [base] - fields an
+ *   edited event keeps: its creation time, and its group (the form cannot pick a group
+ *   until group records exist, #17)
+ * @returns {{record: object, errors: Record<string, string>}} - the record, and one
+ *   message per field that needs fixing
  */
 export function validateForm(values, base = {}) {
   const record = buildEventRecord({
@@ -84,13 +90,11 @@ export function validateForm(values, base = {}) {
     startsAt: localInputToIso(values.startsAt),
     endsAt: localInputToIso(values.endsAt),
     createdAt: base.createdAt,
-    sourceUrl: base.sourceUrl,
+    group: base.group,
   });
   const errors = validateEventRecord(record);
-  const partialCoords =
-    Boolean(values.lat?.trim()) !== Boolean(values.lng?.trim());
-  if (partialCoords)
-    errors.coords = "Enter both latitude and longitude, or neither.";
+  if (!values.locationName?.trim())
+    errors.locationName = LOCATION_NAME_REQUIRED;
   if (errors.coords) {
     errors.lat = errors.coords;
     delete errors.coords;
@@ -100,9 +104,28 @@ export function validateForm(values, base = {}) {
   return { record, errors };
 }
 
+/**
+ * The autocomplete value of every compose field. The form describes an event, not the
+ * person filling it in, but Chrome's autofill guesses from field names: it would offer
+ * the user's own name for "name" and their home address for "address" (and DevTools
+ * logs "An element doesn't have an autocomplete attribute"). "off" says no field here
+ * holds the user's personal details.
+ */
+export const COMPOSE_FIELD_AUTOCOMPLETE = "off";
+
+/**
+ * Wrap one compose input with its label, optional hint and error slot.
+ * @param {string} name - the field's name (one of FIELDS); also gives its id, c-<name>
+ * @param {string} label - the visible label text
+ * @param {HTMLInputElement|HTMLTextAreaElement} input - the input to wrap; its id, name
+ *   and autocomplete are set here
+ * @param {string} [hint] - help text shown under the label, if any
+ * @returns {HTMLDivElement} - the field's wrapper element
+ */
 function field(name, label, input, hint) {
   input.id = `c-${name}`;
   input.name = name;
+  input.setAttribute("autocomplete", COMPOSE_FIELD_AUTOCOMPLETE);
   return createElementTree(
     "div",
     { class: "field" },
@@ -150,14 +173,18 @@ export function buildForm(event) {
     field(
       "name",
       "Event name",
-      input({ required: true, maxlength: 200, value: event?.name ?? "" }),
+      input({
+        required: true,
+        maxlength: EVENT_LIMITS.nameMaxGraphemes,
+        value: event?.name ?? "",
+      }),
     ),
     field(
       "description",
       "Description",
       createElementTree("textarea", {
         rows: 4,
-        maxlength: 3000,
+        maxlength: EVENT_LIMITS.descriptionMaxGraphemes,
         value: event?.description ?? "",
       }),
     ),
@@ -188,7 +215,7 @@ export function buildForm(event) {
       "Location name",
       input({
         required: true,
-        maxlength: 200,
+        maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
         value: eventLocation.name ?? "",
         placeholder: "Price Center East",
       }),
@@ -196,20 +223,33 @@ export function buildForm(event) {
     field(
       "address",
       "Address (optional)",
-      input({ maxlength: 300, value: eventLocation.address ?? "" }),
+      input({
+        maxlength: EVENT_LIMITS.addressMaxGraphemes,
+        value: eventLocation.address ?? "",
+      }),
     ),
     createElementTree(
       "div",
       { class: "field-row" },
+      // Every event needs a map position (lexicons/app/communitymap/event.json).
       field(
         "lat",
-        "Latitude (optional)",
-        input({ inputmode: "decimal", value: eventLocation.lat ?? "" }),
+        "Latitude",
+        input({
+          inputmode: "decimal",
+          "aria-required": "true",
+          value: eventLocation.lat ?? "",
+        }),
+        "Needed for the map. “Use my location” fills it in.",
       ),
       field(
         "lng",
-        "Longitude (optional)",
-        input({ inputmode: "decimal", value: eventLocation.lng ?? "" }),
+        "Longitude",
+        input({
+          inputmode: "decimal",
+          "aria-required": "true",
+          value: eventLocation.lng ?? "",
+        }),
       ),
     ),
     createElementTree(
@@ -227,14 +267,9 @@ export function buildForm(event) {
       "Comma-separated, up to 10.",
     ),
     field(
-      "group",
-      "Group / org (optional)",
-      input({ maxlength: 100, value: event?.group ?? "" }),
-    ),
-    field(
       "hashtag",
       "Sync from Bluesky hashtag (optional)",
-      input({ maxlength: 64, placeholder: "ucsdhackathon" }),
+      input({ maxlength: MAX_HASHTAG_LENGTH, placeholder: "ucsdhackathon" }),
       "Your Bluesky posts with this hashtag appear as updates on the event.",
     ),
     createElementTree("p", { class: "form-status", role: "status" }),
@@ -413,7 +448,7 @@ export function createComposeView({
       event
         ? {
             createdAt: event.createdAt ?? event.indexedAt,
-            sourceUrl: event.sourceUrl,
+            group: event.group,
           }
         : {},
     );

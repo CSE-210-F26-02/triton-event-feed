@@ -15,7 +15,7 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module repoRecords
  */
-import { SUBSCRIPTION_NSID } from "./lexicon/validateSubscription.js";
+import { SUBSCRIPTION_NSID } from "./lexicon/subscriptionSchema.js";
 import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
 
 /** Records requested per com.atproto.repo.listRecords page (the XRPC maximum). */

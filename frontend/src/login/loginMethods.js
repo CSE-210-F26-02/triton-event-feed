@@ -4,7 +4,7 @@
  * The app creates one LoginMethods with every available LoginMethod, in the order their
  * tabs appear in the login dialog (the first is the default). Everything else asks it
  * "who is logged in?" (`active`) instead of checking each method, so adding a method
- * only means adding it to that list in login/loginSetup.js (createLoginMethods).
+ * only means adding it to that list in login/loginMethodsFactory.js (createLoginMethods).
  * @module login/loginMethods
  */
 import { LoginMethod } from "./loginMethod.js";

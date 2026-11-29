@@ -6,7 +6,7 @@
 // library run for real. OAuth requires local sites to be opened at 127.0.0.1 (not
 // localhost), because that is the only local address a PDS may redirect back to.
 import { test, expect } from '@playwright/test';
-import { localInput } from './helpers.js';
+import { fillPosition, localInput } from './helpers.js';
 import { OAUTH_ACCOUNT, installMockOAuthServer } from './mockOAuthServer.js';
 import { OAUTH_BASE_URL, logInWithBluesky, openLoginDialog, startBlueskyLogin } from './oauthHelpers.js';
 
@@ -55,6 +55,7 @@ test('an expired access token is refreshed silently on the next action', async (
   await compose.getByLabel('Starts').fill(localInput(1));
   await compose.getByLabel('Ends').fill(localInput(3));
   await compose.getByLabel('Location name').fill('Geisel Library');
+  await fillPosition(compose);
   await compose.getByRole('button', { name: 'Create event' }).click();
 
   await expect(page.locator('#toasts')).toContainText('Event posted.');

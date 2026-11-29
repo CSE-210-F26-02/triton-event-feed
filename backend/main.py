@@ -26,7 +26,6 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from api import (
     dev,
@@ -50,6 +49,7 @@ from notify.base import Notifier
 from notify.service import SubscriptionNotifier
 from store.base import EventStore
 from store.sqlite import SqliteStore
+from utils.static_files import FrontendStaticFiles
 
 logger = logging.getLogger(__name__)
 
@@ -266,7 +266,7 @@ def _mount_frontend(app: FastAPI, frontend_dir: str) -> None:
         return
     app.mount(
         FRONTEND_MOUNT_PATH,
-        StaticFiles(directory=frontend, html=True),
+        FrontendStaticFiles(directory=frontend, html=True),
         name=FRONTEND_MOUNT_NAME,
     )
 

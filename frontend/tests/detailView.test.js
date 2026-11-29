@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import fullFixture from "../../fixtures/event/valid/full.json";
 import minimalFixture from "../../fixtures/event/valid/minimal.json";
 import missingLatFixture from "../../fixtures/event/invalid/missing-lat.json";
+import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
 import { UNTITLED_EVENT_NAME } from "../src/lexicon/eventView.js";
 import {
   INVALID_RECORD_NOTICE,
   PENDING_EVENT_NOTICE,
   TIME_NOT_SPECIFIED,
+  applyLexiconIssues,
   createDetailView,
   renderActions,
   renderDetail,
@@ -45,7 +47,7 @@ describe("detailView.renderDetail", () => {
       ),
     ).toEqual(["#food", "#free"]);
     expect(article.querySelector(".detail__group").textContent).toBe(
-      "Triton Eats",
+      "triton-eats", // the group record's key, until group records exist (#17)
     );
     const host = article.querySelector(".detail__host");
     expect(host.textContent).toBe("@alice.test");
@@ -456,7 +458,11 @@ describe("detailView.renderDetail with lexicon records", () => {
   };
 
   it("renders every lexicon field in local time with no warning", () => {
-    const article = renderDetail(lexiconEvent(), LOS_ANGELES_TIME);
+    const event = lexiconEvent();
+    const article = renderDetail(event, {
+      ...LOS_ANGELES_TIME,
+      lexiconIssues: findLexiconIssues(event),
+    });
     expect(article.querySelector("#detail-title").textContent).toBe(
       "Triton Hackathon Kickoff",
     );
@@ -493,12 +499,14 @@ describe("detailView.renderDetail with lexicon records", () => {
     expect(group.dataset.groupUri).toBe(fullFixture.record.group.uri);
   });
 
-  it("keeps legacy string groups readable, without a group URI", () => {
+  it("keeps the group's URI on the element, for when group records exist (#17)", () => {
     const group = renderDetail(sampleEvent(), UTC_OPTIONS).querySelector(
       ".detail__group",
     );
-    expect(group.textContent).toBe("Triton Eats");
-    expect(group.dataset.groupUri).toBeUndefined();
+    expect(group.textContent).toBe("triton-eats");
+    expect(group.dataset.groupUri).toBe(
+      "at://did:plc:abc/app.communitymap.group/triton-eats",
+    );
   });
 
   it("renders the minimal fixture: no group, tags, description or address", () => {
@@ -536,10 +544,11 @@ describe("detailView.renderDetail with lexicon records", () => {
 
 describe("detailView.renderDetail best-effort for records that break the lexicon", () => {
   it("renders the record with a warning when it fails validation", () => {
-    const article = renderDetail(
-      lexiconEventView(missingLatFixture.record),
-      UTC_OPTIONS,
-    );
+    const event = lexiconEventView(missingLatFixture.record);
+    const article = renderDetail(event, {
+      ...UTC_OPTIONS,
+      lexiconIssues: findLexiconIssues(event),
+    });
     expect(article.querySelector(".detail__invalid").textContent).toBe(
       INVALID_RECORD_NOTICE,
     );
@@ -550,18 +559,19 @@ describe("detailView.renderDetail best-effort for records that break the lexicon
   });
 
   it("falls back to placeholders instead of crashing on unusable fields", () => {
-    const article = renderDetail(
-      {
-        uri: sampleEvent().uri,
-        name: 42,
-        startsAt: "soon",
-        location: "somewhere",
-        tags: "food",
-        group: { uri: "nope" },
-        updates: [{ text: "ok", createdAt: "bad" }],
-      },
-      UTC_OPTIONS,
-    );
+    const event = {
+      uri: sampleEvent().uri,
+      name: 42,
+      startsAt: "soon",
+      location: "somewhere",
+      tags: "food",
+      group: { uri: "nope" },
+      updates: [{ text: "ok", createdAt: "bad" }],
+    };
+    const article = renderDetail(event, {
+      ...UTC_OPTIONS,
+      lexiconIssues: findLexiconIssues(event),
+    });
     expect(article.querySelector("#detail-title").textContent).toBe(
       UNTITLED_EVENT_NAME,
     );
@@ -764,5 +774,120 @@ describe("detailView.createDetailView with lexicon records", () => {
     expect(root.querySelector("[data-action=subscribe]").textContent).toBe(
       SUBSCRIBED_LABEL,
     );
+  });
+});
+
+describe("detailView record check after the event is shown", () => {
+  const brokenEvent = () => lexiconEventView(missingLatFixture.record);
+  const LAT_ISSUE = [{ path: "location.lat", message: "lat is required" }];
+
+  /**
+   * A record check that answers only when the test says so.
+   * @returns {{findEventIssues: Function, answer: (issues: object[]) => void}} - the
+   *   check to inject, and how to make it answer
+   */
+  function controlledCheck() {
+    let answer;
+    const findEventIssues = vi.fn(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    return { findEventIssues, answer: (issues) => answer(issues) };
+  }
+
+  it("renderDetail leaves the record unmarked until the check has run", () => {
+    const article = renderDetail(brokenEvent(), UTC_OPTIONS);
+    expect(article.querySelector(".detail__invalid")).toBeNull();
+    expect(article.hasAttribute("data-lexicon-valid")).toBe(false);
+  });
+
+  it("applyLexiconIssues marks the article and adds the notice once", () => {
+    const article = renderDetail(
+      { ...sampleEvent(), updatedAt: "2026-11-11T10:00:00Z" },
+      UTC_OPTIONS,
+    );
+    applyLexiconIssues(article, LAT_ISSUE);
+    applyLexiconIssues(article, LAT_ISSUE);
+    const notices = article.querySelectorAll(".detail__invalid");
+    expect(notices).toHaveLength(1);
+    expect(notices[0].textContent).toBe(INVALID_RECORD_NOTICE);
+    expect(
+      notices[0].nextElementSibling?.classList.contains("detail__updated"),
+    ).toBe(article.querySelector(".detail__updated") !== null);
+    expect(article.dataset.lexiconValid).toBe("false");
+  });
+
+  it("applyLexiconIssues marks a valid record without a notice, and ignores bad input", () => {
+    const article = renderDetail(sampleEvent(), UTC_OPTIONS);
+    applyLexiconIssues(article, []);
+    expect(article.dataset.lexiconValid).toBe("true");
+    expect(article.querySelector(".detail__invalid")).toBeNull();
+    expect(() => applyLexiconIssues(null, LAT_ISSUE)).not.toThrow();
+    applyLexiconIssues(article, "not a list");
+    expect(article.dataset.lexiconValid).toBe("true");
+  });
+
+  it("shows the event before the check answers, then adds the notice", async () => {
+    const { findEventIssues, answer } = controlledCheck();
+    const onInvalidRecord = vi.fn();
+    const root = document.createElement("div");
+    document.body.replaceChildren(root);
+    const view = createDetailView(root, {
+      api: { getEvent: async () => ({ data: brokenEvent(), stale: false }) },
+      pinMapFactory: fakePinMap,
+      now: () => BEFORE_EVENT,
+      onInvalidRecord,
+      findEventIssues,
+    });
+    const opening = view.open(brokenEvent().uri);
+    await vi.waitFor(() => expect(findEventIssues).toHaveBeenCalled());
+    expect(root.querySelector("#detail-title").textContent).toBe(
+      brokenEvent().name,
+    );
+    expect(root.querySelector(".detail__invalid")).toBeNull();
+    answer(LAT_ISSUE);
+    await opening;
+    expect(root.querySelector(".detail__invalid")).not.toBeNull();
+    expect(onInvalidRecord).toHaveBeenCalledWith(brokenEvent().uri, LAT_ISSUE);
+  });
+
+  it("does not mark an event that was replaced before its check answered", async () => {
+    const { findEventIssues, answer } = controlledCheck();
+    const root = document.createElement("div");
+    document.body.replaceChildren(root);
+    const view = createDetailView(root, {
+      api: { getEvent: async () => ({ data: brokenEvent(), stale: false }) },
+      pinMapFactory: fakePinMap,
+      now: () => BEFORE_EVENT,
+      onInvalidRecord: vi.fn(),
+      findEventIssues,
+    });
+    const opening = view.open(brokenEvent().uri);
+    await vi.waitFor(() => expect(findEventIssues).toHaveBeenCalled());
+    view.close();
+    answer(LAT_ISSUE);
+    await opening;
+    expect(root.querySelector(".detail__invalid")).toBeNull();
+  });
+
+  it("keeps the event shown, unmarked, when the check cannot load", async () => {
+    const onInvalidRecord = vi.fn();
+    const root = document.createElement("div");
+    document.body.replaceChildren(root);
+    const view = createDetailView(root, {
+      api: { getEvent: async () => ({ data: brokenEvent(), stale: false }) },
+      pinMapFactory: fakePinMap,
+      now: () => BEFORE_EVENT,
+      onInvalidRecord,
+      findEventIssues: () => Promise.reject(new Error("offline")),
+    });
+    await view.open(brokenEvent().uri);
+    expect(root.querySelector("#detail-title").textContent).toBe(
+      brokenEvent().name,
+    );
+    expect(root.querySelector(".detail__invalid")).toBeNull();
+    expect(
+      root.querySelector("article").hasAttribute("data-lexicon-valid"),
+    ).toBe(false);
+    expect(onInvalidRecord).not.toHaveBeenCalled();
   });
 });

@@ -37,16 +37,18 @@ body {
     Roboto,
     sans-serif;
 }
+/* No CSS filter here: a blur() on this full-screen layer cost seconds of painting on
+   phones without a fast GPU (Lighthouse: 2.4 s of main-thread work, LCP 6.2 s). The
+   photo is stretched to cover the screen, which already softens it. */
 body::before {
   content: "";
   position: fixed;
-  inset: -8px;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   background:
     linear-gradient(rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.66)),
-    url("./assets/page-background.jpg") center / cover no-repeat;
-  filter: blur(1px);
+    url("./assets/page-background.webp") center / cover no-repeat;
 }
 
 a {
@@ -131,6 +133,8 @@ a {
 .account {
   grid-column: 3;
   justify-self: end;
+  /* One row of header buttons is reserved before they are drawn (no layout shift). */
+  min-height: var(--tap);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -288,14 +292,24 @@ textarea {
   align-items: stretch;
   gap: 12px;
 }
-.filters__row select {
+.filters__row select,
+.filters__placeholder--select {
   flex: 1.5 1 6rem;
 }
-.filters__row input {
+.filters__row input,
+.filters__placeholder--search {
   flex: 5 1 12rem;
 }
-.filters__row .btn {
+.filters__row .btn,
+.filters__placeholder--button {
   flex: 1 1 5rem;
+}
+/* Stand-ins for the filter controls until the script draws them (see index.html). */
+.filters__placeholder {
+  height: 55px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid var(--border);
 }
 .filters__row select,
 .filters__row input,
@@ -327,8 +341,23 @@ textarea {
   font-size: 1rem;
   font-weight: 600;
 }
-.filters .chips:empty {
-  display: none;
+/* The tag row keeps its height while the tags load, so nothing below it jumps. */
+.filters .chips {
+  min-height: 36px;
+}
+@media (max-width: 47.99rem) {
+  /*
+   * On phones the tags are one row that scrolls sideways (inside the card; the page
+   * itself never scrolls sideways), so the row is always one chip tall.
+   */
+  .filters .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .filters .chips > * {
+    flex: 0 0 auto;
+  }
 }
 
 .chips {
@@ -376,6 +405,8 @@ textarea {
 .events-sidebar__header {
   display: flex;
   align-items: center;
+  /* Room for the date button before it is drawn. */
+  min-height: calc(var(--tap) + 2rem);
   justify-content: space-between;
   gap: 0.5rem;
   padding: 1rem;
@@ -578,6 +609,18 @@ textarea {
 .events-map #map > [role="status"] {
   margin: 1rem;
 }
+/* Holds the map's place (same size) until it loads; see createMapView. */
+.events-map #map > .map-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
 /* Event detail pane (#14): occupies the map's column while an event is open. */
 .events-detail {
   min-width: 0;
@@ -706,8 +749,12 @@ textarea {
   .detail__facts dd + dt {
     margin-top: 0.25rem;
   }
+  /*
+   * A fixed height (the list scrolls inside it), so the map below does not move down
+   * when the events arrive and replace "Loading events…".
+   */
   .events-sidebar {
-    max-height: 24rem;
+    height: 24rem;
   }
   .events-map {
     height: 28rem;

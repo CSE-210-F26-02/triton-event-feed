@@ -40,6 +40,7 @@ def event_record(**overrides: Any) -> dict[str, Any]:
     :returns: the record.
     """
     record: dict[str, Any] = {
+        "$type": EVENT_NSID,
         "name": "Taco Night",
         "description": "Free tacos",
         "startsAt": "2026-11-12T18:00:00Z",
@@ -175,7 +176,9 @@ async def test_update_preserves_indexed_at_and_notifies_diff(
     times = iter([FIXED_NOW, utc_datetime(2026, 11, 11, 13)])
     processor = CommitProcessor(store, notifier, clock=lambda: next(times))
     await processor.handle(commit(EVENT_NSID, "create", "ev1", event_record()))
-    moved = event_record(location={"name": "Sun God Lawn"})
+    moved = event_record(
+        location={"name": "Sun God Lawn", "lat": "32.8785", "lng": "-117.2394"}
+    )
     await processor.handle(commit(EVENT_NSID, "update", "ev1", moved))
     event = store.get_event(EVENT_URI)
     assert event is not None
@@ -241,7 +244,10 @@ def test_diff_events_reports_each_change() -> None:
             startsAt="2026-11-12T19:00:00Z",
             endsAt="2026-11-12T21:00:00Z",
             tags=["food", "music"],
-            group="Taco Club",
+            group={
+                "uri": f"at://{AUTHOR_DID}/app.communitymap.group/taco-club",
+                "cid": "bafy-group",
+            },
         )
     )
     diffs = diff_events(old_record, new_record)
@@ -250,7 +256,7 @@ def test_diff_events_reports_each_change() -> None:
     assert "→" in diffs[1]
     assert "Description updated" in diffs
     assert "Tags changed: food → food, music" in diffs
-    assert "Group changed: none → Taco Club" in diffs
+    assert "Group changed: none → taco-club" in diffs  # its record key
 
 
 def test_diff_events_location_details() -> None:
@@ -580,7 +586,9 @@ async def test_subscribers_are_notified_by_did_when_the_event_changes(
             did=SUBSCRIBER_DID,
         )
     )
-    moved = event_record(location={"name": "Sun God Lawn"})
+    moved = event_record(
+        location={"name": "Sun God Lawn", "lat": "32.8785", "lng": "-117.2394"}
+    )
     await processor.handle(commit(EVENT_NSID, "update", "ev1", moved))
     assert notified == [
         (SUBSCRIBER_DID, "Location changed: Price Center → Sun God Lawn")

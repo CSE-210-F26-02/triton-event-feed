@@ -16,10 +16,12 @@ from config import Settings
 from identity.stream_tickets import StreamTickets
 from models import (
     EVENT_NSID,
+    GROUP_NSID,
     SUBSCRIPTION_NSID,
     EventRecord,
     IndexedEvent,
     Location,
+    StrongRef,
 )
 from notify.service import SubscriptionNotifier
 from store.sqlite import SqliteStore
@@ -31,6 +33,23 @@ from tests.service_auth_fakes import (
 from tests.settings_factory import make_test_settings
 
 MakeEvent = Callable[..., IndexedEvent]
+
+# A well-formed CID for test strongRefs (the same as fixtures/event/).
+TEST_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
+
+
+def group_ref(record_key: str, owner_did: str = "did:plc:test") -> StrongRef:
+    """
+    A link to a group record, as an event's group field holds it.
+
+    :param record_key: the group record's key, e.g. "acm" (also its label).
+    :param owner_did: the account that owns the group record.
+    :returns: the strongRef.
+    """
+    return StrongRef(
+        uri=f"at://{owner_did}/{GROUP_NSID}/{record_key}", cid=TEST_CID
+    )
+
 
 # The account the API tests subscribe and read notifications as.
 SUBSCRIBER_DID = "did:plc:subscriber123"
@@ -100,7 +119,7 @@ def make_event(now: datetime) -> MakeEvent:
         :param start_in_hours: hours from now until it starts.
         :param end_in_hours: hours from now until it ends.
         :param tags: its tags.
-        :param group: its group.
+        :param group: its group's record key (see group_ref).
         :param description: its description.
         :param location: its place name.
         :param cid: its version fingerprint.
@@ -115,7 +134,7 @@ def make_event(now: datetime) -> MakeEvent:
             ends_at=now + timedelta(hours=end_in_hours),
             location=Location(name=location, lat="32.8797", lng="-117.2362"),
             tags=tags or [],
-            group=group,
+            group=group_ref(group, did) if group else None,
             created_at=now,
         )
         fields: dict[str, Any] = {

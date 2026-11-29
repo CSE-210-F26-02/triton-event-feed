@@ -8,6 +8,12 @@
  * overlap: each one stays a touch target big enough to tap (WCAG 2.5.8, at least 24px).
  * @module views/mapView
  */
+// The clustering plugin's styles are bundled into the main stylesheet: they are tiny
+// (under 2 KB), and as their own files, fetched only once this script had run, they
+// added a step to the chain of requests on every page load. Only the plugin's script
+// waits (see loadMarkerClustering), because it needs Leaflet to be loaded first.
+import "leaflet.markercluster/dist/MarkerCluster.css";
+import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { createElementTree } from "../dom.js";
 import { coordsOf } from "../filters.js";
 import { formatTimeWindow } from "../format.js";
@@ -95,6 +101,65 @@ export const markerOptions = (eventName) => ({
   alt: `${MARKER_LABEL_PREFIX}${eventName}`,
 });
 
+/**
+ * How far the map must come onto the screen before it loads. The bottom 10% of the
+ * screen does not count, so a map edge peeking in under the list (a phone's first
+ * screen) does not load it; scrolling to it does. On wide screens the map is fully
+ * visible from the start and loads right away.
+ */
+export const MAP_ON_SCREEN_ROOT_MARGIN = "0px 0px -10% 0px";
+
+/** Placeholder text while the map waits to come onto the screen. */
+export const MAP_WAITING_MESSAGE = "The map loads when you scroll to it.";
+
+/** Placeholder text while Leaflet and the first tiles load. */
+export const MAP_LOADING_MESSAGE = "Loading map…";
+
+/**
+ * Resolve once an element is on the screen (see MAP_ON_SCREEN_ROOT_MARGIN). Browsers
+ * without IntersectionObserver resolve at once, so the map still loads there.
+ * @param {Element} element - the element to watch
+ * @param {{IntersectionObserverImpl?: typeof IntersectionObserver, rootMargin?: string}}
+ *   [options] - injected for tests
+ * @returns {Promise<void>} - resolves the first time the element is on screen
+ */
+export function whenOnScreen(
+  element,
+  {
+    IntersectionObserverImpl = globalThis.IntersectionObserver,
+    rootMargin = MAP_ON_SCREEN_ROOT_MARGIN,
+  } = {},
+) {
+  if (typeof IntersectionObserverImpl !== "function" || !element)
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    const observer = new IntersectionObserverImpl(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        resolve();
+      },
+      { rootMargin },
+    );
+    observer.observe(element);
+  });
+}
+
+/**
+ * The box that holds the map's place until it has loaded (same size as the map, so
+ * nothing moves when the map replaces it).
+ * @param {string} message - what the box says
+ * @param {{isStatus?: boolean}} [options] - announce the message to screen readers
+ *   (for "Loading map…"; the waiting text is not news)
+ * @returns {HTMLElement} - the placeholder
+ */
+export const renderMapPlaceholder = (message, { isStatus = false } = {}) =>
+  createElementTree(
+    "div",
+    { class: "map-placeholder", ...(isStatus ? { role: "status" } : {}) },
+    message,
+  );
+
 /** Pins closer than this (in screen pixels) are merged into one cluster pin. */
 const CLUSTER_RADIUS_PX = 60;
 /** Cluster pin sizes, by how many events they hold (the plugin's own size classes). */
@@ -103,16 +168,13 @@ const MEDIUM_CLUSTER_MIN_EVENTS = 10;
 const LARGE_CLUSTER_MIN_EVENTS = 100;
 
 /**
- * Load the clustering plugin. It attaches itself to the global Leaflet (`L`), so it
- * must load after Leaflet; it is bundled from npm (leaflet.markercluster 1.5.x).
+ * Load the clustering plugin's script. It attaches itself to the global Leaflet (`L`),
+ * so it must load after Leaflet; it is bundled from npm (leaflet.markercluster 1.5.x).
+ * Its styles are imported at the top of this module.
  * @returns {Promise<void>} - resolves once `L.markerClusterGroup` exists
  */
 export async function loadMarkerClustering() {
-  await Promise.all([
-    import("leaflet.markercluster"),
-    import("leaflet.markercluster/dist/MarkerCluster.css"),
-    import("leaflet.markercluster/dist/MarkerCluster.Default.css"),
-  ]);
+  await import("leaflet.markercluster");
 }
 
 /**
@@ -299,24 +361,35 @@ function markerPopup(markerInfo, onOpen) {
 }
 
 /**
- * Create the map view.
+ * Create the map view. The map (Leaflet and its tiles) loads only once it comes onto
+ * the screen: right away on wide screens, after scrolling down on phones, where it is
+ * below the list. A placeholder holds its place meanwhile.
  * @param {HTMLElement} root
  * @param {{config: MapConfig, onOpen?: (uri: string) => void,
  *   load?: (mapConfig: MapConfig) => Promise<any>,
- *   loadClustering?: () => Promise<void>}} opts - `load` loads Leaflet and
- *   `loadClustering` its clustering plugin (both injected for tests)
+ *   loadClustering?: () => Promise<void>,
+ *   waitUntilOnScreen?: (element: Element) => Promise<void>}} opts - `load` loads
+ *   Leaflet, `loadClustering` its clustering plugin, and `waitUntilOnScreen` waits for
+ *   the map to be scrolled to (all injected for tests)
  * @returns {{show(events: object[]): Promise<void>}}
  * @throws {TypeError} when the map config is incomplete
  */
 export function createMapView(
   root,
-  { onOpen, config, load = loadLeaflet, loadClustering = loadMarkerClustering },
+  {
+    onOpen,
+    config,
+    load = loadLeaflet,
+    loadClustering = loadMarkerClustering,
+    waitUntilOnScreen = whenOnScreen,
+  },
 ) {
   const mapConfig = assertMapConfig(config);
   let map = null;
   let layer = null;
   let leaflet = null;
   let initializing = null;
+  let onScreen = null; // resolves once the map has come onto the screen
   let renderSequence = 0;
   // The pins on the map now; the app redraws on every state change, but rebuilding
   // identical pins (and re-fitting the view each time) makes the map jump.
@@ -325,10 +398,12 @@ export function createMapView(
   async function ensureMap() {
     if (map) return map;
     if (!initializing) {
-      root.replaceChildren(
-        createElementTree("p", { role: "status" }, "Loading map…"),
-      );
+      root.replaceChildren(renderMapPlaceholder(MAP_WAITING_MESSAGE));
       initializing = (async () => {
+        await (onScreen ??= waitUntilOnScreen(root));
+        root.replaceChildren(
+          renderMapPlaceholder(MAP_LOADING_MESSAGE, { isStatus: true }),
+        );
         leaflet = await load(mapConfig);
         if (typeof leaflet.markerClusterGroup !== "function")
           await loadClustering().catch((error) =>

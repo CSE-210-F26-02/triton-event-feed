@@ -87,9 +87,17 @@ async function bootMockApp(
   return { local, session };
 }
 
-/** Fill in and submit the login dialog's app-password form. */
+/**
+ * Fill in and submit the login dialog's app-password form. The dialog is created on
+ * first use (createDeferredView), so this waits for it to appear.
+ */
 async function submitLogin(handle = HANDLE, password = "app-password") {
-  const form = findElement("dialog input[type=password]").closest("form");
+  const passwordInput = await vi.waitFor(() => {
+    const input = findElement("dialog input[type=password]");
+    if (!input) throw new Error("the login dialog is still loading");
+    return input;
+  });
+  const form = passwordInput.closest("form");
   form.elements.handle.value = handle;
   form.elements.password.value = password;
   form.dispatchEvent(new Event("submit", { cancelable: true }));

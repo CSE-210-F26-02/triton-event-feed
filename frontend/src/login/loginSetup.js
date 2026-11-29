@@ -1,17 +1,14 @@
 /**
- * Builds the app's login methods and reports what happened to logins that left the page.
+ * What the app does around logins that left the page, without the login libraries.
  *
  * "Log in with Bluesky" (OAuth) sends the user to their account server's sign-in page
  * and back, so its outcome is only known after the page reloads; reportRestoredLogins
- * turns that outcome into a toast and the route to return to. To add a login method,
- * create it in createLoginMethods (see README "Adding a login method").
+ * turns that outcome into a toast and the route to return to. The login methods
+ * themselves are built in loginMethodsFactory.js, which the app loads on demand; this
+ * module stays small because app.js imports it for the first screen.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module login/loginSetup
  */
-import { AuthProvider } from "../../auth/auth.js";
-import { AppPasswordLogin } from "./appPasswordLogin.js";
-import { LoginMethods } from "./loginMethods.js";
-import { OAuthLogin } from "./oauthLogin.js";
 
 /** Toasts after coming back from the Bluesky (OAuth) sign-in page. */
 export const LOGIN_CANCELLED_MESSAGE = "Login cancelled.";
@@ -25,49 +22,13 @@ export const SESSION_EXPIRED_MESSAGE =
 const ROUTE_HASH_PREFIX = "#/";
 
 /**
- * Create the real OAuth AuthProvider from the app config (?mock mode uses the mock
- * one from stubs/mockOAuth.js instead).
- * @param {import('../config.js').AppConfig} appConfig - the validated frontend config
- * @returns {AuthProvider} - the OAuth client wrapper
+ * The parameters an OAuth sign-in page sends back in the URL fragment: always `state`,
+ * plus `code` on success or `error` on failure. The same rule the OAuth client uses to
+ * recognize its callback (@atproto/oauth-client-browser, readCallbackParams, with its
+ * default "fragment" response mode).
  */
-export const createDefaultAuthProvider = (appConfig) =>
-  new AuthProvider({
-    handleResolver: appConfig.atproto.resolverBases[0],
-    plcDirectoryUrl: appConfig.atproto.plcBase,
-  });
-
-/**
- * Build the app's login methods, in login-dialog tab order (the first is the default):
- * Bluesky OAuth, then app password. Both are offered everywhere; in ?mock mode the
- * OAuth provider is the mock one (stubs/mockOAuth.js) and both use the fake PDS.
- * @param {{appConfig: import('../config.js').AppConfig,
- *   mockSetup: import('../mockMode.js').MockSetup,
- *   createAuthProvider: (appConfig: object) => (AuthProvider|null),
- *   onSessionExpired: () => void}} options - the config, the ?mock overrides, the OAuth
- *   factory (returning null turns OAuth off) and what to do when a session expires
- * @returns {LoginMethods} - the registry of login methods
- */
-export function createLoginMethods({
-  appConfig,
-  mockSetup,
-  createAuthProvider,
-  onSessionExpired,
-}) {
-  const methods = [];
-  const authProviderFactory =
-    mockSetup.createAuthProvider ?? createAuthProvider;
-  const authProvider = authProviderFactory(appConfig);
-  if (authProvider)
-    methods.push(new OAuthLogin({ authProvider, onSessionExpired }));
-  methods.push(
-    new AppPasswordLogin({
-      ...appConfig.atproto,
-      ...mockSetup.atproto,
-      onSessionExpired,
-    }),
-  );
-  return new LoginMethods(methods);
-}
+const OAUTH_STATE_PARAM = "state";
+const OAUTH_RESULT_PARAMS = Object.freeze(["code", "error"]);
 
 /**
  * Tell the user what happened to logins that left the page (e.g. denied consent on the
@@ -101,5 +62,21 @@ export function returnToRoute(
     null,
     "",
     `${location.pathname}${location.search}${returnTo}`,
+  );
+}
+
+/**
+ * Check whether this page load is the return from the Bluesky (OAuth) sign-in page.
+ * Until the login code has read and removed them, the URL fragment then holds the
+ * sign-in result instead of a route, so the router must wait for the login restore.
+ * @param {{hash?: string}} [location] - the page location (injected for tests)
+ * @returns {boolean} - true when the fragment holds an OAuth sign-in result
+ */
+export function isOAuthCallbackUrl(location = globalThis.location) {
+  const fragment = typeof location?.hash === "string" ? location.hash : "";
+  const params = new URLSearchParams(fragment.replace(/^#/, ""));
+  return (
+    params.has(OAUTH_STATE_PARAM) &&
+    OAUTH_RESULT_PARAMS.some((name) => params.has(name))
   );
 }

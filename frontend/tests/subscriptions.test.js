@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import fullFixture from "../../fixtures/event/valid/full.json";
-import { SUBSCRIPTION_NSID } from "../src/lexicon/validateSubscription.js";
+import {
+  SUBSCRIPTION_NSID,
+  validateSubscription,
+} from "../src/lexicon/validateSubscription.js";
 import {
   SUBSCRIPTION_ERROR,
   SubscriptionError,
@@ -77,11 +80,14 @@ function setup({ repo = fakeRepo(), now = BEFORE } = {}) {
 
 describe("indexSubscriptionRecords", () => {
   it("maps each event URI to its subscription record keys", () => {
-    const { recordKeysByEvent, skippedCount } = indexSubscriptionRecords([
-      listed(eventA, "3k1"),
-      listed(eventB, "3k2"),
-      listed(eventA, "3k3"), // duplicate (e.g. two tabs)
-    ]);
+    const { recordKeysByEvent, skippedCount } = indexSubscriptionRecords(
+      [
+        listed(eventA, "3k1"),
+        listed(eventB, "3k2"),
+        listed(eventA, "3k3"), // duplicate (e.g. two tabs)
+      ],
+      validateSubscription,
+    );
     expect([...recordKeysByEvent]).toEqual([
       [eventA.uri, ["3k1", "3k3"]],
       [eventB.uri, ["3k2"]],
@@ -92,13 +98,19 @@ describe("indexSubscriptionRecords", () => {
   it("skips records that break the lexicon or have no record key", () => {
     const notAnEvent = listed(eventA, "3k4");
     notAnEvent.value.subject.uri = "at://did:plc:x/app.bsky.feed.post/1";
-    const { recordKeysByEvent, skippedCount } = indexSubscriptionRecords([
-      notAnEvent,
-      { uri: "garbage", value: listed(eventA, "x").value },
-      { uri: `at://${MY_DID}/${SUBSCRIPTION_NSID}/3k5`, value: { nope: true } },
-      null,
-      listed(eventB, "3k6"),
-    ]);
+    const { recordKeysByEvent, skippedCount } = indexSubscriptionRecords(
+      [
+        notAnEvent,
+        { uri: "garbage", value: listed(eventA, "x").value },
+        {
+          uri: `at://${MY_DID}/${SUBSCRIPTION_NSID}/3k5`,
+          value: { nope: true },
+        },
+        null,
+        listed(eventB, "3k6"),
+      ],
+      validateSubscription,
+    );
     expect([...recordKeysByEvent.keys()]).toEqual([eventB.uri]);
     expect(skippedCount).toBe(4);
   });
@@ -106,7 +118,7 @@ describe("indexSubscriptionRecords", () => {
   it.each([null, undefined, "records", {}])(
     "returns nothing for a non-array (%j)",
     (value) => {
-      expect(indexSubscriptionRecords(value)).toEqual({
+      expect(indexSubscriptionRecords(value, validateSubscription)).toEqual({
         recordKeysByEvent: new Map(),
         skippedCount: 0,
       });
@@ -282,5 +294,62 @@ describe("createSubscriptions", () => {
     await expect(subscriptions.unsubscribe(eventA.uri)).rejects.toMatchObject({
       code: SUBSCRIPTION_ERROR.loginRequired,
     });
+  });
+});
+
+describe("createSubscriptions loads the record check on demand", () => {
+  it("does not load the check while logged out", async () => {
+    const loadValidator = vi.fn(async () => validateSubscription);
+    const subscriptions = createSubscriptions({
+      getRepo: () => null,
+      loadValidator,
+    });
+    await subscriptions.load();
+    expect(loadValidator).not.toHaveBeenCalled();
+    expect(subscriptions.subscribed.size).toBe(0);
+  });
+
+  it("loads it with the listing once logged in", async () => {
+    const loadValidator = vi.fn(async () => validateSubscription);
+    const repo = fakeRepo([listed(eventA, "3k1")]);
+    const subscriptions = createSubscriptions({
+      getRepo: () => repo,
+      loadValidator,
+      now: () => BEFORE,
+    });
+    await subscriptions.load();
+    expect(loadValidator).toHaveBeenCalledOnce();
+    expect(subscriptions.has(eventA.uri)).toBe(true);
+  });
+
+  it("saves one record when Subscribe is clicked twice while the check loads", async () => {
+    let finishLoading;
+    const loadValidator = vi.fn(
+      () => new Promise((resolve) => (finishLoading = resolve)),
+    );
+    const repo = fakeRepo();
+    const subscriptions = createSubscriptions({
+      getRepo: () => repo,
+      loadValidator,
+      now: () => BEFORE,
+    });
+    const firstClick = subscriptions.subscribe(eventA);
+    const secondClick = subscriptions.subscribe(eventA);
+    finishLoading(validateSubscription);
+    await Promise.all([firstClick, secondClick]);
+    expect(repo.createSubscription).toHaveBeenCalledOnce();
+    expect(subscriptions.has(eventA.uri)).toBe(true);
+  });
+
+  it("refuses to subscribe, and saves nothing, when the check cannot load", async () => {
+    const repo = fakeRepo();
+    const subscriptions = createSubscriptions({
+      getRepo: () => repo,
+      loadValidator: () => Promise.reject(new Error("offline")),
+      now: () => BEFORE,
+    });
+    await expect(subscriptions.subscribe(eventA)).rejects.toThrow("offline");
+    expect(repo.createSubscription).not.toHaveBeenCalled();
+    expect(subscriptions.has(eventA.uri)).toBe(false);
   });
 });

@@ -46,7 +46,9 @@ def event_view(event: IndexedEvent, now: datetime) -> dict[str, Any]:
     :param now: the current time, used for the "status" field.
     :returns: The index metadata and record fields merged, plus "status".
     """
-    record = event.record.model_dump(mode="json", by_alias=True)
+    record = event.record.model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
     metadata = event.model_dump(mode="json", by_alias=True, exclude={"record"})
     return {**metadata, **record, "status": event_status(event, now)}
 

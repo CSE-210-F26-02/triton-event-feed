@@ -51,6 +51,9 @@ def calendar(*events: str) -> str:
     )
 
 
+# Every event needs map coordinates (lexicon: location.lat/lng required).
+GEO_LINE = "GEO:32.88;-117.24"
+
 TACO_NIGHT_VEVENT = vevent(
     "UID:taco@example.edu",
     "SUMMARY:Taco Night",
@@ -80,26 +83,36 @@ def test_parse_full_event() -> None:
     assert record.location.name == "Price Center"
     assert (record.location.lat, record.location.lng) == ("32.88", "-117.24")
     assert record.tags == ["food", "free"]
-    assert record.source_url == "https://example.edu/taco"
+    # The page the feed links to is index metadata: the record has no field
+    # for it (lexicons/app/communitymap/event.json).
+    assert event.source_url == "https://example.edu/taco"
     assert record.created_at == FIXED_NOW
 
 
 def test_missing_dtend_and_all_day_and_tz() -> None:
     text = calendar(
-        vevent("UID:a", "SUMMARY:No end", "DTSTART:20261112T180000Z"),
-        vevent("UID:b", "SUMMARY:All day", "DTSTART;VALUE=DATE:20261113"),
+        vevent(
+            "UID:a", "SUMMARY:No end", "DTSTART:20261112T180000Z", GEO_LINE
+        ),
+        vevent(
+            "UID:b",
+            "SUMMARY:All day",
+            "DTSTART;VALUE=DATE:20261113",
+            GEO_LINE,
+        ),
         vevent(
             "UID:c",
             "SUMMARY:Pacific",
             "DTSTART;TZID=America/Los_Angeles:20261112T100000",
             "DURATION:PT30M",
+            GEO_LINE,
         ),
     )
     no_end, all_day, pacific = parse_ics(text, FEED_URL, FIXED_NOW)
     assert no_end.record.ends_at - no_end.record.starts_at == timedelta(
         hours=1
     )
-    assert no_end.record.location.name == "TBA"
+    assert no_end.record.location.name is None  # no LOCATION: no place name
     assert all_day.record.starts_at == utc_datetime(2026, 11, 13)
     assert all_day.record.ends_at == utc_datetime(2026, 11, 14)
     assert pacific.record.starts_at == utc_datetime(2026, 11, 12, 18)
@@ -116,13 +129,31 @@ def test_skips_ended_and_malformed() -> None:
         ),
         vevent("UID:bad", "SUMMARY:Broken", "DTSTART:garbage"),
         vevent("SUMMARY:No uid", "DTSTART:20261112T180000Z"),
-        vevent("UID:noname", "DTSTART:20261112T180000Z"),
+        vevent("UID:noname", "DTSTART:20261112T180000Z", GEO_LINE),
         vevent("UID:nostart", "SUMMARY:x"),
+        vevent("UID:nogeo", "SUMMARY:No map pin", "DTSTART:20261112T180000Z"),
         TACO_NIGHT_VEVENT,
     )
     assert [
         event.record.name for event in parse_ics(text, FEED_URL, FIXED_NOW)
     ] == ["Taco Night"]
+
+
+def test_long_text_and_tags_are_shortened_to_fit_the_lexicon() -> None:
+    long_name = "🌮" * 150  # 150 visible characters, the limit is 100
+    categories = ",".join(f"Tag{number}" for number in range(15))
+    text = calendar(
+        vevent(
+            "UID:long",
+            f"SUMMARY:{long_name}",
+            "DTSTART:20261112T180000Z",
+            GEO_LINE,
+            f"CATEGORIES:{categories},{'x' * 40}",
+        )
+    )
+    (event,) = parse_ics(text, FEED_URL, FIXED_NOW)
+    assert event.record.name == "🌮" * 100
+    assert len(event.record.tags) == 10
 
 
 def test_not_a_calendar_raises() -> None:

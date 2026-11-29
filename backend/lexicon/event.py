@@ -13,6 +13,11 @@ This module reads its size limits from the lexicon file, so the numbers here
 can never go out of date. The reasoning is in
 docs/projects/triton-event-feed/ADR/Event-Lexicon.md.
 
+Every event the backend indexes passes through parse_event here: records
+from Jetstream (ingest/processor.py), events imported from iCal feeds
+(ingest/ical.py) and the sample data (seed.py). It checks the lexicon's
+rules, then returns the typed models.EventRecord.
+
 The frontend has its own validator (frontend/src/lexicon/validateEvent.js).
 Both are tested against the same example records in fixtures/event/, which
 keeps them in agreement.
@@ -34,8 +39,9 @@ from pathlib import Path
 from typing import Any
 
 import regex
+from pydantic import ValidationError
 
-EVENT_NSID = "app.communitymap.event"
+from models import EVENT_NSID, EventRecord
 
 # backend/lexicon/event.py -> parents[2] is the repo root. Resolving from this
 # file (not the current folder) means it works no matter where Python runs.
@@ -59,6 +65,32 @@ EVENT_PROPS: dict[str, dict] = _RECORD["properties"]
 LOCATION_PROPS: dict[str, dict] = _LOCATION["properties"]
 EVENT_REQUIRED: list[str] = _RECORD["required"]
 LOCATION_REQUIRED: list[str] = _LOCATION["required"]
+
+# Limits that code outside this module needs (e.g. to shorten text imported
+# from calendar feeds so it fits), read from the lexicon like the others.
+MAX_NAME_GRAPHEMES: int = EVENT_PROPS["name"]["maxGraphemes"]
+MAX_DESCRIPTION_GRAPHEMES: int = EVENT_PROPS["description"]["maxGraphemes"]
+MAX_LOCATION_NAME_GRAPHEMES: int = LOCATION_PROPS["name"]["maxGraphemes"]
+MAX_TAGS: int = EVENT_PROPS["tags"]["maxLength"]
+MAX_TAG_GRAPHEMES: int = EVENT_PROPS["tags"]["items"]["maxGraphemes"]
+
+
+class InvalidEventRecord(ValueError):
+    """
+    An event record that breaks the lexicon.
+
+    :ivar problems: one readable message per broken rule.
+    """
+
+    def __init__(self, problems: list[str]) -> None:
+        """
+        Create the error.
+
+        :param problems: one readable message per broken rule.
+        """
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
 
 # The datetime format every AT Protocol record uses:
 # "2026-12-01T18:00:00.000Z" or "...-08:00".
@@ -87,6 +119,20 @@ def count_graphemes(text: str) -> int:
     :returns: the number of visible characters.
     """
     return len(regex.findall(r"\X", text))
+
+
+def truncate_text(text: str, max_graphemes: int) -> str:
+    """
+    Shorten text to at most max_graphemes visible characters.
+
+    Cuts between characters as a person sees them, so an emoji or accented
+    letter is never split.
+
+    :param text: the text to shorten.
+    :param max_graphemes: the most visible characters to keep.
+    :returns: the text, shortened when needed.
+    """
+    return "".join(regex.findall(r"\X", text)[:max_graphemes])
 
 
 def _check_string(value: Any, field: str, rules: dict) -> list[str]:
@@ -305,3 +351,20 @@ def validate_event(record: Any) -> list[str]:
         errors.append("endsAt must be after startsAt")
 
     return errors
+
+
+def parse_event(record: Any) -> EventRecord:
+    """
+    Check an event record against the lexicon and return its typed model.
+
+    :param record: the record's JSON (untrusted), e.g. from a host's PDS.
+    :returns: the record as an EventRecord.
+    :raises InvalidEventRecord: listing every broken rule.
+    """
+    problems = validate_event(record)
+    if problems:
+        raise InvalidEventRecord(problems)
+    try:
+        return EventRecord.model_validate(record)
+    except ValidationError as error:  # a shape validate_event let through
+        raise InvalidEventRecord([str(error)]) from error

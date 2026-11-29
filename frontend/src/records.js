@@ -1,17 +1,30 @@
 /**
- * Building and validating the records this app saves, shared by both writers.
+ * Building the records this app saves.
  *
  * A "record" is one JSON document saved in a user's AT Protocol account (an event, a
- * listener, ...). Each record type has a schema, its "lexicon", in lexicons/*.json; the
- * functions here mirror those schemas. Terms:
+ * listener, ...). Each record type has a schema, its "lexicon", in lexicons/. Event
+ * records follow lexicons/app/communitymap/event.json (see
+ * docs/projects/triton-event-feed/ADR/Event-Lexicon.md): every event needs map
+ * coordinates, and its group is a link (strongRef) to a group record. Checking an event
+ * record before it is saved is in eventRecordValidation.js, which only the compose form
+ * loads, so this module (used by the router and the list) stays small. Terms:
  * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module records
  */
+import { EVENT_NSID } from "./lexicon/eventSchema.js";
 
-export const EVENT_NSID = "app.communitymap.event";
+export { EVENT_NSID };
 export const LISTENER_NSID = "app.communitymap.listener";
 
-const bytes = (text) => new TextEncoder().encode(text).length; // lexicon maxLength = UTF-8 bytes
+/** Longest listener hashtag, in UTF-8 bytes (lexicons/app.communitymap.listener.json). */
+const MAX_HASHTAG_BYTES = 64;
+
+/**
+ * Length of text in UTF-8 bytes, which is what a lexicon's maxLength measures.
+ * @param {string} text - the text to measure
+ * @returns {number} - its size in bytes
+ */
+const utf8Bytes = (text) => new TextEncoder().encode(text).length;
 
 /**
  * Normalize a comma-separated tag string (strip "#", lowercase, dedupe), like the backend.
@@ -31,23 +44,46 @@ export function parseTags(input) {
 }
 
 /**
- * Build an app.communitymap.event record from form-ish input. Optional empty fields are
- * omitted; lat/lng become strings; `createdAt` defaults to now.
- * @param {{name: string, description?: string, startsAt: string, endsAt: string,
- *   locationName: string, address?: string, lat?: string|number, lng?: string|number,
- *   tags?: string|string[], group?: string, sourceUrl?: string, createdAt?: string}} input
- * @returns {object}
+ * Text with surrounding spaces removed ("" for a missing value).
+ * @param {unknown} value - a form value
+ * @returns {string} - the trimmed text
  */
-export function buildEventRecord(input) {
-  const toTrimmedString = (value) =>
-    value == null ? "" : String(value).trim();
-  const location = { name: toTrimmedString(input.locationName) };
+const toTrimmedString = (value) => (value == null ? "" : String(value).trim());
+
+/**
+ * Build the record's location: map coordinates (decimal strings), plus the place name
+ * and address when given. Coordinates the user left out stay out, so the validator
+ * reports them as missing.
+ * @param {{locationName?: string, address?: string, lat?: string|number,
+ *   lng?: string|number}} input - form-ish input
+ * @returns {{lat?: string, lng?: string, name?: string, address?: string}} - location
+ */
+function buildLocation(input) {
+  const location = {};
+  for (const coordinate of ["lat", "lng"]) {
+    const text = toTrimmedString(input[coordinate]);
+    if (text !== "") location[coordinate] = String(Number(text));
+  }
+  if (toTrimmedString(input.locationName))
+    location.name = toTrimmedString(input.locationName);
   if (toTrimmedString(input.address))
     location.address = toTrimmedString(input.address);
-  if (toTrimmedString(input.lat) !== "" && toTrimmedString(input.lng) !== "") {
-    location.lat = String(Number(toTrimmedString(input.lat)));
-    location.lng = String(Number(toTrimmedString(input.lng)));
-  }
+  return location;
+}
+
+/**
+ * Build an app.communitymap.event record from form-ish input. Optional empty fields are
+ * omitted; lat/lng become strings; `createdAt` defaults to now. `group` is kept as given:
+ * it is a link (strongRef) to a group record, which the form cannot create yet (#17), so
+ * only an edited event passes its existing group through.
+ * @param {{name: string, description?: string, startsAt: string, endsAt: string,
+ *   locationName?: string, address?: string, lat?: string|number, lng?: string|number,
+ *   tags?: string|string[], group?: {uri: string, cid: string}|null,
+ *   createdAt?: string}} input - form-ish input
+ * @returns {object} - an app.communitymap.event record
+ */
+export function buildEventRecord(input) {
+  const location = buildLocation(input);
   const record = {
     $type: EVENT_NSID,
     name: toTrimmedString(input.name),
@@ -60,9 +96,8 @@ export function buildEventRecord(input) {
     record.description = toTrimmedString(input.description);
   const tags = parseTags(input.tags || []);
   if (tags.length) record.tags = tags;
-  if (toTrimmedString(input.group)) record.group = toTrimmedString(input.group);
-  if (toTrimmedString(input.sourceUrl))
-    record.sourceUrl = toTrimmedString(input.sourceUrl);
+  if (input.group?.uri && input.group?.cid)
+    record.group = { uri: input.group.uri, cid: input.group.cid };
   return record;
 }
 
@@ -81,60 +116,6 @@ export function buildListenerRecord(subject, hashtag) {
   };
 }
 
-const isDate = (value) =>
-  typeof value === "string" && value !== "" && !Number.isNaN(Date.parse(value));
-
-/**
- * Validate an event record against its schema (lexicon). Returns field → message (empty = valid).
- * Field keys: name, description, startsAt, endsAt, locationName, address, coords, tags, group.
- * @param {object} record event record
- * @returns {Record<string, string>}
- */
-export function validateEventRecord(record) {
-  const errors = {};
-  if (!record.name) errors.name = "Name is required.";
-  else if (bytes(record.name) > 200)
-    errors.name = "Name is too long (max 200).";
-  if (record.description && bytes(record.description) > 3000)
-    errors.description = "Description is too long (max 3000).";
-  if (!isDate(record.startsAt)) errors.startsAt = "Start time is required.";
-  if (!isDate(record.endsAt)) errors.endsAt = "End time is required.";
-  else if (
-    isDate(record.startsAt) &&
-    Date.parse(record.endsAt) < Date.parse(record.startsAt)
-  ) {
-    errors.endsAt = "End must be at or after start.";
-  }
-  const eventLocation = record.location || {};
-  if (!eventLocation.name) errors.locationName = "Location name is required.";
-  else if (bytes(eventLocation.name) > 200)
-    errors.locationName = "Location name is too long (max 200).";
-  if (eventLocation.address && bytes(eventLocation.address) > 300)
-    errors.address = "Address is too long (max 300).";
-  const coordinatesError = validateCoords(eventLocation.lat, eventLocation.lng);
-  if (coordinatesError) errors.coords = coordinatesError;
-  const tags = record.tags || [];
-  if (tags.length > 10) errors.tags = "At most 10 tags.";
-  else if (tags.some((tag) => bytes(tag) > 32))
-    errors.tags = "Each tag must be 32 characters or fewer.";
-  if (record.group && bytes(record.group) > 100)
-    errors.group = "Group is too long (max 100).";
-  return errors;
-}
-
-function validateCoords(lat, lng) {
-  if (lat == null && lng == null) return null;
-  if (lat == null || lng == null)
-    return "Enter both latitude and longitude, or neither.";
-  const latitude = Number(lat);
-  const longitude = Number(lng);
-  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90)
-    return "Latitude must be between -90 and 90.";
-  if (!Number.isFinite(longitude) || Math.abs(longitude) > 180)
-    return "Longitude must be between -180 and 180.";
-  return null;
-}
-
 /**
  * Validate a hashtag for a listener record ("" means none, which is valid).
  * @param {string} tag
@@ -145,7 +126,8 @@ export function validateHashtag(tag) {
     .trim()
     .replace(/^#+/, "");
   if (!normalizedTag) return null;
-  if (bytes(normalizedTag) > 64) return "Hashtag is too long (max 64).";
+  if (utf8Bytes(normalizedTag) > MAX_HASHTAG_BYTES)
+    return `Hashtag is too long (max ${MAX_HASHTAG_BYTES}).`;
   if (/\s/.test(normalizedTag)) return "Hashtag cannot contain spaces.";
   return null;
 }

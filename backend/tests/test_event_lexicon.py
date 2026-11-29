@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from lexicon import validate_event
+from lexicon import InvalidEventRecord, parse_event, validate_event
 from lexicon.event import LEXICON_PATH, count_graphemes
+from models import EventRecord
 
 # backend/tests/test_event_lexicon.py -> parents[2] is the repo root.
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "event"
@@ -83,3 +84,20 @@ def test_group_error_messages_name_the_strongref_fields():
         'group.uri must be a string starting with "at://"',
         "group.cid must be a non-empty string",
     ]
+
+
+@pytest.mark.parametrize("fixture", VALID)
+def test_parse_event_returns_the_typed_record(fixture):
+    record = parse_event(fixture["record"])
+    assert isinstance(record, EventRecord)
+    assert record.name == fixture["record"]["name"]
+
+
+@pytest.mark.parametrize("fixture", INVALID)
+def test_parse_event_refuses_what_the_lexicon_refuses(fixture):
+    with pytest.raises(InvalidEventRecord) as refusal:
+        parse_event(fixture["record"])
+    assert any(
+        fixture["expectedErrorContains"] in problem
+        for problem in refusal.value.problems
+    )

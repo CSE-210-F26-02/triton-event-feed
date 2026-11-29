@@ -9,11 +9,11 @@ import {
   UNTITLED_EVENT_NAME,
   describeGroup,
   extractEventRecord,
-  findLexiconIssues,
   isEventUri,
   isPlainObject,
   toDisplayEvent,
 } from "../src/lexicon/eventView.js";
+import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
 import { EVENT_NSID } from "../src/lexicon/validateEvent.js";
 import { lexiconEventView, sampleEvent } from "./helpers.js";
 
@@ -136,11 +136,8 @@ describe("eventView.describeGroup", () => {
     });
   });
 
-  it("shows legacy plain-string groups as-is (trimmed)", () => {
-    expect(describeGroup("  Triton Eats ")).toEqual({
-      label: "Triton Eats",
-      uri: null,
-    });
+  it("ignores plain-string groups, which the lexicon does not allow", () => {
+    expect(describeGroup("  Triton Eats ")).toBeNull();
   });
 
   it.each([
@@ -158,8 +155,10 @@ describe("eventView.describeGroup", () => {
 });
 
 describe("eventView.toDisplayEvent", () => {
-  it("passes a valid lexicon event through with no issues", () => {
+  it("passes a valid lexicon event through, without running the lexicon check", () => {
     const view = toDisplayEvent(lexiconEventView(fullFixture.record));
+    // The check is on demand (eventIssues.js), so it is not part of the display event.
+    expect(view).not.toHaveProperty("issues");
     expect(view).toMatchObject({
       uri: "at://did:plc:host/app.communitymap.event/3lexicon",
       name: "Triton Hackathon Kickoff",
@@ -174,7 +173,6 @@ describe("eventView.toDisplayEvent", () => {
       tags: ["hackathon", "cse", "free-food"],
       group: { label: "3lbxq7k2mzs2a", uri: GROUP_URI },
       authorHandle: "host.test",
-      issues: [],
     });
   });
 
@@ -197,8 +195,8 @@ describe("eventView.toDisplayEvent", () => {
     expect(view.tags).toEqual(["음식", "café", "🎉"]);
   });
 
-  it("never throws on a badly broken record, and lists its issues", () => {
-    const view = toDisplayEvent({
+  it("never throws on a badly broken record, and the check lists its issues", () => {
+    const brokenRecord = {
       name: { text: "not a string" },
       description: 42,
       startsAt: "not a date",
@@ -209,7 +207,8 @@ describe("eventView.toDisplayEvent", () => {
       authorHandle: 7,
       sourceUrl: { href: "https://x.test" },
       updates: "none",
-    });
+    };
+    const view = toDisplayEvent(brokenRecord);
     expect(view).toMatchObject({
       uri: null,
       name: UNTITLED_EVENT_NAME,
@@ -223,7 +222,7 @@ describe("eventView.toDisplayEvent", () => {
       sourceUrl: null,
       updates: [],
     });
-    expect(view.issues.length).toBeGreaterThan(0);
+    expect(findLexiconIssues(brokenRecord).length).toBeGreaterThan(0);
   });
 
   it("uses the untitled fallback for blank names", () => {
@@ -259,7 +258,7 @@ describe("eventView.toDisplayEvent", () => {
       const view = toDisplayEvent(value);
       expect(view.name).toBe(UNTITLED_EVENT_NAME);
       expect(view.tags).toEqual([]);
-      expect(view.issues).toEqual([
+      expect(findLexiconIssues(value)).toEqual([
         { path: "", message: "Event must be an object" },
       ]);
     },

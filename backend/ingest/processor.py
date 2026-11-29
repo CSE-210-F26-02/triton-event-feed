@@ -39,13 +39,13 @@ from pydantic import ValidationError
 from ingest.commit import Commit, parse_commit
 from ingest.hashtags import extract_hashtags
 from ingest.indexing import index_event
+from lexicon.event import InvalidEventRecord, parse_event
 from lexicon.subscription import validate_subscription
 from models import (
     EVENT_NSID,
     LISTENER_NSID,
     POST_NSID,
     SUBSCRIPTION_NSID,
-    EventRecord,
     EventUpdate,
     IndexedEvent,
     Listener,
@@ -147,12 +147,12 @@ class CommitProcessor:
             await self._delete_event(commit.uri)
             return
         try:
-            record = EventRecord.model_validate(commit.record or {})
-        except ValidationError as error:
+            record = parse_event(commit.record or {})
+        except InvalidEventRecord as error:
             logger.info(
                 "skipping invalid event %s: %s",
                 commit.uri,
-                error.errors()[:_MAX_LOGGED_ERRORS],
+                error.problems[:_MAX_LOGGED_ERRORS],
             )
             return
         existing = self.store.get_event(commit.uri)

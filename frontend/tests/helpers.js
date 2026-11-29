@@ -71,7 +71,10 @@ export function sampleEvent(over = {}) {
       lng: "-117.2362",
     },
     tags: ["food", "free"],
-    group: "Triton Eats",
+    group: {
+      uri: "at://did:plc:abc/app.communitymap.group/triton-eats",
+      cid: "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy",
+    },
     sourceUrl: null,
     indexedAt: "2026-11-10T00:00:00Z",
     updatedAt: "2026-11-10T00:00:00Z",
