@@ -22,13 +22,14 @@ export default defineConfig({
     baseURL: APP_ORIGIN,
     serviceWorkers: "block", // the offline story opts back in
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     {
       name: "mobile",
       use: { ...devices["Pixel 7"] },
-      testMatch: /create-event|discover|mobile/,
+      testMatch: /smoke|create-event|discover|mobile/,
     },
   ],
   webServer: {
