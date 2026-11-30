@@ -308,7 +308,9 @@ describe("compose submit", () => {
     await flush();
     expect(writer.createEvent.mock.calls[0][0]).toMatchObject({
       name: "Study jam",
-      startsAt: new Date(Math.floor(futureStart / 60_000) * 60_000).toISOString(),
+      startsAt: new Date(
+        Math.floor(futureStart / 60_000) * 60_000,
+      ).toISOString(),
       location: { name: "Geisel" },
     });
     expect(writer.createListener).toHaveBeenCalledWith(
