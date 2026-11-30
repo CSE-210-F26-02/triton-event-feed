@@ -12,16 +12,23 @@ export async function openFeed(page) {
 /** ISO string `hours` from now. */
 export const inHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
-/** datetime-local value (local time, minutes precision) `hours` from now. */
+const pacificClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/** datetime-local value in the form's default Pacific time, `hours` from now. */
 export function localInput(hours) {
-  const d = new Date(Date.now() + hours * 3_600_000);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    pacificClock.formatToParts(Date.now() + hours * ONE_HOUR_MS).map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}T${hour}:${minute}`;
 }
 
-/** Fill and submit the "New event" dialog in demo mode. */
+/** Fill and submit the "Create event" dialog in demo mode. */
 export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
-  await page.getByRole('button', { name: 'New event' }).click();
+  await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));

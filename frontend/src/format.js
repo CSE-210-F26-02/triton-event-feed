@@ -1,8 +1,8 @@
 /**
- * Display formatting shared by views (dates in the user's local time zone).
+ * Display formatting shared by views (Pacific Time by default).
  * @module format
  */
-import { coordsOf, dayKey } from "./filters.js";
+import { coordsOf, EVENT_DISPLAY_TIME_ZONE } from "./filters.js";
 
 /**
  * Format a start–end window, e.g. "3:00 PM – 5:00 PM" or with dates when multi-day.
@@ -11,7 +11,11 @@ import { coordsOf, dayKey } from "./filters.js";
  * @param {{locale?: string, timeZone?: string}} [opts]
  * @returns {string}
  */
-export function formatTimeWindow(startsAt, endsAt, { locale, timeZone } = {}) {
+export function formatTimeWindow(
+  startsAt,
+  endsAt,
+  { locale, timeZone = EVENT_DISPLAY_TIME_ZONE } = {},
+) {
   const s = new Date(startsAt);
   const e = new Date(endsAt);
   const time = new Intl.DateTimeFormat(locale, {
@@ -27,9 +31,7 @@ export function formatTimeWindow(startsAt, endsAt, { locale, timeZone } = {}) {
     minute: "2-digit",
     timeZone,
   });
-  const sameDay = timeZone
-    ? sameDayInZone(s, e, timeZone)
-    : dayKey(s) === dayKey(e);
+  const sameDay = sameDayInZone(s, e, timeZone);
   return sameDay
     ? `${time.format(s)} – ${time.format(e)}`
     : `${full.format(s)} – ${full.format(e)}`;
@@ -50,7 +52,10 @@ function sameDayInZone(a, b, timeZone) {
  * @param {string} iso @param {{locale?: string, timeZone?: string}} [opts]
  * @returns {string}
  */
-export function formatDateTime(iso, { locale, timeZone } = {}) {
+export function formatDateTime(
+  iso,
+  { locale, timeZone = EVENT_DISPLAY_TIME_ZONE } = {},
+) {
   return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",

@@ -280,7 +280,7 @@ export async function start({
             class: "btn btn--primary",
             onclick: () => compose.open(),
           },
-          "New event",
+          "Create event",
         ),
       );
     root.replaceChildren(...items);

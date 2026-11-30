@@ -358,6 +358,19 @@ textarea {
   display: grid;
   gap: 0.75rem;
 }
+.compose .field-row,
+.compose .field,
+.compose input,
+.compose select,
+.compose textarea {
+  min-width: 0;
+}
+.compose input[type="datetime-local"] {
+  max-width: 100%;
+}
+.compose .field-row {
+  align-items: start;
+}
 .field {
   display: grid;
   gap: 0.25rem;

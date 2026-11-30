@@ -37,7 +37,7 @@ function routes(url) {
 describe("app (smoke)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("boots in demo mode and renders events, tags and the New event button", async () => {
+  it("boots in demo mode and renders events, tags and the Create event button", async () => {
     document.documentElement.innerHTML = html.replace(
       /<script[^>]*><\/script>/,
       "",
@@ -57,7 +57,7 @@ describe("app (smoke)", () => {
       "Demo mode",
     );
     expect(document.querySelector("#account").textContent).toContain(
-      "New event",
+      "Create event",
     );
     // Location is never sent to the backend.
     expect(f.mock.calls.every(([u]) => !/lat|lng|near/i.test(u))).toBe(true);

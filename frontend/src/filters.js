@@ -122,6 +122,24 @@ export function dayKey(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export const EVENT_DISPLAY_TIME_ZONE = "America/Los_Angeles";
+const eventDayFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EVENT_DISPLAY_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Pacific calendar date for an event timestamp, as YYYY-MM-DD. */
+export function eventDayKey(instant) {
+  const { year, month, day } = Object.fromEntries(
+    eventDayFormatter
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}`;
+}
+
 /**
  * Human label for a day relative to `now`: Today, Tomorrow, weekday (within a week), or date.
  * @param {Date} day
@@ -130,38 +148,46 @@ export function dayKey(d) {
  * @returns {string}
  */
 export function dayLabel(day, now, locale) {
-  const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diff = Math.round((startOf(day) - startOf(now)) / 86400000);
-  if (diff <= 0) return "Today";
-  if (diff === 1) return "Tomorrow";
-  if (diff < 7)
-    return new Intl.DateTimeFormat(locale, { weekday: "long" }).format(day);
+  const dayDifference =
+    (Date.parse(eventDayKey(day)) - Date.parse(eventDayKey(now))) / 86400000;
+  if (dayDifference <= 0) return "Today";
+  if (dayDifference === 1) return "Tomorrow";
+  if (dayDifference < 7)
+    return new Intl.DateTimeFormat(locale, {
+      weekday: "long",
+      timeZone: EVENT_DISPLAY_TIME_ZONE,
+    }).format(day);
   return new Intl.DateTimeFormat(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: EVENT_DISPLAY_TIME_ZONE,
   }).format(day);
 }
 
 /**
- * Group events by local day. Events already in progress are grouped under today.
+ * Group events by Pacific day. Events already in progress are grouped under today.
  * Groups are chronological; order within a group is preserved (e.g. distance order).
  * @param {object[]} events
- * @param {{now?: Date, locale?: string}} [opts]
+ * @param {{now?: Date, locale?: string}} [options]
  * @returns {{key: string, label: string, events: object[]}[]}
  */
 export function groupByDay(events, { now = new Date(), locale } = {}) {
   const groups = new Map();
-  for (const ev of events) {
-    const start = new Date(ev.startsAt);
+  for (const event of events) {
+    const start = new Date(event.startsAt);
     const day = start < now ? now : start;
-    const key = dayKey(day);
+    const key = eventDayKey(day);
     if (!groups.has(key))
       groups.set(key, { key, label: dayLabel(day, now, locale), events: [] });
-    groups.get(key).events.push(ev);
+    groups.get(key).events.push(event);
   }
-  return [...groups.values()].sort((a, b) =>
-    a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
+  return [...groups.values()].sort((firstGroup, secondGroup) =>
+    firstGroup.key < secondGroup.key
+      ? -1
+      : firstGroup.key > secondGroup.key
+        ? 1
+        : 0,
   );
 }
 

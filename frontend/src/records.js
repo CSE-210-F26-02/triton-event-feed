@@ -8,6 +8,28 @@ export const LISTENER_NSID = "app.communitymap.listener";
 
 const bytes = (s) => new TextEncoder().encode(s).length; // lexicon maxLength = UTF-8 bytes
 
+// Keep these form limits aligned with lexicons/app/communitymap/event.json.
+export const EVENT_TEXT_LIMITS = Object.freeze({
+  name: Object.freeze({ maxLength: 1000, maxGraphemes: 100 }),
+  description: Object.freeze({ maxLength: 30000, maxGraphemes: 3000 }),
+});
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function countCharacters(text) {
+  let count = 0;
+  for (const segment of segmenter.segment(text)) {
+    if (segment.segment) count++;
+  }
+  return count;
+}
+
+function textLengthError(text, { maxLength, maxGraphemes }, label) {
+  if (text && countCharacters(text) > maxGraphemes)
+    return `${label} must be ${maxGraphemes} characters or fewer.`;
+  if (text && bytes(text) > maxLength)
+    return `${label} must be ${maxLength} bytes or fewer.`;
+}
+
 /**
  * Normalize a comma-separated tag string (strip "#", lowercase, dedupe), like the backend.
  * @param {string|string[]} input
@@ -81,17 +103,23 @@ const isDate = (s) =>
  */
 export function validateEventRecord(r) {
   const e = {};
-  if (!r.name) e.name = "Name is required.";
-  else if (bytes(r.name) > 200) e.name = "Name is too long (max 200).";
-  if (r.description && bytes(r.description) > 3000)
-    e.description = "Description is too long (max 3000).";
+  const titleError = r.name
+    ? textLengthError(r.name, EVENT_TEXT_LIMITS.name, "Title")
+    : "Title is required.";
+  const descriptionError = textLengthError(
+    r.description,
+    EVENT_TEXT_LIMITS.description,
+    "Description",
+  );
+  if (titleError) e.name = titleError;
+  if (descriptionError) e.description = descriptionError;
   if (!isDate(r.startsAt)) e.startsAt = "Start time is required.";
   if (!isDate(r.endsAt)) e.endsAt = "End time is required.";
   else if (
     isDate(r.startsAt) &&
-    Date.parse(r.endsAt) < Date.parse(r.startsAt)
+    Date.parse(r.endsAt) <= Date.parse(r.startsAt)
   ) {
-    e.endsAt = "End must be at or after start.";
+    e.endsAt = "End must be after start.";
   }
   const loc = r.location || {};
   if (!loc.name) e.locationName = "Location name is required.";
