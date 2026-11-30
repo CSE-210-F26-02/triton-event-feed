@@ -65,6 +65,10 @@ const TIME_FIELDS = Object.freeze(["startsAt", "endsAt"]);
  */
 const HASHTAG_INPUT_MAX_LENGTH = LISTENER_LIMITS.hashtagMaxBytes;
 
+/** Help shown under the latitude / longitude pair, and the id linking it to both. */
+const COORDINATES_HINT = "Needed for the map. “Use my location” fills it in.";
+const COORDINATES_HINT_ID = "c-coordinates-hint";
+
 /** Id of the delete confirmation's question (labels its alertdialog). */
 const COMPOSE_DELETE_TITLE_ID = "compose-delete-title";
 
@@ -384,7 +388,7 @@ function buildLocationFields(event) {
         value: eventLocation.address ?? "",
       }),
     ),
-    buildCoordinateFieldsRow(eventLocation),
+    ...buildCoordinateFields(eventLocation),
     createElementTree(
       "button",
       { type: "button", class: "btn", dataset: { action: "locate" } },
@@ -394,29 +398,38 @@ function buildLocationFields(event) {
 }
 
 /**
- * The latitude / longitude pair. Every event needs a map position
- * (lexicons/app/communitymap/event.json).
+ * The latitude / longitude pair, and one hint below the pair for both. Every event
+ * needs a map position (lexicons/app/communitymap/event.json). The hint is shared, not
+ * inside the Latitude field, so it does not push that input below the Longitude one.
  * @param {{lat?: string, lng?: string}} eventLocation - the edited event's location
- * @returns {HTMLElement} - the row holding both fields
+ * @returns {HTMLElement[]} - the row holding both fields, then the shared hint
  */
-function buildCoordinateFieldsRow(eventLocation) {
+function buildCoordinateFields(eventLocation) {
   const coordinateInput = (value) =>
     createElementTree("input", {
       inputmode: "decimal",
       "aria-required": "true",
       value: value ?? "",
     });
-  return createElementTree(
+  const latitudeInput = coordinateInput(eventLocation.lat);
+  const longitudeInput = coordinateInput(eventLocation.lng);
+  const row = createElementTree(
     "div",
     { class: "field-row" },
-    field(
-      "lat",
-      "Latitude",
-      coordinateInput(eventLocation.lat),
-      "Needed for the map. “Use my location” fills it in.",
-    ),
-    field("lng", "Longitude", coordinateInput(eventLocation.lng)),
+    field("lat", "Latitude", latitudeInput),
+    field("lng", "Longitude", longitudeInput),
   );
+  for (const coordinateInputElement of [latitudeInput, longitudeInput])
+    coordinateInputElement.setAttribute(
+      "aria-describedby",
+      `${COORDINATES_HINT_ID} ${coordinateInputElement.getAttribute("aria-describedby")}`,
+    );
+  const hint = createElementTree(
+    "p",
+    { class: "hint", id: COORDINATES_HINT_ID },
+    COORDINATES_HINT,
+  );
+  return [row, hint];
 }
 
 /**

@@ -333,6 +333,23 @@ describe("compose validation", () => {
     expect(form.elements.group).toBeUndefined(); // no group field until #17
   });
 
+  it("puts the map-position hint under both coordinate boxes, so they line up", () => {
+    const form = buildForm(null);
+    const latitudeField = form.elements.lat.closest(".field");
+    const longitudeField = form.elements.lng.closest(".field");
+    // Neither field has a hint of its own above its input.
+    expect(latitudeField.querySelector(".hint")).toBeNull();
+    expect(longitudeField.querySelector(".hint")).toBeNull();
+    const hint = form.querySelector("#c-coordinates-hint");
+    expect(hint.textContent).toMatch(/Needed for the map/);
+    expect(hint.previousElementSibling).toBe(latitudeField.parentElement);
+    // Screen readers still hear the hint on both inputs, before their error.
+    for (const coordinateInput of [form.elements.lat, form.elements.lng])
+      expect(coordinateInput.getAttribute("aria-describedby")).toBe(
+        `c-coordinates-hint c-${coordinateInput.name}-err`,
+      );
+  });
+
   it("turns autofill off on every field (they describe the event, not the user)", () => {
     for (const event of [null, sampleEvent()]) {
       const fields = [...buildForm(event).querySelectorAll("input, textarea")];
