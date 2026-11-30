@@ -9,6 +9,7 @@ import {
   validateEventRecord,
   validateHashtag,
 } from "../records.js";
+import { createLocationPicker } from "./locationPicker.js";
 
 /**
  * ISO timestamp → value for <input type="datetime-local"> in local time.
@@ -33,7 +34,8 @@ export function localInputToIso(value) {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString();
 }
 
-const FIELDS = [
+/** Form values read by readForm (lat/lng are the picker's hidden inputs). */
+const VALUE_FIELDS = [
   "name",
   "description",
   "startsAt",
@@ -47,6 +49,26 @@ const FIELDS = [
   "hashtag",
 ];
 
+/** Error keys in on-screen order ("location" is the picker). */
+const ERROR_FIELDS = [
+  "name",
+  "description",
+  "startsAt",
+  "endsAt",
+  "location",
+  "locationName",
+  "address",
+  "tags",
+  "group",
+  "hashtag",
+];
+
+/** Used when the host leaves both the location name and the address empty. */
+export const DEFAULT_LOCATION_NAME = "Pinned location";
+
+/** @type {WeakMap<HTMLFormElement, ReturnType<typeof createLocationPicker>>} */
+const pickers = new WeakMap();
+
 /**
  * Read raw values from the compose form.
  * @param {HTMLFormElement} form
@@ -54,34 +76,37 @@ const FIELDS = [
  */
 export function readForm(form) {
   return Object.fromEntries(
-    FIELDS.map((f) => [f, form.elements[f]?.value ?? ""]),
+    VALUE_FIELDS.map((f) => [f, form.elements[f]?.value ?? ""]),
   );
 }
 
 /**
  * Turn form values into a record and validate it.
- * Error keys are form field names (coords errors are reported on "lat").
+ * Error keys are form field names; anything wrong with the map point is reported on
+ * "location". A location is required; its name is optional (falls back to the address,
+ * then DEFAULT_LOCATION_NAME, because this lexicon version still requires a name).
  * @param {Record<string, string>} values
  * @param {{createdAt?: string, sourceUrl?: string}} [base] preserved fields when editing
  * @returns {{record: object, errors: Record<string, string>}}
  */
 export function validateForm(values, base = {}) {
+  const locationName =
+    values.locationName?.trim() ||
+    values.address?.trim() ||
+    DEFAULT_LOCATION_NAME;
   const record = buildEventRecord({
     ...values,
+    locationName,
     startsAt: localInputToIso(values.startsAt),
     endsAt: localInputToIso(values.endsAt),
     createdAt: base.createdAt,
     sourceUrl: base.sourceUrl,
   });
   const errors = validateEventRecord(record);
-  const partialCoords =
-    Boolean(values.lat?.trim()) !== Boolean(values.lng?.trim());
-  if (partialCoords)
-    errors.coords = "Enter both latitude and longitude, or neither.";
-  if (errors.coords) {
-    errors.lat = errors.coords;
-    delete errors.coords;
-  }
+  const hasCoords = Boolean(values.lat?.trim()) && Boolean(values.lng?.trim());
+  if (!hasCoords) errors.location = "Location is required.";
+  else if (errors.coords) errors.location = errors.coords;
+  delete errors.coords;
   const tagErr = validateHashtag(values.hashtag);
   if (tagErr) errors.hashtag = tagErr;
   return { record, errors };
@@ -106,8 +131,12 @@ function field(name, label, input, hint) {
  * @param {Record<string, string>} errors
  */
 export function showErrors(form, errors) {
-  for (const f of FIELDS) {
-    const input = form.elements[f];
+  const inputFor = (f) =>
+    f === "location"
+      ? form.querySelector("#c-location-search")
+      : form.elements[f];
+  for (const f of ERROR_FIELDS) {
+    const input = inputFor(f);
     const err = form.querySelector(`#c-${f}-err`);
     if (!input || !err) continue;
     const msg = errors[f] || "";
@@ -116,19 +145,40 @@ export function showErrors(form, errors) {
     const hint = form.querySelector(`#c-${f}-hint`) ? `c-${f}-hint ` : "";
     input.setAttribute("aria-describedby", `${hint}c-${f}-err`.trim());
   }
-  const first = FIELDS.find((f) => errors[f]);
-  if (first) form.elements[first].focus();
+  const first = ERROR_FIELDS.find((f) => errors[f]);
+  if (!first) return;
+  const target =
+    first === "location"
+      ? (pickers.get(form)?.focusTarget() ?? inputFor(first))
+      : inputFor(first);
+  target?.focus();
 }
 
 /**
  * Build the compose form element (pre-filled when editing).
  * @param {object|null} ev EventView being edited, or null for a new event
+ * @param {{geocoder?: object|null, geo?: object|null, loadMap?: (c: object) => Promise<any>}} [deps]
+ *   passed to the location picker
  * @returns {HTMLFormElement}
  */
-export function buildForm(ev) {
+export function buildForm(ev, { geocoder = null, geo = null, loadMap } = {}) {
   const loc = ev?.location || {};
   const input = (attrs) => h("input", attrs);
-  return h(
+  const picker = createLocationPicker({
+    initial: { lat: loc.lat, lng: loc.lng },
+    geocoder,
+    geo,
+    ...(loadMap ? { load: loadMap } : {}),
+    // A picked search result fills the address, and the name only if it is empty.
+    // (Only called after the user picks a suggestion, so `form` exists by then.)
+    onPick: (place) => {
+      const { locationName, address } = form.elements;
+      if (!locationName.value.trim()) locationName.value = place.name;
+      if (place.address) address.value = place.address;
+    },
+  });
+  /** @type {HTMLFormElement} */
+  const form = h(
     "form",
     { class: "compose", novalidate: true },
     field(
@@ -163,39 +213,20 @@ export function buildForm(ev) {
         }),
       ),
     ),
+    picker.element,
     field(
       "locationName",
-      "Location name",
+      "Location name (optional)",
       input({
-        required: true,
         maxlength: 200,
         value: loc.name ?? "",
-        placeholder: "Price Center East",
+        placeholder: "Price Center Plaza, by the fountain",
       }),
     ),
     field(
       "address",
       "Address (optional)",
       input({ maxlength: 300, value: loc.address ?? "" }),
-    ),
-    h(
-      "div",
-      { class: "field-row" },
-      field(
-        "lat",
-        "Latitude (optional)",
-        input({ inputmode: "decimal", value: loc.lat ?? "" }),
-      ),
-      field(
-        "lng",
-        "Longitude (optional)",
-        input({ inputmode: "decimal", value: loc.lng ?? "" }),
-      ),
-    ),
-    h(
-      "button",
-      { type: "button", class: "btn", dataset: { action: "locate" } },
-      "Use my location",
     ),
     field(
       "tags",
@@ -243,6 +274,8 @@ export function buildForm(ev) {
       ),
     ),
   );
+  pickers.set(form, picker);
+  return form;
 }
 
 const AUTH_ERRORS = new Set([
@@ -279,6 +312,7 @@ function setStatus(status, msg, isError = false) {
 /**
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
+ *   geocoder?: {search(q: string, o?: object): Promise<object[]>}, loadMap?: (c: object) => Promise<any>,
  *   onSaved?: (r: {uri: string, cid?: string, record: object, isNew: boolean}) => void, onDeleted?: (uri: string) => void,
  *   toast?: (msg: string, o?: object) => void, confirmImpl?: (msg: string) => boolean}} deps
  * @returns {{open(ev?: object|null): void, remove(ev: object): Promise<void>, element: HTMLDialogElement}}
@@ -286,6 +320,8 @@ function setStatus(status, msg, isError = false) {
 export function createComposeView({
   getWriter,
   geo,
+  geocoder,
+  loadMap,
   onSaved,
   onDeleted,
   toast = () => {},
@@ -295,9 +331,17 @@ export function createComposeView({
     class: "dialog",
     "aria-labelledby": "compose-title",
   });
+  let picker = null;
+  // Free the mini-map (Leaflet listeners, pending searches) when the dialog closes.
+  dialog.addEventListener("close", () => {
+    picker?.destroy();
+    picker = null;
+  });
 
   function open(ev = null) {
-    const form = buildForm(ev);
+    picker?.destroy();
+    const form = buildForm(ev, { geocoder, geo, loadMap });
+    picker = pickers.get(form);
     const status = form.querySelector(".form-status");
     // Per-dialog write state: `saving` blocks double submits; `saved` / `listenerSaved`
     // remember writes that already reached the PDS so a retry never duplicates them.
@@ -313,8 +357,6 @@ export function createComposeView({
     });
     form.querySelector("[data-action=cancel]").onclick = () =>
       closeDialog(dialog);
-    form.querySelector("[data-action=locate]").onclick = () =>
-      locate(form, status);
     const del = form.querySelector("[data-action=delete]");
     if (del) del.onclick = () => remove(ev);
     dialog.replaceChildren(
@@ -322,16 +364,6 @@ export function createComposeView({
       form,
     );
     openDialog(dialog);
-  }
-
-  async function locate(form, status) {
-    try {
-      const p = await geo.request();
-      form.elements.lat.value = p.lat.toFixed(6);
-      form.elements.lng.value = p.lng.toFixed(6);
-    } catch (err) {
-      status.textContent = err.message;
-    }
   }
 
   async function submit(form, ev, status, state) {

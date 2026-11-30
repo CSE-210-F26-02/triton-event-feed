@@ -3,7 +3,7 @@
  * - GET /api/*: network-first, falling back to the cached copy (marked with x-cm-stale: 1).
  * - Never cached: non-GET requests and the SSE notification stream.
  */
-const VERSION = "v12";
+const VERSION = "v13";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
 const SHELL = [
@@ -23,6 +23,7 @@ const SHELL = [
   "./src/filters.js",
   "./src/format.js",
   "./src/geo.js",
+  "./src/geocode.js",
   "./src/records.js",
   "./src/store.js",
   "./src/subscriptions.js",
@@ -32,6 +33,7 @@ const SHELL = [
   "./src/views/detailView.js",
   "./src/views/filterBar.js",
   "./src/views/listView.js",
+  "./src/views/locationPicker.js",
   "./src/views/loginView.js",
   "./src/views/mapView.js",
   "./src/views/dateFilter.js",

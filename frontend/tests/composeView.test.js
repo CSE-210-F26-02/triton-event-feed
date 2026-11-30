@@ -5,6 +5,7 @@ import {
   validateEventRecord,
 } from "../src/records.js";
 import {
+  DEFAULT_LOCATION_NAME,
   buildForm,
   createComposeView,
   isoToLocalInput,
@@ -23,8 +24,8 @@ const valid = {
   endsAt: "2026-11-12T20:00",
   locationName: "Geisel",
   address: "",
-  lat: "",
-  lng: "",
+  lat: "32.881060",
+  lng: "-117.237550",
   tags: "#Study, quiet, study",
   group: "",
   hashtag: "",
@@ -66,20 +67,42 @@ describe("compose validation", () => {
     expect(record.tags).toEqual(["study", "quiet"]);
   });
 
-  it("requires name, times and location name", () => {
+  it("requires name, times and a location (map point)", () => {
     const { errors } = validateForm({
       ...valid,
       name: " ",
       startsAt: "",
       endsAt: "",
       locationName: "",
+      lat: "",
+      lng: "",
     });
     expect(Object.keys(errors).sort()).toEqual([
       "endsAt",
-      "locationName",
+      "location",
       "name",
       "startsAt",
     ]);
+    expect(errors.location).toBe("Location is required.");
+  });
+
+  it("treats the location name as optional (falls back to address, then a default)", () => {
+    const named = validateForm(valid);
+    expect(named.record.location).toEqual({
+      name: "Geisel",
+      lat: "32.88106",
+      lng: "-117.23755",
+    });
+    const byAddress = validateForm({
+      ...valid,
+      locationName: " ",
+      address: "9500 Gilman Dr",
+    });
+    expect(byAddress.errors).toEqual({});
+    expect(byAddress.record.location.name).toBe("9500 Gilman Dr");
+    const pinOnly = validateForm({ ...valid, locationName: "" });
+    expect(pinOnly.errors).toEqual({});
+    expect(pinOnly.record.location.name).toBe(DEFAULT_LOCATION_NAME);
   });
 
   it("rejects endsAt before startsAt (equal is allowed)", () => {
@@ -124,13 +147,15 @@ describe("compose validation", () => {
     ).toBeDefined();
   });
 
-  it("validates coordinates (both or neither, in range)", () => {
-    expect(validateForm({ ...valid, lat: "32.88" }).errors.lat).toMatch(/both/);
-    expect(validateForm({ ...valid, lat: "91", lng: "0" }).errors.lat).toMatch(
-      /Latitude/,
+  it("validates coordinates (both required, in range), reported on location", () => {
+    expect(validateForm({ ...valid, lng: "" }).errors.location).toBe(
+      "Location is required.",
     );
     expect(
-      validateForm({ ...valid, lat: "abc", lng: "0" }).errors.lat,
+      validateForm({ ...valid, lat: "91", lng: "0" }).errors.location,
+    ).toMatch(/Latitude/);
+    expect(
+      validateForm({ ...valid, lat: "abc", lng: "0" }).errors.location,
     ).toBeDefined();
     expect(
       validateForm({ ...valid, lat: "32.88", lng: "-117.23" }).errors,
@@ -161,6 +186,21 @@ describe("compose validation", () => {
     );
     expect(form.querySelector("#c-name-err").textContent).toMatch(/required/);
     expect(document.activeElement).toBe(form.elements.name);
+    expect(form.querySelector("#c-location-err").textContent).toBe(
+      "Location is required.",
+    );
+    expect(
+      form.querySelector("#c-location-search").getAttribute("aria-invalid"),
+    ).toBe("true");
+  });
+
+  it("focuses the location search when the location is the first error", () => {
+    const form = buildForm(null);
+    document.body.replaceChildren(form);
+    showErrors(form, { location: "Location is required." });
+    expect(document.activeElement).toBe(
+      form.querySelector("#c-location-search"),
+    );
   });
 
   it("prefills when editing", () => {

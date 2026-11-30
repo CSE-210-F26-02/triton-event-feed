@@ -225,6 +225,9 @@ describe("posting an event (#8)", () => {
       startsAt: local(later),
       endsAt: local(new Date(+later + 3600e3)),
       locationName: "Geisel",
+      // The location picker's hidden inputs (a location is required, #7).
+      lat: "32.88106",
+      lng: "-117.23755",
     }).forEach(([k, v]) => {
       form.elements[k].value = v;
     });

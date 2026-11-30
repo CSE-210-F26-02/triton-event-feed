@@ -716,6 +716,119 @@ textarea {
   display: none;
 }
 
+/* Location picker (compose form) */
+.field__label {
+  font-weight: 600;
+}
+.location-picker {
+  gap: 0.5rem;
+}
+.segmented {
+  display: inline-flex;
+  justify-self: start;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.segmented__option {
+  position: relative;
+  font-weight: 600;
+}
+.segmented__option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.segmented__option span {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 1rem;
+}
+.segmented__option input:checked + span {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.segmented__option input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.location-picker__search {
+  display: grid;
+  gap: 0.25rem;
+}
+.location-picker__combobox {
+  position: relative;
+}
+.location-picker__combobox input {
+  width: 100%;
+}
+.location-picker__list {
+  position: absolute;
+  z-index: 1000; /* above Leaflet panes */
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  max-height: 14rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+.location-picker__option,
+.location-picker__empty {
+  padding: 0.6rem 0.75rem;
+  min-height: var(--tap);
+}
+.location-picker__option {
+  cursor: pointer;
+}
+.location-picker__option:hover,
+.location-picker__option[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--accent);
+}
+.location-picker__empty {
+  color: var(--muted);
+}
+.location-picker__map {
+  height: 220px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.location-picker__map:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.location-picker__map > p {
+  margin: 0;
+  padding: 1rem;
+}
+.location-picker__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.location-picker__coords {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.location-picker__alert {
+  margin: 0;
+}
+
 /* Toasts */
 .toasts {
   position: fixed;

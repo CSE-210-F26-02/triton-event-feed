@@ -14,6 +14,7 @@ import {
   toggleTag,
 } from "./filters.js";
 import { createGeo } from "./geo.js";
+import { createGeocoder } from "./geocode.js";
 import { createStore } from "./store.js";
 import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
@@ -157,6 +158,7 @@ export async function start({
   const compose = createComposeView({
     getWriter: writer,
     geo,
+    geocoder: createGeocoder(),
     toast,
     onSaved: (res) => {
       const ev = pendingEventView(res, writer());

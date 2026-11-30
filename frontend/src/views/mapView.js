@@ -155,10 +155,14 @@ export function createMapView(
     const L = leaflet;
     layer.clearLayers();
     const markers = buildMarkers(events);
-    for (const m of markers)
-      L.marker([m.lat, m.lng], { title: m.title })
+    for (const m of markers) {
+      const marker = L.marker([m.lat, m.lng], { title: m.title })
         .bindPopup(popup(m))
         .addTo(layer);
+      // Expose the pin's point on its element (used by end-to-end tests).
+      const el = marker.getElement?.();
+      if (el) Object.assign(el.dataset, { lat: m.lat, lng: m.lng });
+    }
     map.invalidateSize();
     if (markers.length)
       map.fitBounds(
