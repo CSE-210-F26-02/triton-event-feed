@@ -7,7 +7,11 @@ import {
   buildEventQuery,
   formatBoundingBox,
   normalizeSortOrder,
+  EVENT_DISPLAY_TIME_ZONE,
   coordsOf,
+  dayLabel,
+  eventDayKey,
+  filterEventsByDate,
   groupByDay,
   haversineKm,
   sortByDistance,
@@ -89,15 +93,20 @@ describe("distance", () => {
 });
 
 describe("groupByDay", () => {
-  const now = new Date(2026, 10, 11, 12, 0); // Wed Nov 11 2026 local
-  const localTime = (day, hour) => ({
-    startsAt: new Date(2026, 10, day, hour).toISOString(),
+  const now = new Date("2026-11-11T12:00:00-08:00");
+  const pacificEventAt = (day, hour) => ({
+    startsAt: `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00-08:00`,
     uri: `${day}-${hour}`,
   });
 
   it("labels Today, Tomorrow, weekday, then date; chronological groups", () => {
     const groups = groupByDay(
-      [localTime(20, 9), localTime(13, 9), localTime(12, 9), localTime(11, 18)],
+      [
+        pacificEventAt(20, 9),
+        pacificEventAt(13, 9),
+        pacificEventAt(12, 9),
+        pacificEventAt(11, 18),
+      ],
       {
         now,
         locale: "en-US",
@@ -113,7 +122,7 @@ describe("groupByDay", () => {
 
   it("puts in-progress events (started earlier) under Today, keeps order within a group", () => {
     const groups = groupByDay(
-      [localTime(11, 15), localTime(10, 20), localTime(11, 13)],
+      [pacificEventAt(11, 15), pacificEventAt(10, 20), pacificEventAt(11, 13)],
       {
         now,
         locale: "en-US",
@@ -228,5 +237,57 @@ describe("formatBoundingBox", () => {
     ).toBeNull();
     expect(formatBoundingBox("   ")).toBeNull();
     expect(formatBoundingBox(undefined)).toBeNull();
+  });
+});
+
+describe("Pacific calendar days", () => {
+  it("shows and groups events in U.S. Pacific Time", () => {
+    expect(EVENT_DISPLAY_TIME_ZONE).toBe("America/Los_Angeles");
+  });
+
+  it("keys an instant by its Pacific date, whatever the viewer's zone", () => {
+    expect(eventDayKey(new Date("2026-12-01T05:00:00Z"))).toBe("2026-11-30");
+    expect(eventDayKey(Date.parse("2026-12-01T08:00:00Z"))).toBe("2026-12-01");
+    // Summer: Pacific is UTC-7.
+    expect(eventDayKey(new Date("2026-07-01T06:59:00Z"))).toBe("2026-06-30");
+  });
+
+  it("counts Today / Tomorrow on the Pacific calendar", () => {
+    const now = new Date("2026-12-01T05:00:00Z"); // 9 PM Nov 30, Pacific
+    expect(dayLabel(new Date("2026-12-01T07:30:00Z"), now, "en-US")).toBe(
+      "Today",
+    );
+    expect(dayLabel(new Date("2026-12-01T09:00:00Z"), now, "en-US")).toBe(
+      "Tomorrow",
+    );
+  });
+
+  it("drops events whose times are missing, unreadable or reversed", () => {
+    const selection = { mode: "multiple", dates: ["2026-11-21"] };
+    const events = [
+      { startsAt: "not a date", endsAt: "2026-11-21T10:00:00-08:00" },
+      { startsAt: "2026-11-21T10:00:00-08:00", endsAt: "nope" },
+      {
+        startsAt: "2026-11-21T10:00:00-08:00",
+        endsAt: "2026-11-21T09:00:00-08:00",
+      },
+      {},
+    ];
+    expect(filterEventsByDate(events, selection)).toEqual([]);
+  });
+
+  it("matches an event without an end on its start day", () => {
+    const event = { startsAt: "2026-11-21T10:00:00-08:00" };
+    expect(
+      filterEventsByDate([event], { mode: "multiple", dates: ["2026-11-21"] }),
+    ).toEqual([event]);
+  });
+
+  it("matches nothing for a selection without dates", () => {
+    const event = {
+      startsAt: "2026-11-21T10:00:00-08:00",
+      endsAt: "2026-11-21T11:00:00-08:00",
+    };
+    expect(filterEventsByDate([event], { mode: "multiple" })).toEqual([]);
   });
 });

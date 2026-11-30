@@ -23,7 +23,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /discover|mobile/ },
+    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /create-event|discover|mobile/ },
   ],
   webServer: {
     command: './serve.sh',

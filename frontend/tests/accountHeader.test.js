@@ -18,7 +18,7 @@ const mockActions = () => ({
 const labels = (items) => items.map((item) => item.textContent);
 
 describe("accountHeader", () => {
-  it("shows the handle, My subscriptions, Log out and New event when logged in", () => {
+  it("shows the handle, My subscriptions, Log out and Create event when logged in", () => {
     const actions = mockActions();
     const items = accountHeaderItems(
       {
@@ -32,7 +32,7 @@ describe("accountHeader", () => {
       "@host.test",
       "My subscriptions",
       "Log out",
-      "New event",
+      "Create event",
     ]);
     items[1].click();
     items[2].click();
@@ -50,13 +50,13 @@ describe("accountHeader", () => {
     expect(items[0].textContent).toBe("@did:plc:host");
   });
 
-  it("shows Log in, plus the demo badge and New event in demo mode", () => {
+  it("shows Log in, plus the demo badge and Create event in demo mode", () => {
     const actions = mockActions();
     const items = accountHeaderItems(
       { account: null, isDemoMode: true, canPost: true },
       actions,
     );
-    expect(labels(items)).toEqual(["Demo mode", "Log in", "New event"]);
+    expect(labels(items)).toEqual(["Demo mode", "Log in", "Create event"]);
     items[1].click();
     expect(actions.onLogin).toHaveBeenCalledOnce();
   });
@@ -81,7 +81,7 @@ describe("accountHeader", () => {
     expect(labels([...root.children])).toEqual(["Log in"]);
     state = { ...state, canPost: true };
     header.render();
-    expect(labels([...root.children])).toEqual(["Log in", "New event"]);
+    expect(labels([...root.children])).toEqual(["Log in", "Create event"]);
   });
 
   it("refuses a missing root element", () => {

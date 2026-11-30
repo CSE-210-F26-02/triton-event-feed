@@ -6,19 +6,7 @@
 // account" happen without a Bluesky account. The mock AppView never indexes new
 // events, which is exactly the "posted but not indexed yet" moment #8 handles.
 import { test, expect } from '@playwright/test';
-import { detailPane, fillPosition, localInput } from './helpers.js';
-
-/** Log in on the dialog's App password tab (the fake PDS accepts any password). */
-async function logIn(page, handle) {
-  await page.getByRole('button', { name: 'Log in' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('tab', { name: 'App password' }).click();
-  const panel = dialog.getByRole('tabpanel', { name: 'App password' });
-  await panel.getByLabel('Bluesky handle').fill(handle);
-  await panel.locator('input[type=password]').fill('any-app-password');
-  await panel.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('button', { name: 'New event' })).toBeVisible();
-}
+import { detailPane, fillPosition, localInput, logInWithAppPassword } from './helpers.js';
 
 /** Log in on the dialog's Bluesky tab: the mock sign-in reloads the page, logged in. */
 async function logInWithBluesky(page, handle) {
@@ -31,7 +19,7 @@ async function logInWithBluesky(page, handle) {
 
 /** Fill and submit the compose dialog, then wait for it to close. */
 async function publishEvent(page, name) {
-  await page.getByRole('button', { name: 'New event' }).click();
+  await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
@@ -45,7 +33,7 @@ async function publishEvent(page, name) {
 test('a host publishes an event and sees it at once, before it is indexed (#8 × #14)', async ({ page }) => {
   const name = `Pending Jam ${Date.now()}`;
   await page.goto('/?mock');
-  await logIn(page, 'host.test');
+  await logInWithAppPassword(page, 'host.test');
   await publishEvent(page, name);
 
   await expect(page.locator('#toasts')).toContainText('Event posted.');
@@ -60,7 +48,7 @@ test('a host publishes an event and sees it at once, before it is indexed (#8 ×
 test('the host can subscribe to the event they just published (#8 × #19)', async ({ page }) => {
   const name = `Subscribable Jam ${Date.now()}`;
   await page.goto('/?mock');
-  await logIn(page, 'host.test');
+  await logInWithAppPassword(page, 'host.test');
   await publishEvent(page, name);
 
   const pane = detailPane(page);
@@ -109,6 +97,6 @@ test('logging in with Bluesky in ?mock mode survives a reload, and both logins r
   // DID), so the subscription saved in that account is there.
   await page.locator('#account').getByRole('button', { name: 'Log out' }).click();
   await expect(pane.getByRole('button', { name: 'Subscribe' })).toBeVisible();
-  await logIn(page, 'oauth-student.test');
+  await logInWithAppPassword(page, 'oauth-student.test');
   await expect(pane.getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();
 });

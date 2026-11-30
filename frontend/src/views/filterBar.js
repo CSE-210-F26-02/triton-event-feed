@@ -121,15 +121,19 @@ export function createFilterBar(
         "Search events",
       ),
       search,
+      nearMe,
+    ),
+    createElementTree(
+      "div",
+      { class: "filters__extras" },
+      chips,
       createElementTree(
         "label",
         { for: "f-sort", class: "visually-hidden" },
         "Sort events",
       ),
       sort,
-      nearMe,
     ),
-    chips,
   );
 
   function render(

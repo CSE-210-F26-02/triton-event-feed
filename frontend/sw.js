@@ -55,12 +55,12 @@ const SHELL = [
   "./src/toast.js",
   "./src/util.js",
   "./src/views/composeView.js",
+  "./src/views/dateFilter.js",
   "./src/views/detailView.js",
   "./src/views/filterBar.js",
   "./src/views/listView.js",
   "./src/views/loginView.js",
   "./src/views/mapView.js",
-  "./src/views/dateFilter.js",
   "./src/views/statusBadges.js",
 ];
 

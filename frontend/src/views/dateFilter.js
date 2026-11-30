@@ -11,6 +11,7 @@ import { append, createElementTree } from "../dom.js";
 import {
   SELECTION_MODES,
   copySelection,
+  dateOfDayKey,
   daysOfMonth,
   describeAppliedSelection,
   describeDraft,
@@ -23,7 +24,7 @@ import {
   selectDay,
   shiftMonth,
 } from "../dateSelection.js";
-import { dayKey } from "../filters.js";
+import { eventDayKey } from "../filters.js";
 
 /** The calendar button's label while no date filter is applied. */
 const NO_FILTER_LABEL = "Choose event dates";
@@ -64,7 +65,8 @@ const NEXT_MONTH_LABEL = "Next month";
  *   the month shown, the selection being edited, the applied one, and visibility
  * @property {HTMLButtonElement} triggerButton - the calendar button
  * @property {HTMLElement} picker - the pop-over
- * @property {Date} now - today (injected for tests)
+ * @property {string} todayKey - today on the Pacific calendar (the zone the site shows
+ *   event times in), e.g. "2026-11-21"; marked in the grid
  * @property {(selection: object|null) => void} onChange - receives an applied
  *   selection, or null when the filter is cleared
  */
@@ -247,7 +249,7 @@ const monthRow = (view) =>
  * @returns {HTMLButtonElement} - the button
  */
 function dayButton(view, key, dayOfMonth) {
-  const isToday = key === dayKey(view.now);
+  const isToday = key === view.todayKey;
   return createElementTree(
     "button",
     {
@@ -472,15 +474,18 @@ function createElements(view) {
  * @returns {{render(selection: object|null): void}} - render shows the applied filter
  */
 export function createDateFilter(root, { onChange, now = new Date() }) {
+  // "Today" and the month shown first follow the Pacific calendar, like the event
+  // times, so a visitor in another zone sees the same days the list is grouped by.
+  const todayKey = eventDayKey(now);
   /** @type {DateFilterView} */
   const view = {
     state: {
-      month: monthStart(now),
+      month: monthStart(dateOfDayKey(todayKey)),
       draft: emptySelection(),
       applied: null,
       isOpen: false,
     },
-    now,
+    todayKey,
     onChange,
   };
   createElements(view);

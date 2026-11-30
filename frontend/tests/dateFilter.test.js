@@ -7,10 +7,19 @@ const selection = (dates) => ({ mode: "multiple", dates });
 const event = (startsAt, endsAt) => ({ startsAt, endsAt });
 
 describe("calendar date matching", () => {
-  it("matches separate local days and events crossing midnight", () => {
-    const overnight = event("2026-11-20T23:00:00", "2026-11-21T01:00:00");
-    const unselected = event("2026-11-22T10:00:00", "2026-11-22T11:00:00");
-    const later = event("2026-12-01T10:00:00", "2026-12-01T11:00:00");
+  it("matches separate Pacific days and events crossing midnight", () => {
+    const overnight = event(
+      "2026-11-20T23:00:00-08:00",
+      "2026-11-21T01:00:00-08:00",
+    );
+    const unselected = event(
+      "2026-11-22T10:00:00-08:00",
+      "2026-11-22T11:00:00-08:00",
+    );
+    const later = event(
+      "2026-12-01T10:00:00-08:00",
+      "2026-12-01T11:00:00-08:00",
+    );
     expect(
       filterEventsByDate(
         [overnight, unselected, later],
@@ -20,10 +29,19 @@ describe("calendar date matching", () => {
   });
 
   it("includes both range dates, excluding an event ending exactly at the start", () => {
-    const midnightEnd = event("2026-11-20T22:00:00", "2026-11-21T00:00:00");
-    const start = event("2026-11-21T00:00:00", "2026-11-21T01:00:00");
-    const end = event("2026-11-23T23:30:00", "2026-11-24T01:00:00");
-    const after = event("2026-11-24T00:00:00", "2026-11-24T01:00:00");
+    const midnightEnd = event(
+      "2026-11-20T22:00:00-08:00",
+      "2026-11-21T00:00:00-08:00",
+    );
+    const start = event(
+      "2026-11-21T00:00:00-08:00",
+      "2026-11-21T01:00:00-08:00",
+    );
+    const end = event("2026-11-23T23:30:00-08:00", "2026-11-24T01:00:00-08:00");
+    const after = event(
+      "2026-11-24T00:00:00-08:00",
+      "2026-11-24T01:00:00-08:00",
+    );
     expect(
       filterEventsByDate([midnightEnd, start, end, after], {
         mode: "range",
@@ -33,8 +51,11 @@ describe("calendar date matching", () => {
     ).toEqual([start, end]);
   });
 
-  it("uses actual local day boundaries on a daylight saving transition", () => {
-    const eventAtEnd = event("2026-11-01T23:30:00", "2026-11-02T00:30:00");
+  it("uses actual Pacific day boundaries on a daylight saving transition", () => {
+    const eventAtEnd = event(
+      "2026-11-01T23:30:00-08:00",
+      "2026-11-02T00:30:00-08:00",
+    );
     expect(filterEventsByDate([eventAtEnd], selection(["2026-11-01"]))).toEqual(
       [eventAtEnd],
     );
@@ -51,11 +72,25 @@ describe("date picker", () => {
     const onChange = vi.fn();
     const view = createDateFilter(root, {
       onChange,
-      now: new Date(2026, 10, 21),
+      now: new Date("2026-11-21T12:00:00-08:00"),
     });
     root.querySelector(".date-filter__trigger").click();
     return { root, onChange, view };
   };
+
+  it("marks today, and opens on its month, by the Pacific calendar", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    // 5 AM UTC on December 1 is still 9 PM on November 30 in San Diego.
+    createDateFilter(root, {
+      onChange: vi.fn(),
+      now: new Date("2026-12-01T05:00:00Z"),
+    });
+    root.querySelector(".date-filter__trigger").click();
+    const today = root.querySelector('[aria-current="date"]');
+    expect(today.dataset.date).toBe("2026-11-30");
+    expect(root.querySelector("[data-date='2026-12-01']")).toBeNull();
+  });
   const clickDay = (root, key) =>
     root.querySelector(`[data-date="${key}"]`).click();
   const clickApplyButton = (root) =>

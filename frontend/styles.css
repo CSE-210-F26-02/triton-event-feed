@@ -282,9 +282,10 @@ textarea {
   background: rgb(255 255 255 / 0.7);
 }
 /*
- * group | search | sort | near me on one line when there is room. It is a wrapping
- * flex row, so on a narrow phone the search box (which grows most) takes its own line
- * and nothing is squeezed out of the card.
+ * group | search | near me on one line when there is room. It is a wrapping flex row,
+ * so on a narrow phone the search box (which grows most) takes its own line and
+ * nothing is squeezed out of the card. The sort control sits below, beside the tag
+ * chips (.filters__extras).
  */
 .filters__row {
   display: flex;
@@ -303,6 +304,26 @@ textarea {
 .filters__row .btn,
 .filters__placeholder--button {
   flex: 1 1 5rem;
+}
+/* Tag chips on the left, the sort control pushed to the right edge. */
+.filters__extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.filters__extras select,
+.filters__extras .filters__placeholder--select {
+  width: auto;
+  min-width: 9rem;
+  margin-inline-start: auto;
+  background: rgb(255 255 255 / 0.7);
+}
+/* The real sort select is a regular control here, so its stand-in matches its height. */
+.filters__extras .filters__placeholder--select {
+  height: auto;
+  min-height: var(--tap);
 }
 /* Stand-ins for the filter controls until the script draws them (see index.html). */
 .filters__placeholder {
@@ -889,6 +910,21 @@ textarea {
 .compose {
   display: grid;
   gap: 0.75rem;
+}
+/* Let form fields shrink inside the dialog on narrow phones instead of overflowing. */
+.compose .field-row,
+.compose .field,
+.compose input,
+.compose select,
+.compose textarea {
+  min-width: 0;
+}
+.compose input[type="datetime-local"] {
+  max-width: 100%;
+}
+/* Keep the start and end fields top-aligned when only one shows an inline error. */
+.compose .field-row {
+  align-items: start;
 }
 .field {
   display: grid;

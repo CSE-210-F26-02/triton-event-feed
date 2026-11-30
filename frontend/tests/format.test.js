@@ -3,7 +3,9 @@ import {
   EVENT_STATUS,
   blueskyProfileUrl,
   displayStatus,
+  formatDateTime,
   formatEventWhen,
+  formatTimeWindow,
   statusBadges,
   statusLabel,
 } from "../src/format.js";
@@ -40,6 +42,29 @@ describe("format.formatEventWhen", () => {
         timeZone: "America/Los_Angeles",
       }),
     ).toBe("Wednesday, November 11, 2026 · 11:00 AM – 1:00 PM PST");
+  });
+});
+
+describe("format: Pacific Time by default", () => {
+  it("shows times in Pacific Time unless another zone is given", () => {
+    const start = "2026-12-02T23:00:00.000Z";
+    const end = "2026-12-03T01:00:00.000Z";
+    expect(formatTimeWindow(start, end, { locale: "en-US" })).toBe(
+      "3:00 PM – 5:00 PM",
+    );
+    expect(formatEventWhen(start, end, { locale: "en-US" })).toBe(
+      "Wednesday, December 2, 2026 · 3:00 PM – 5:00 PM PST",
+    );
+    expect(formatDateTime(start, { locale: "en-US" })).toBe("Dec 2, 3:00 PM");
+  });
+
+  it("treats a window as one day by the Pacific calendar", () => {
+    // 11 PM – 11:30 PM Pacific crosses midnight in UTC but not in San Diego.
+    expect(
+      formatTimeWindow("2026-12-03T07:00:00.000Z", "2026-12-03T07:30:00.000Z", {
+        locale: "en-US",
+      }),
+    ).toBe("11:00 PM – 11:30 PM");
   });
 });
 

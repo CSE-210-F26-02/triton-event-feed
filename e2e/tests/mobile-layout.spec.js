@@ -81,15 +81,15 @@ for (const width of PHONE_WIDTHS) {
     await passwordPanel.getByLabel('Bluesky handle').fill('a-rather-long-handle-name.bsky.social');
     await passwordPanel.locator('input[type=password]').fill('any-app-password');
     await passwordPanel.getByRole('button', { name: 'Log in' }).click();
-    await page.getByRole('button', { name: 'New event' }).waitFor();
+    await page.getByRole('button', { name: 'Create event' }).waitFor();
     await check('feed, logged in with a long handle');
 
     await page.locator('article.card').first().getByRole('button').first().click();
     await page.getByRole('region', { name: 'Event details' }).waitFor();
     await check('event detail pane');
 
-    await page.getByRole('button', { name: 'New event' }).click();
-    const composeDialog = page.getByRole('dialog', { name: 'New event' });
+    await page.getByRole('button', { name: 'Create event' }).click();
+    const composeDialog = page.getByRole('dialog', { name: 'Create event' });
     await composeDialog.waitFor();
     await check('compose dialog');
     await page.keyboard.press('Escape');

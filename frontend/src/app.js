@@ -328,7 +328,7 @@ function createListViews({ appConfig, geo, store, router, events }) {
 }
 
 /**
- * Build the account header (who is logged in, Log in / Log out, New event).
+ * Build the account header (who is logged in, Log in / Log out, Create event).
  * @param {object} services - from createServices
  * @param {{open(request?: object): void}} login - the login dialog
  * @param {{open(event?: object|null): void}} compose - the compose form

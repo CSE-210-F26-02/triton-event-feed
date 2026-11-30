@@ -113,7 +113,7 @@ test('an expired access token is refreshed silently on the next action', async (
   // The next action is posting an event: the PDS rejects the old token, the OAuth
   // library refreshes it and retries, and the user never sees a login prompt.
   const name = `Refreshed Jam ${Date.now()}`;
-  await page.getByRole('button', { name: 'New event' }).click();
+  await page.getByRole('button', { name: 'Create event' }).click();
   const compose = page.getByRole('dialog').filter({ has: page.getByLabel('Event name') });
   await compose.getByLabel('Event name').fill(name);
   await compose.getByLabel('Starts').fill(localInput(1));

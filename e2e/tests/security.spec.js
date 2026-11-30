@@ -53,8 +53,8 @@ test('using the app breaks no rule of the policy (feed, map, event, forms)', asy
   await card(page, eventName).getByRole('button', { name: eventName }).click();
   await expect(detailPane(page).locator('#detail-title')).toHaveText(eventName);
 
-  await page.getByRole('button', { name: 'New event' }).click();
-  await page.getByRole('dialog', { name: 'New event' }).waitFor();
+  await page.getByRole('button', { name: 'Create event' }).click();
+  await page.getByRole('dialog', { name: 'Create event' }).waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Log in' }).click();
   await page.getByRole('dialog').waitFor();

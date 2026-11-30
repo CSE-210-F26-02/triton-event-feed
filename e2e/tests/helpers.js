@@ -21,11 +21,27 @@ const ONE_HOUR_MS = 3_600_000;
 /** ISO string `hours` from now. */
 export const inHours = (hours) => new Date(Date.now() + hours * ONE_HOUR_MS).toISOString();
 
-/** datetime-local value (local time, minutes precision) `hours` from now. */
+/** The time zone the compose form defaults to (see frontend/src/filters.js EVENT_DISPLAY_TIME_ZONE). */
+const PACIFIC_TIME_ZONE = 'America/Los_Angeles';
+
+/** Formats an instant as Pacific wall-clock parts, for building datetime-local values. */
+const pacificWallClockFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: PACIFIC_TIME_ZONE,
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/**
+ * datetime-local value in the form's default Pacific time, `hours` from now.
+ * @param {number} hours - how many hours from now the value should be
+ * @returns {string} - a "YYYY-MM-DDTHH:mm" string in Pacific wall-clock time
+ */
 export function localInput(hours) {
-  const date = new Date(Date.now() + hours * ONE_HOUR_MS);
-  const padToTwoDigits = (number) => String(number).padStart(2, '0');
-  return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}T${padToTwoDigits(date.getHours())}:${padToTwoDigits(date.getMinutes())}`;
+  const wallClockParts = pacificWallClockFormatter.formatToParts(Date.now() + hours * ONE_HOUR_MS);
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    wallClockParts.map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}T${hour}:${minute}`;
 }
 
 /** A spot on campus (Geisel Library), for events that need a map position. */
@@ -43,9 +59,27 @@ export async function fillPosition(form, position = CAMPUS_POSITION) {
   await form.getByLabel('Longitude').fill(position.lng);
 }
 
-/** Fill and submit the "New event" dialog in demo mode. */
+/**
+ * Log in on the login dialog's App password tab. In `?mock` mode the in-browser fake
+ * PDS accepts any password, so no Bluesky account is needed.
+ * @param {import('@playwright/test').Page} page - the app page
+ * @param {string} handle - the handle to log in as, e.g. "host.test"
+ * @returns {Promise<void>} - resolves once the "Create event" button is offered
+ */
+export async function logInWithAppPassword(page, handle) {
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab', { name: 'App password' }).click();
+  const panel = dialog.getByRole('tabpanel', { name: 'App password' });
+  await panel.getByLabel('Bluesky handle').fill(handle);
+  await panel.locator('input[type=password]').fill('any-app-password');
+  await panel.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('button', { name: 'Create event', exact: true }).waitFor();
+}
+
+/** Fill and submit the "Create event" dialog in demo mode. */
 export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
-  await page.getByRole('button', { name: 'New event' }).click();
+  await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
