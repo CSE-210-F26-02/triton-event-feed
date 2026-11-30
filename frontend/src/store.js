@@ -12,8 +12,8 @@
 /**
  * Create a store holding a plain object. `set` shallow-merges and notifies subscribers.
  * @template {object} T
- * @param {T} initial
- * @returns {Store<T>}
+ * @param {T} initial - the starting state
+ * @returns {Store<T>} - get/set/subscribe over that state
  */
 export function createStore(initial) {
   let state = { ...initial };

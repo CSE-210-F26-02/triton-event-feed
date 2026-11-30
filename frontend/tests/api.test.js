@@ -214,8 +214,11 @@ describe("api", () => {
       jsonResponse({ ticket: "t-1", expiresInSeconds: 30 }),
     );
     const api = makeApi(fetchMock, { baseUrl: "https://x.test" });
-    const { data } = await api.notificationStreamTicket("did:plc:me", "jwt");
-    expect(data.ticket).toBe("t-1");
+    const streamTicket = await api.notificationStreamTicket(
+      "did:plc:me",
+      "jwt",
+    );
+    expect(streamTicket).toEqual({ ticket: "t-1", expiresInSeconds: 30 });
     const [url, requestInit] = fetchMock.mock.calls[0];
     expect(url).toBe(
       "https://x.test/api/notifications/stream-ticket?subscriberId=did%3Aplc%3Ame",

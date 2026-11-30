@@ -2,10 +2,8 @@
 GET /api/events, /api/event, /api/tags and /api/groups (cached JSON).
 """
 
-import hashlib
-import json
-from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from datetime import datetime, timedelta
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -14,37 +12,34 @@ from fastapi import (
     Query,
     Request,
     Response,
+    status,
 )
-from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
-from api.deps import get_app_settings, get_store
+from api.deps import get_app_settings, get_clock, get_store
+from api.views import event_view, update_view
 from config import Settings
 from models import (
     DEFAULT_PAGE_SIZE,
-    MAX_GROUP_URI_LENGTH,
     MAX_PAGE_SIZE,
     BoundingBox,
     EventQuery,
     SortOrder,
 )
 from store.base import EventStore
-from utils.views import event_view, update_view
+from utils.clock import Clock
+from utils.http_cache import cached_json_response
 
 router = APIRouter(prefix="/api")
 
 Store = Annotated[EventStore, Depends(get_store)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+ClockDep = Annotated[Clock, Depends(get_clock)]
 
-CACHE_CONTROL = "no-cache"
-ETAG_WEAK_PREFIX = "W/"
-ETAG_ANY = "*"
-ETAG_HASH_LENGTH = 24
+# Longest ?group= accepted: a group is named by its record's AT URI.
+MAX_GROUP_URI_LENGTH = 1000
 TAG_SEPARATOR = ","
 
-HTTP_NOT_MODIFIED = 304
-HTTP_BAD_REQUEST = 400
-HTTP_NOT_FOUND = 404
-HTTP_UNPROCESSABLE = 422
 
 # Query-string limits, so a single request cannot ask for unbounded work.
 MAX_TAG_PARAMS = 32
@@ -88,60 +83,6 @@ def _merge_tags(tag: list[str], tags: list[str]) -> list[str]:
     return merged
 
 
-def _etag_for(payload: Any) -> str:
-    """
-    Compute a weak ETag: a hash of the payload's canonical JSON.
-
-    :param payload: the JSON-serializable response body.
-
-    :returns: the ETag header value, e.g. 'W/"3f2a..."'.
-    """
-
-    canonical_json = json.dumps(
-        payload, sort_keys=True, separators=(",", ":")
-    ).encode()
-    digest = hashlib.sha256(canonical_json).hexdigest()[:ETAG_HASH_LENGTH]
-    return f'{ETAG_WEAK_PREFIX}"{digest}"'
-
-
-def _matches_etag(if_none_match: str | None, etag: str) -> bool:
-    """
-    Check whether the client already has this version of the response.
-
-    :param if_none_match: the request's If-None-Match header, or None.
-    :param etag: the current ETag.
-
-    :returns: True when the header names etag (or "*").
-    """
-
-    if not if_none_match:
-        return False
-    target = etag.removeprefix(ETAG_WEAK_PREFIX)
-    for token in if_none_match.split(","):
-        candidate = token.strip()
-        if candidate == ETAG_ANY:
-            return True
-        if candidate.removeprefix(ETAG_WEAK_PREFIX) == target:
-            return True
-    return False
-
-
-def _cached_json(request: Request, payload: Any) -> Response:
-    """
-    Send payload with an ETag, or 304 if the client already has it.
-
-    :param request: the incoming HTTP request (for its If-None-Match
-        header).
-    :param payload: the JSON-serialisable response body.
-    :returns: a 200 JSON response, or an empty 304 response.
-    """
-    etag = _etag_for(payload)
-    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL}
-    if _matches_etag(request.headers.get("if-none-match"), etag):
-        return Response(status_code=HTTP_NOT_MODIFIED, headers=headers)
-    return JSONResponse(content=payload, headers=headers)
-
-
 def _parse_bbox(bbox: str | None) -> BoundingBox | None:
     """
     Parse the ?bbox= (map area) parameter.
@@ -156,8 +97,71 @@ def _parse_bbox(bbox: str | None) -> BoundingBox | None:
         return BoundingBox.from_param(bbox)
     except ValueError as error:
         raise HTTPException(
-            status_code=HTTP_UNPROCESSABLE, detail=str(error)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
         ) from error
+
+
+class EventListParameters(BaseModel):
+    """
+    The query string of GET /api/events, with a limit on each value so a
+    single request cannot ask for unbounded work.
+
+    :ivar tag: ?tag=, repeatable; an event matching any tag is listed.
+    :ivar tags: ?tags=, comma-separated tags (same meaning as tag).
+    :ivar group: ?group=, only events of this group (the group record's AT
+        URI, as /api/groups lists it).
+    :ivar search_text: ?q=, text to find in the name, description, place
+        name or address.
+    :ivar before: ?before=, only events that start before this time.
+    :ivar after: ?after=, only events that end after this time (default:
+        now, minus the grace period).
+    :ivar bbox: ?bbox=, only events inside this map area.
+    :ivar sort: ?sort=, "soonest" (by start time) or "newest" (by the
+        record's createdAt, newest first).
+    :ivar limit: ?limit=, the page size.
+    :ivar cursor: ?cursor=, the cursor of the previous page.
+    """
+
+    model_config = {"extra": "ignore", "populate_by_name": True}
+
+    tag: list[str] = Field(default_factory=list, max_length=MAX_TAG_PARAMS)
+    tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS_PARAMS)
+    group: str | None = Field(default=None, max_length=MAX_GROUP_URI_LENGTH)
+    search_text: str | None = Field(
+        default=None, alias="q", max_length=MAX_SEARCH_TEXT_LENGTH
+    )
+    before: datetime | None = None
+    after: datetime | None = None
+    bbox: str | None = Field(default=None, max_length=MAX_BBOX_LENGTH)
+    sort: SortOrder = "soonest"
+    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    cursor: str | None = Field(default=None, max_length=MAX_CURSOR_LENGTH)
+
+
+def _event_query(
+    parameters: EventListParameters, now: datetime, settings: Settings
+) -> EventQuery:
+    """
+    Turn the query string into the store's query.
+
+    :param parameters: the validated query string.
+    :param now: the current time.
+    :param settings: supplies the grace period for the default ?after=.
+    :returns: the query for EventStore.query_events.
+    :raises HTTPException: 422 for a bad bbox.
+    """
+    return EventQuery(
+        tags=_merge_tags(parameters.tag, parameters.tags),
+        group=parameters.group or None,
+        text=parameters.search_text or None,
+        starts_before=parameters.before,
+        ends_after=parameters.after or _visible_cutoff(now, settings),
+        bbox=_parse_bbox(parameters.bbox),
+        sort=parameters.sort,
+        limit=parameters.limit,
+        cursor=parameters.cursor or None,
+    )
 
 
 @router.get("/events")
@@ -165,24 +169,8 @@ def list_events(
     request: Request,
     store: Store,
     settings: SettingsDep,
-    tag: Annotated[
-        list[str], Query(default_factory=list, max_length=MAX_TAG_PARAMS)
-    ],
-    tags: Annotated[
-        list[str], Query(default_factory=list, max_length=MAX_TAGS_PARAMS)
-    ],
-    group: Annotated[
-        str | None, Query(max_length=MAX_GROUP_URI_LENGTH)
-    ] = None,
-    search_text: Annotated[
-        str | None, Query(alias="q", max_length=MAX_SEARCH_TEXT_LENGTH)
-    ] = None,
-    before: datetime | None = None,
-    after: datetime | None = None,
-    bbox: Annotated[str | None, Query(max_length=MAX_BBOX_LENGTH)] = None,
-    sort: SortOrder = "soonest",
-    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
-    cursor: Annotated[str | None, Query(max_length=MAX_CURSOR_LENGTH)] = None,
+    clock: ClockDep,
+    parameters: Annotated[EventListParameters, Query()],
 ) -> Response:
     """
     List current events matching the filters, one page at a time.
@@ -191,49 +179,31 @@ def list_events(
         header).
     :param store: the event index.
     :param settings: the validated backend settings.
-    :param tag: ?tag=, repeatable; an event matching any tag is listed.
-    :param tags: ?tags=, comma-separated tags (same meaning as tag).
-    :param group: ?group=, only events of this group (the group record's
-        AT URI, as /api/groups lists it).
-    :param search_text: ?q=, text to find in the name, description or place.
-    :param before: ?before=, only events that start before this time.
-    :param after: ?after=, only events that end after this time (default:
-        now, minus the grace period).
-    :param bbox: ?bbox=, only events inside this map area.
-    :param sort: ?sort=, "soonest" (by start time) or "newest" (by the
-        record's createdAt, newest first).
-    :param limit: ?limit=, the page size.
-    :param cursor: ?cursor=, the cursor of the previous page.
+    :param clock: returns the current time.
+    :param parameters: the filters, sort order and paging (see
+        EventListParameters).
     :returns: {"events": [...], "cursor": ...} with an ETag.
     :raises HTTPException: 422 for a bad bbox, 400 for a bad cursor.
     """
-    now = datetime.now(UTC)
-    query = EventQuery(
-        tags=_merge_tags(tag, tags),
-        group=group or None,
-        text=search_text or None,
-        starts_before=before,
-        ends_after=after or _visible_cutoff(now, settings),
-        bbox=_parse_bbox(bbox),
-        sort=sort,
-        limit=limit,
-        cursor=cursor or None,
-    )
+    now = clock()
+    query = _event_query(parameters, now, settings)
     try:
         page = store.query_events(query, now)
     except ValueError as error:
         raise HTTPException(
-            status_code=HTTP_BAD_REQUEST, detail="invalid cursor"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="invalid cursor"
         ) from error
     payload = {
         "events": [event_view(event, now) for event in page.events],
         "cursor": page.cursor,
     }
-    return _cached_json(request, payload)
+    return cached_json_response(request, payload)
 
 
 @router.get("/event")
-def get_event(uri: str, request: Request, store: Store) -> Response:
+def get_event(
+    uri: str, request: Request, store: Store, clock: ClockDep
+) -> Response:
     """
     Return one event with its announcements.
 
@@ -241,24 +211,25 @@ def get_event(uri: str, request: Request, store: Store) -> Response:
     :param request: the incoming HTTP request (for its If-None-Match
         header).
     :param store: the event index.
+    :param clock: returns the current time (decides the event's status).
     :returns: the event's JSON view, with an ETag.
     :raises HTTPException: 404 when no event has this URI.
     """
     event = store.get_event(uri)
     if event is None:
         raise HTTPException(
-            status_code=HTTP_NOT_FOUND, detail="event not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail="event not found"
         )
-    view = event_view(event, datetime.now(UTC))
+    view = event_view(event, clock())
     view["updates"] = [
         update_view(update) for update in store.list_updates(uri)
     ]
-    return _cached_json(request, view)
+    return cached_json_response(request, view)
 
 
 @router.get("/tags")
 def list_tags(
-    request: Request, store: Store, settings: SettingsDep
+    request: Request, store: Store, settings: SettingsDep, clock: ClockDep
 ) -> Response:
     """
     Return every tag on a visible event, with how many events use it.
@@ -267,18 +238,19 @@ def list_tags(
         header).
     :param store: the event index.
     :param settings: the validated backend settings.
+    :param clock: returns the current time.
     :returns: [{"value": tag, "count": n}, ...], with an ETag.
     """
-    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    cutoff = _visible_cutoff(clock(), settings)
     counts = store.list_tags(cutoff)
-    return _cached_json(
+    return cached_json_response(
         request, [count.model_dump(exclude_none=True) for count in counts]
     )
 
 
 @router.get("/groups")
 def list_groups(
-    request: Request, store: Store, settings: SettingsDep
+    request: Request, store: Store, settings: SettingsDep, clock: ClockDep
 ) -> Response:
     """
     Return every group hosting a visible event, with event counts.
@@ -287,9 +259,12 @@ def list_groups(
         header).
     :param store: the event index.
     :param settings: the validated backend settings.
+    :param clock: returns the current time.
     :returns: [{"value": group record AT URI, "count": n, "label": name to
         show}, ...], with an ETag.
     """
-    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    cutoff = _visible_cutoff(clock(), settings)
     counts = store.list_groups(cutoff)
-    return _cached_json(request, [count.model_dump() for count in counts])
+    return cached_json_response(
+        request, [count.model_dump() for count in counts]
+    )

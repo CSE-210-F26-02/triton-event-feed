@@ -5,7 +5,7 @@ import { didDocumentUrl, pdsUrlFromDidDocument } from "../src/atproto.js";
 import {
   SUBSCRIPTION_NSID,
   buildSubscriptionRecord,
-} from "../src/lexicon/validateSubscription.js";
+} from "../src/lexicon/subscriptionSchema.js";
 import { buildEventRecord } from "../src/records.js";
 import { jsonResponse, memoryStorage } from "./helpers.js";
 

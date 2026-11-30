@@ -1,6 +1,7 @@
 /**
- * STUB / DEV ONLY: a stand-in for the OAuth AuthProvider (frontend/auth/auth.js), so the
- * "Log in with Bluesky" tab works in `?mock` mode too, next to the app-password tab.
+ * TEST INFRASTRUCTURE (permanent): a stand-in for the OAuth AuthProvider
+ * (frontend/auth/auth.js), so the "Log in with Bluesky" tab works in `?mock` mode too,
+ * next to the app-password tab.
  *
  * Real OAuth sends the user to their account server's sign-in page and back. In mock
  * mode there is no such page, so startOAuthLogin remembers the request and reloads the
@@ -12,12 +13,17 @@
  * @module stubs/mockOAuth
  */
 import { MOCK_PDS_ORIGIN } from "./mockPds.js";
+import {
+  MOCK_OAUTH_PENDING_KEY,
+  MOCK_OAUTH_SESSION_KEY,
+} from "../login/savedLoginHints.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
 
-/** sessionStorage key of a login on its way to the (pretend) sign-in page. */
-export const MOCK_OAUTH_PENDING_KEY = "cm:mock-oauth-pending";
-/** localStorage key of the logged-in mock OAuth session (survives reloads). */
-export const MOCK_OAUTH_SESSION_KEY = "cm:mock-oauth-session";
+// sessionStorage key of a login on its way to the (pretend) sign-in page, and the
+// sessionStorage key of the logged-in mock OAuth session (survives reloads; like every
+// session with tokens, never localStorage, even fake ones). Defined in
+// login/savedLoginHints.js, which looks for them at startup.
+export { MOCK_OAUTH_PENDING_KEY, MOCK_OAUTH_SESSION_KEY };
 
 /** The fake PDS accepts any password; the mock sign-in uses this one. */
 const MOCK_SIGN_IN_PASSWORD = "mock-oauth-sign-in";
@@ -90,14 +96,14 @@ const sessionView = (savedSession, pdsFetch) => ({
  * Create the mock AuthProvider.
  * @param {{pdsFetch: (url: string, init?: RequestInit) => Promise<Response>,
  *   storage?: Storage|null, pendingStorage?: Storage|null, reload?: () => void}}
- *   dependencies - the fake PDS, where the session (localStorage) and the in-flight
- *   login (sessionStorage) are kept, and how to "leave" the page (injected for tests)
+ *   dependencies - the fake PDS, where the session and the in-flight login are kept
+ *   (both sessionStorage), and how to "leave" the page (injected for tests)
  * @returns {object} - oAuthSession, oAuthRestore, startOAuthLogin, logout,
  *   invalidateSession: the AuthProvider members OAuthLogin uses
  */
 export function createMockAuthProvider({
   pdsFetch,
-  storage = getStorage("localStorage"),
+  storage = getStorage("sessionStorage"),
   pendingStorage = getStorage("sessionStorage"),
   reload = () => globalThis.location.reload(),
 }) {

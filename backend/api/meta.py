@@ -8,9 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from api.deps import get_app_settings
+from atproto_ids import EVENT_NSID, LISTENER_NSID
 from config import Settings
 from identity.service_auth import GET_NOTIFICATIONS_METHOD, service_audience
-from models import EVENT_NSID, LISTENER_NSID
 
 router = APIRouter(prefix="/api")
 
@@ -27,12 +27,13 @@ def health() -> dict[str, bool]:
     return {"ok": True}
 
 
-@router.get("/health/check")
+@router.get("/health/check", deprecated=True)
 def health_check() -> dict[str, str]:
     """
     Report that the API is up, as a readable status message.
 
-    Kept alongside /api/health for callers that already use this path.
+    Deprecated: use /api/health. Kept only for callers that already use
+    this path; the OpenAPI reference (/docs) marks it deprecated.
 
     :returns: {"status": "API is running"}.
     """

@@ -25,33 +25,19 @@ Example:
     ['subject is required', 'createdAt is required']
 """
 
-import json
-import re
-from pathlib import Path
 from typing import Any
 
-from models import SUBSCRIPTION_NSID
+from pydantic import ValidationError
 
-from .event import EVENT_NSID, parse_datetime
+from atproto_ids import EVENT_NSID, SUBSCRIPTION_NSID, parse_at_uri
+from models import SubscriptionRecord
 
-# backend/lexicon/subscription.py -> parents[2] is the repo root.
-LEXICON_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "lexicons"
-    / "app"
-    / "communitymap"
-    / "subscription.json"
-)
+from .common import InvalidRecord, check_datetime, load_lexicon, record_schema
 
-with LEXICON_PATH.open(encoding="utf-8") as _lexicon_file:
-    LEXICON = json.load(_lexicon_file)
+LEXICON = load_lexicon(SUBSCRIPTION_NSID)
 
-_RECORD = LEXICON["defs"]["main"]["record"]
+_RECORD = record_schema(LEXICON)
 SUBSCRIPTION_REQUIRED: list[str] = _RECORD["required"]
-
-# The shape of a record's address (AT URI):
-# at://<account DID>/<record type NSID>/<record key>.
-_RECORD_URI_RE = re.compile(r"^at://([^/]+)/([^/]+)/([^/?#]+)$")
 
 
 def _check_subject_uri(subject_uri: Any) -> list[str]:
@@ -66,8 +52,8 @@ def _check_subject_uri(subject_uri: Any) -> list[str]:
     """
     if not isinstance(subject_uri, str) or not subject_uri.startswith("at://"):
         return ['subject.uri must be a string starting with "at://"']
-    match = _RECORD_URI_RE.match(subject_uri)
-    if not match or match.group(2) != EVENT_NSID:
+    subject_address = parse_at_uri(subject_uri)
+    if subject_address is None or subject_address.collection != EVENT_NSID:
         return [f"subject.uri must point at an {EVENT_NSID} record"]
     return []
 
@@ -122,9 +108,32 @@ def validate_subscription(record: Any) -> list[str]:
 
     if "subject" in record:
         errors += _check_subject(record["subject"])
-    if "createdAt" in record and parse_datetime(record["createdAt"]) is None:
-        errors.append(
-            "createdAt must be a datetime with a timezone, "
-            'e.g. "2026-12-01T18:00:00.000Z"'
-        )
+    if "createdAt" in record:
+        errors += check_datetime(record["createdAt"], "createdAt")
     return errors
+
+
+class InvalidSubscriptionRecord(InvalidRecord):
+    """
+    A subscription record that breaks the lexicon.
+
+    :ivar problems: one readable message per broken rule.
+    """
+
+
+def parse_subscription(record: Any) -> SubscriptionRecord:
+    """
+    Check a subscription record against the lexicon and return its model.
+
+    :param record: the record's JSON (untrusted), e.g. from the subscriber's
+        PDS by way of Jetstream.
+    :returns: the record as a SubscriptionRecord.
+    :raises InvalidSubscriptionRecord: listing every broken rule.
+    """
+    problems = validate_subscription(record)
+    if problems:
+        raise InvalidSubscriptionRecord(problems)
+    try:
+        return SubscriptionRecord.model_validate(record)
+    except ValidationError as error:  # a shape the validator let through
+        raise InvalidSubscriptionRecord([str(error)]) from error

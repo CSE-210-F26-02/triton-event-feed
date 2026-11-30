@@ -1,6 +1,6 @@
 {
-  "name": "Community Map",
-  "short_name": "CommMap",
+  "name": "Triton Event Feed",
+  "short_name": "Triton Events",
   "description": "Campus events at UCSD, live.",
   "start_url": "./",
   "scope": "./",

@@ -10,6 +10,7 @@ import {
   createMapView,
   createMarkerLayer,
   createPinMap,
+  loadLeaflet,
   whenOnScreen,
 } from "../src/views/mapView.js";
 import { createGeo } from "../src/geo.js";
@@ -519,5 +520,34 @@ describe("map loads once it is on screen", () => {
     await view.show([]);
     expect(load).toHaveBeenCalledTimes(2);
     expect(waitUntilOnScreen).toHaveBeenCalledOnce();
+  });
+});
+
+describe("loadLeaflet checks the CDN files' integrity", () => {
+  it("adds Leaflet's stylesheet and script with their SRI hashes, fetched with CORS", async () => {
+    vi.stubGlobal("L", undefined);
+    try {
+      const loading = loadLeaflet(TEST_MAP_CONFIG);
+      const stylesheet = document.head.querySelector(
+        `link[href="${TEST_MAP_CONFIG.leafletCss}"]`,
+      );
+      const script = document.head.querySelector(
+        `script[src="${TEST_MAP_CONFIG.leafletJs}"]`,
+      );
+      expect(stylesheet.getAttribute("integrity")).toBe(
+        TEST_MAP_CONFIG.leafletCssIntegrity,
+      );
+      expect(script.getAttribute("integrity")).toBe(
+        TEST_MAP_CONFIG.leafletJsIntegrity,
+      );
+      for (const element of [stylesheet, script])
+        expect(element.getAttribute("crossorigin")).toBe("anonymous");
+      const leaflet = fakeLeaflet();
+      vi.stubGlobal("L", leaflet);
+      script.onload();
+      await expect(loading).resolves.toBe(leaflet);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

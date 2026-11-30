@@ -42,6 +42,8 @@ describe("loadConfig", () => {
       map: {
         leafletJs: "https://leaflet.test/leaflet.js",
         leafletCss: "https://leaflet.test/leaflet.css",
+        leafletJsIntegrity: "sha384-dGVzdGxlYWZsZXRqcw==",
+        leafletCssIntegrity: "sha384-dGVzdGxlYWZsZXRjc3M=",
         tileUrl: "https://tiles.test/{z}/{x}/{y}.png",
         attribution: "&copy; Test tiles",
         maxZoom: 19,
@@ -127,6 +129,24 @@ describe("loadConfig", () => {
     expect(problemsFor(env({ VITE_MAP_TILE_URL: value }))[0]).toMatch(
       /^VITE_MAP_TILE_URL must be/,
     );
+  });
+
+  it.each([
+    ["VITE_LEAFLET_JS_INTEGRITY", "cxOPjt7s7Iz04uaH"],
+    ["VITE_LEAFLET_JS_INTEGRITY", "md5-cxOPjt7s7Iz04uaH"],
+    ["VITE_LEAFLET_CSS_INTEGRITY", "sha384-not base64!"],
+  ])("rejects a malformed integrity hash %s=%s", (name, value) => {
+    expect(problemsFor(env({ [name]: value }))[0]).toMatch(
+      new RegExp(`^${name} must be an SRI hash`),
+    );
+  });
+
+  it("requires both Leaflet integrity hashes", () => {
+    const problems = problemsFor(
+      env({ VITE_LEAFLET_JS_INTEGRITY: "", VITE_LEAFLET_CSS_INTEGRITY: " " }),
+    );
+    expect(problems).toContain("VITE_LEAFLET_JS_INTEGRITY is required");
+    expect(problems).toContain("VITE_LEAFLET_CSS_INTEGRITY is required");
   });
 
   it.each([
@@ -238,7 +258,6 @@ describe("app startup with a bad config", () => {
   });
 
   it("shows what is wrong instead of starting", async () => {
-    globalThis.__CM_NO_AUTOSTART__ = true;
     const { start } = await import("../src/app.js");
     document.body.innerHTML = '<div id="list" aria-busy="true"></div>';
     vi.stubEnv("VITE_MAP_TILE_URL", "not-a-tile-url");

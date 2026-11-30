@@ -37,18 +37,20 @@ from api import (
     subscriptions,
 )
 from config import Settings, configure_logging, load_settings_from_environment
-from expiry import run_expiry_loop
-from identity.did_documents import SigningKeyResolver
+from identity.did_documents import DevSigningKeyResolver, SigningKeyResolver
 from identity.service_auth import ServiceAuthVerifier, service_audience
 from identity.stream_tickets import StreamTickets
 from ingest.handles import HandleResolver
-from ingest.ical import run_ical_loop
 from ingest.jetstream import JetstreamClient, ListenerChangeSignal
 from ingest.processor import CommitProcessor
+from jobs.expiry import run_expiry_loop
+from jobs.ical_poll import run_ical_loop
 from notify.base import Notifier
 from notify.service import SubscriptionNotifier
 from store.base import EventStore
 from store.sqlite import SqliteStore
+from utils.clock import utcnow
+from utils.security_headers import SecurityHeadersMiddleware
 from utils.static_files import FrontendStaticFiles
 
 logger = logging.getLogger(__name__)
@@ -118,7 +120,14 @@ def _start_background_tasks(
     """
     tasks = [
         asyncio.create_task(run_expiry_loop(store, notifier, settings)),
-        asyncio.create_task(run_ical_loop(store, notifier, settings)),
+        asyncio.create_task(
+            run_ical_loop(
+                store,
+                notifier,
+                settings.ical_feed_urls,
+                settings.ical_interval_seconds,
+            )
+        ),
     ]
     if settings.jetstream_enabled:
         jetstream_client = JetstreamClient(
@@ -139,6 +148,19 @@ async def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
     for task in tasks:
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+def _build_signing_key_resolver(settings: Settings) -> SigningKeyResolver:
+    """
+    Choose the signing key resolver: the dev one, which also accepts DID
+    documents through POST /api/dev/did-documents, only in dev mode.
+
+    :param settings: the validated settings; dev_mode is used.
+    :returns: a DevSigningKeyResolver in dev mode, else SigningKeyResolver.
+    """
+    if settings.dev_mode:
+        return DevSigningKeyResolver()
+    return SigningKeyResolver()
 
 
 def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
@@ -168,7 +190,7 @@ def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
             resolver,
             on_listeners_changed=listener_changes.notify,
         )
-        signing_keys = SigningKeyResolver()
+        signing_keys = _build_signing_key_resolver(settings)
         app.state.settings, app.state.store = settings, store
         app.state.notifier, app.state.processor = notifier, processor
         app.state.signing_keys = signing_keys
@@ -176,6 +198,7 @@ def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
             service_audience(settings.service_did), signing_keys
         )
         app.state.stream_tickets = StreamTickets()
+        app.state.clock = utcnow
         tasks = []
         if background:
             tasks = _start_background_tasks(
@@ -207,11 +230,14 @@ def warn_about_missing_site_url(settings: Settings) -> bool:
 
 def _add_middleware(app: FastAPI, settings: Settings) -> None:
     """
-    Add response compression and CORS.
+    Add response compression, CORS and the security headers.
 
     :param app: the application to configure.
     :param settings: the validated settings; cors_allowed_origins is used.
     """
+    # Added first, so it wraps closest to the app: every response gets the
+    # headers, whatever the other middleware do (utils/security_headers.py).
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=GZIP_MINIMUM_SIZE_BYTES)
     app.add_middleware(
         CORSMiddleware,

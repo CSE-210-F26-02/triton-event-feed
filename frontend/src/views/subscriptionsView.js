@@ -11,7 +11,7 @@
  * @module views/subscriptionsView
  */
 import { createElementTree } from "../dom.js";
-import { isEnded } from "../filters.js";
+import { isEnded } from "../eventStatus.js";
 import { isPlainObject } from "../lexicon/eventView.js";
 import { renderCard } from "./listView.js";
 import { renderPrivacyNote } from "./subscribeButton.js";

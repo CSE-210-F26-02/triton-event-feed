@@ -1,5 +1,5 @@
 /**
- * HTTP client for the Community Map AppView (docs/projects/triton-event-feed/CONTRACTS.md).
+ * HTTP client for the Triton Event Feed AppView (docs/projects/triton-event-feed/CONTRACTS.md).
  * "AppView" is the AT Protocol name for our backend: it collects the event records hosts
  * save in their own accounts and serves them as a searchable index.
  *
@@ -12,8 +12,11 @@ import { createCache } from "./cache.js";
 /** Error for non-2xx responses (and offline with nothing cached). */
 export class ApiError extends Error {
   /**
-   * @param {string} message
-   * @param {{status?: number, body?: any, offline?: boolean}} [info]
+   * Create an API error.
+   * @param {string} message - what went wrong, shown to the user
+   * @param {{status?: number, body?: any, offline?: boolean}} [info] - the HTTP status
+   *   (0 when no response arrived), the parsed error body, and whether the request
+   *   failed because the network was unreachable
    */
   constructor(message, { status = 0, body = null, offline = false } = {}) {
     super(message);
@@ -232,6 +235,13 @@ async function send(client, method, path, body, { params, headers } = {}) {
 }
 
 /**
+ * A one-time ticket for opening the live notification stream.
+ * @typedef {object} StreamTicket
+ * @property {string} ticket - pass to notificationStreamUrl; works once
+ * @property {number} expiresInSeconds - how long the ticket stays valid
+ */
+
+/**
  * The notification endpoints (backend/api/subscriptions.py). Notifications are given
  * only to their account: each request carries a service auth token from that account's
  * own PDS (see serviceAuth.js), and the live stream is opened with a one-time ticket.
@@ -259,11 +269,10 @@ function notificationEndpoints(client) {
      * Buy a one-time ticket for the live stream with a service auth token.
      * @param {string} subscriberId - the subscriber's DID
      * @param {string} authToken - a fresh service auth token for subscriberId
-     * @returns {Promise<{data: {ticket: string, expiresInSeconds: number}}>} - the
-     *   ticket, shaped like a GET result
+     * @returns {Promise<StreamTicket>} - the ticket (a write, so never from cache)
      */
-    notificationStreamTicket: async (subscriberId, authToken) => ({
-      data: await send(
+    notificationStreamTicket: (subscriberId, authToken) =>
+      send(
         client,
         "POST",
         "/api/notifications/stream-ticket",
@@ -273,7 +282,6 @@ function notificationEndpoints(client) {
           headers: bearer(authToken),
         },
       ),
-    }),
     /**
      * The live stream's URL, for EventSource.
      * @param {string} subscriberId - the subscriber's DID
@@ -308,7 +316,11 @@ export function createApi({
   return {
     /** @returns {Promise<GetResult>} `{ok:true}` */
     health: () => get(client, "/api/health", undefined, { useCache: false }),
-    /** @returns {Promise<GetResult>} `{devMode, jetstreamEnabled, eventNsid, listenerNsid}` */
+    /**
+     * The backend's public settings (backend/api/meta.py).
+     * @returns {Promise<GetResult>} - `{devMode, jetstreamEnabled, eventNsid, listenerNsid,
+     *   notificationsAudience, notificationsMethod}`
+     */
     config: () => get(client, "/api/config"),
     /**
      * @param {{tag?: string[], group?: string, q?: string, before?: string, after?: string,

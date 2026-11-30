@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { recordWriterFor } from "../src/repoRecords.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
-import { buildSubscriptionRecord } from "../src/lexicon/validateSubscription.js";
+import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import {
   MOCK_PDS_ORIGIN,
   MOCK_PDS_STORAGE_KEY,

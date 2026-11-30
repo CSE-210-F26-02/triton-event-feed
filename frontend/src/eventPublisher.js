@@ -9,7 +9,7 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module eventPublisher
  */
-import { parseAtUri } from "./records.js";
+import { parseAtUri } from "./atUri.js";
 import { NOT_LOGGED_IN_MESSAGE } from "./repoRecords.js";
 
 /**

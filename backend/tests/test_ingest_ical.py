@@ -10,12 +10,22 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from ingest.ical import event_uri, import_feed, parse_ics, run_ical_loop
+from ingest.ical import event_uri, import_feed, parse_ics
+from jobs.ical_poll import run_ical_loop
 from tests.ingest_fakes import FakeNotifier, FakeStore, utc_datetime
-from tests.settings_factory import make_test_settings
 
 FEED_URL = "https://calendar.example.edu/events.ics"
 FIXED_NOW = utc_datetime(2026, 11, 11, 12)
+
+
+def allow_all(url: str) -> bool:
+    """
+    A URL guard that lets every URL through (the tests' feeds are fake).
+
+    :param url: the URL about to be fetched.
+    :returns: always True.
+    """
+    return True
 
 
 def fixed_clock():
@@ -199,18 +209,26 @@ async def test_import_feed_upserts_and_notifies_changes() -> None:
     )
 
     assert (
-        await import_feed(FEED_URL, store, notifier, client, fixed_clock) == 1
+        await import_feed(
+            FEED_URL, store, notifier, client, fixed_clock, url_guard=allow_all
+        )
+        == 1
     )
     (uri,) = store.events
     first = store.events[uri]
     assert (
-        await import_feed(FEED_URL, store, notifier, client, fixed_clock) == 1
+        await import_feed(
+            FEED_URL, store, notifier, client, fixed_clock, url_guard=allow_all
+        )
+        == 1
     )
     assert (
         store.events[uri] is first
     )  # re-import of identical feed is "unchanged"
     assert notifier.published == []
-    await import_feed(FEED_URL, store, notifier, client, fixed_clock)
+    await import_feed(
+        FEED_URL, store, notifier, client, fixed_clock, url_guard=allow_all
+    )
     assert notifier.published == [
         (uri, "updated", "Location changed: Price Center → Sun God Lawn")
     ]
@@ -224,6 +242,7 @@ async def test_import_feed_http_error() -> None:
             FakeStore(),
             FakeNotifier(),
             mock_client(["x"], status=404),
+            url_guard=allow_all,
         )
 
 
@@ -257,16 +276,13 @@ async def test_run_ical_loop_survives_errors() -> None:
             raise asyncio.CancelledError
 
     store = FakeStore()
-    settings = make_test_settings(
-        ical_feed_urls=["https://bad.example/x.ics", FEED_URL],
-        ical_interval_seconds=7,
-    )
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     with pytest.raises(asyncio.CancelledError):
         await run_ical_loop(
             store,
             FakeNotifier(),
-            settings,
+            ["https://bad.example/x.ics", FEED_URL],
+            7,
             client=client,
             sleep=sleep,
             clock=fixed_clock,
@@ -276,9 +292,7 @@ async def test_run_ical_loop_survives_errors() -> None:
 
 
 async def test_run_ical_loop_no_feeds_returns() -> None:
-    await run_ical_loop(
-        FakeStore(), FakeNotifier(), make_test_settings(ical_feed_urls=[])
-    )
+    await run_ical_loop(FakeStore(), FakeNotifier(), [], 7)
 
 
 def test_event_uri_is_stable_across_releases():

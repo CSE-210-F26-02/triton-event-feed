@@ -40,8 +40,10 @@ const VARIANT_CLASS = Object.freeze({ primary: "btn--primary", plain: "" });
 /**
  * Render the toggle for one event, or null when it should not be shown.
  * @param {object} event EventView (passed back to onToggle, so it keeps its cid)
- * @param {SubscribeButtonOpts} [options]
- * @returns {HTMLButtonElement|null}
+ * @param {SubscribeButtonOpts} [options] - its state (subscribed, ended), look and click
+ *   handler
+ * @returns {HTMLButtonElement|null} - the button, or null for an ended event the user
+ *   does not follow
  */
 export function renderSubscribeButton(event, options = {}) {
   const subscribed = Boolean(options.subscribed);
@@ -66,8 +68,8 @@ export function renderSubscribeButton(event, options = {}) {
 
 /**
  * Visible privacy help text (detail page).
- * @param {string} [id]
- * @returns {HTMLElement}
+ * @param {string} [id] - the element id, for aria-describedby on the button
+ * @returns {HTMLElement} - the note paragraph
  */
 export const renderPrivacyNote = (id = PRIVACY_NOTE_ID) =>
   createElementTree(

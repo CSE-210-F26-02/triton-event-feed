@@ -2,6 +2,7 @@
  * Pure functions over filter state and event lists.
  * @module filters
  */
+import { isLatitude, isLongitude } from "./coordinates.js";
 
 /**
  * Event list orders the AppView supports (GET /api/events?sort=).
@@ -114,8 +115,7 @@ export function coordsOf(event) {
     return null;
   const lat = Number(eventLocation.lat);
   const lng = Number(eventLocation.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (!isLatitude(lat) || !isLongitude(lng)) return null;
   return { lat, lng };
 }
 
@@ -242,27 +242,4 @@ export function groupByDay(events, { now = new Date(), locale } = {}) {
         ? 1
         : 0,
   );
-}
-
-/**
- * True when the event was edited after it was first indexed.
- * @param {{updatedAt?: string, indexedAt?: string}} event
- * @returns {boolean}
- */
-export function isUpdated(event) {
-  if (!event?.updatedAt || !event?.indexedAt) return false;
-  return new Date(event.updatedAt) > new Date(event.indexedAt);
-}
-
-/**
- * True when the event is over: the backend marked it "ended" (#10), or its end time passed.
- * STUB(#10): until the backend expires events, the client-side end-time check does the work.
- * @param {{status?: string, endsAt?: string}} event
- * @param {Date} [now]
- * @returns {boolean}
- */
-export function isEnded(event, now = new Date()) {
-  if (event?.status === "ended") return true;
-  const endTime = Date.parse(event?.endsAt);
-  return Number.isFinite(endTime) && endTime <= now.getTime();
 }

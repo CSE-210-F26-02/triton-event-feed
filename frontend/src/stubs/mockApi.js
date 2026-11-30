@@ -1,12 +1,13 @@
 /**
- * STUB / DEV ONLY: an in-browser fake of the AppView API (our backend's /api/*, which
- * serves the index of events collected from the network) so the UI can be previewed
- * before the backend exists. Enabled only by adding `?mock` to the page URL
- * (e.g. http://localhost:5173/?mock). Never loaded otherwise; delete this file once
- * the real backend serves /api/*.
+ * TEST INFRASTRUCTURE (permanent): an in-browser fake of the AppView API (our backend's
+ * /api/*, which serves the index of events collected from the network), for the offline
+ * demo and the `?mock` e2e stories. Enabled only by adding `?mock` to the page URL
+ * (e.g. http://localhost:5173/?mock); never loaded otherwise. It must answer like the
+ * real backend (backend/api/), e.g. its ?q= search covers the same fields.
  * @module stubs/mockApi
  */
 import { describeGroup } from "../lexicon/eventView.js";
+import { buildAtUri } from "../atUri.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { storageGet, storageSet, getStorage } from "../util.js";
 
@@ -50,7 +51,7 @@ function demoDid() {
  * @returns {{uri: string, cid: string}}
  */
 const mockGroupRef = (ownerDid, groupRecordKey) => ({
-  uri: `at://${ownerDid}/${GROUP_NSID}/${groupRecordKey}`,
+  uri: buildAtUri(ownerDid, GROUP_NSID, groupRecordKey),
   cid: MOCK_CID,
 });
 
@@ -62,7 +63,7 @@ const mockGroupRef = (ownerDid, groupRecordKey) => ({
  */
 function mockEvent({ authorDid, recordKey, ...fields }) {
   return {
-    uri: `at://${authorDid}/${EVENT_NSID}/${recordKey}`,
+    uri: buildAtUri(authorDid, EVENT_NSID, recordKey),
     cid: MOCK_CID,
     authorDid,
     source: "atproto",
@@ -188,13 +189,13 @@ const normalizeTag = (tag) =>
     : "";
 
 /**
- * The text ?q= searches, like the backend's: name, description and place name, in
- * lower case (`_search_text` in backend/store/sqlite.py).
+ * The text ?q= searches, like the backend's: name, description, place name and address,
+ * in lower case (`_search_text` in backend/store/sqlite.py).
  * @param {object} event - an EventView
  * @returns {string} - the searchable text
  */
 const searchText = (event) =>
-  [event.name, event.description, event.location?.name]
+  [event.name, event.description, event.location?.name, event.location?.address]
     .filter((field) => typeof field === "string")
     .join("\n")
     .toLowerCase();

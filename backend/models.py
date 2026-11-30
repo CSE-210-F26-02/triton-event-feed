@@ -15,6 +15,9 @@ docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md):
 
 Lexicon record JSON is camelCase; Python attributes are snake_case. Use
 `model_validate(record_json)` to parse and `model_dump(by_alias=True)` to emit.
+
+Record type names, DIDs and AT URIs are spelled in atproto_ids.py; the HTTP
+API's own limits live in api/.
 """
 
 from __future__ import annotations
@@ -32,29 +35,11 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-# Record type names (NSIDs). Every record says which type it is, the way a
-# file extension does, and Jetstream filters by these names.
-EVENT_NSID = "app.communitymap.event"
-LISTENER_NSID = "app.communitymap.listener"
-SUBSCRIPTION_NSID = "app.communitymap.subscription"
-# The record type an event's group points at; its lexicon is still to come
-# (#17), so for now only its address (and so its record key) is known.
-GROUP_NSID = "app.communitymap.group"
-# Separator before an AT URI's last part, its record key.
-URI_PATH_SEPARATOR = "/"
-POST_NSID = "app.bsky.feed.post"
+from atproto_ids import EVENT_NSID, record_key_of
 
-# An account's permanent id (DID), e.g. "did:plc:ab12cd". Subscriptions and
-# notifications belong to the subscriber's DID. Syntax and length limit from
-# the AT Protocol DID spec (https://atproto.com/specs/did).
-DID_PATTERN = r"^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$"
-MAX_DID_LENGTH = 2048
-
-# The event lexicon's field limits live in lexicons/app/communitymap/event.json
-# and are applied by lexicon/event.py; they are not repeated here.
-MAX_HASHTAG_LENGTH = 64
-# Longest ?group= accepted: a group is named by its record's AT URI.
-MAX_GROUP_URI_LENGTH = 1000
+# Record field limits live in the lexicons (lexicons/app/communitymap/*.json)
+# and are applied by the validators in lexicon/; they are not repeated here.
+# Paging limits for EventQuery: how many events one page holds.
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 BBOX_PARTS = 4
@@ -64,6 +49,21 @@ MIN_LATITUDE, MAX_LATITUDE = -90.0, 90.0
 MIN_LONGITUDE, MAX_LONGITUDE = -180.0, 180.0
 
 HASHTAG_PREFIX = "#"
+
+
+def normalize_tag(tag: str) -> str:
+    """
+    Turn a tag or hashtag as someone typed it into the form we store and
+    compare: no surrounding whitespace, no leading "#", lower case.
+
+    The one place this rule lives; event tags, listener hashtags, iCal
+    categories, post hashtags and the ?tag= filter all use it, so "#Food",
+    " food" and "FOOD" always mean the same tag.
+
+    :param tag: the tag as written, e.g. " #FreeFood".
+    :returns: the normalized tag, e.g. "freefood" ("" when nothing is left).
+    """
+    return tag.strip().lstrip(HASHTAG_PREFIX).lower()
 
 
 class _Camel(BaseModel):
@@ -92,7 +92,7 @@ def group_label(group_uri: str) -> str:
     :param group_uri: e.g. "at://did:plc:acm/app.communitymap.group/acm".
     :returns: e.g. "acm".
     """
-    return group_uri.rsplit(URI_PATH_SEPARATOR, 1)[-1]
+    return record_key_of(group_uri)
 
 
 class Location(_Camel):
@@ -134,7 +134,7 @@ class EventRecord(_Camel):
         """
         normalized: list[str] = []
         for tag in tags:
-            cleaned = tag.strip().lstrip(HASHTAG_PREFIX).lower()
+            cleaned = normalize_tag(tag)
             if cleaned and cleaned not in normalized:
                 normalized.append(cleaned)
         return normalized
@@ -197,11 +197,13 @@ class ListenerRecord(_Camel):
 
     Exactly the app.communitymap.listener record: "when I post on Bluesky
     with #hashtag, attach the post to the event at `subject`" (subject is
-    that event's AT URI).
+    that event's AT URI). Build it with lexicon.listener.parse_listener,
+    which checks the lexicon's rules (such as the hashtag's length in
+    bytes) first.
     """
 
     subject: str
-    hashtag: str = Field(min_length=1, max_length=MAX_HASHTAG_LENGTH)
+    hashtag: str
     created_at: datetime
 
     @field_validator("hashtag")
@@ -213,7 +215,23 @@ class ListenerRecord(_Camel):
         :param hashtag: the hashtag as written in the record.
         :returns: the cleaned hashtag.
         """
-        return hashtag.strip().lstrip(HASHTAG_PREFIX).lower()
+        return normalize_tag(hashtag)
+
+
+class SubscriptionRecord(_Camel):
+    """
+    A user's request to be notified about one event.
+
+    Exactly the app.communitymap.subscription record. Build it with
+    lexicon.subscription.parse_subscription, which checks the lexicon first.
+
+    :ivar subject: the followed event: its AT URI and the version (CID)
+        that was followed.
+    :ivar created_at: when the user subscribed.
+    """
+
+    subject: StrongRef
+    created_at: datetime
 
 
 class Listener(_Camel):
@@ -347,7 +365,8 @@ class EventQuery(_Camel):
     # Match ANY of these tags.
     tags: list[str] = Field(default_factory=list)
     group: str | None = None
-    # Case-insensitive substring over name, description and location.
+    # Case-insensitive substring over name, description, place name and
+    # address (store/sqlite.py _search_text).
     text: str | None = None
     starts_before: datetime | None = None
     # Default: now (hide expired events).

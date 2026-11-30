@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from models import (
-    HASHTAG_PREFIX,
     Count,
     EventQuery,
     EventRecord,
@@ -30,6 +29,7 @@ from models import (
     Page,
     SortOrder,
     group_label,
+    normalize_tag,
 )
 from store.base import UpsertResult
 
@@ -40,8 +40,14 @@ CURSOR_PARTS = 3
 # Version of the tables' layout (SQLite's PRAGMA user_version). Version 2:
 # events follow the nested lexicon (ADR 0001): location.lat/lng required,
 # group is a strongRef whose AT URI is stored in grp, and source_url is a
-# column (index metadata for iCal events), not part of the record.
-SCHEMA_VERSION = 2
+# column (index metadata for iCal events), not part of the record. Version 3:
+# the search column also holds the location's address (_search_text).
+SCHEMA_VERSION = 3
+# The layout whose events cannot be read any more and must be dropped; newer
+# layouts are upgraded in place (_refresh_search_text).
+FIRST_READABLE_SCHEMA_VERSION = 2
+# The first layout whose search column includes the address.
+SEARCH_INCLUDES_ADDRESS_VERSION = 3
 # Tables holding events stored in an older layout; they are emptied by the
 # upgrade, and refilled from the network and seed.py (the index can always be
 # rebuilt, because the events themselves live in their hosts' accounts).
@@ -225,24 +231,19 @@ def decode_cursor(
     return to_iso(from_iso(parts[1])), parts[2]
 
 
-def _normalize_tag(tag: str) -> str:
-    """
-    Lower-case a tag and strip whitespace and a leading "#".
-
-    :param tag: the tag as typed.
-    :returns: the tag as stored.
-    """
-    return tag.strip().lstrip(HASHTAG_PREFIX).lower()
-
-
 def _search_text(record: EventRecord) -> str:
     """
     Build the lower-cased text that ?q= searches.
 
     :param record: the event's content.
-    :returns: its name, description and place name, one per line.
+    :returns: its name, description, place name and address, one per line.
     """
-    fields = [record.name, record.description, record.location.name or ""]
+    fields = [
+        record.name,
+        record.description,
+        record.location.name or "",
+        record.location.address or "",
+    ]
     return "\n".join(fields).lower()
 
 
@@ -321,7 +322,7 @@ def _filter_clauses(
     """
     where = ["ends_at >= ?"]
     params: list[Any] = [to_iso(query.ends_after or now)]
-    tags = [tag for tag in (_normalize_tag(tag) for tag in query.tags) if tag]
+    tags = [tag for tag in (normalize_tag(tag) for tag in query.tags) if tag]
     if tags:
         marks = ",".join("?" * len(tags))
         where.append(
@@ -460,26 +461,71 @@ class SqliteStore:
         self._connection.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._connection.execute("PRAGMA journal_mode=WAL")
-        self._upgrade_old_layout()
+        stored_version = self._stored_schema_version()
+        self._upgrade_old_layout(stored_version)
         self._connection.executescript(SCHEMA)
+        self._refresh_search_text(stored_version)
         self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
-    def _upgrade_old_layout(self) -> None:
+    def _stored_schema_version(self) -> int | None:
         """
-        Empty the event tables of a database made before SCHEMA_VERSION.
+        Read the layout version of the events already in the database.
 
-        Their events follow the old flat lexicon and can no longer be read;
-        the network and seed.py refill the index.
+        :returns: the stored PRAGMA user_version, or None when the database
+            has no events table yet (a new database needs no upgrade).
         """
-        version = self._connection.execute("PRAGMA user_version").fetchone()[0]
         has_events = self._connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table'"
             " AND name = 'events'"
         ).fetchone()
-        if version >= SCHEMA_VERSION or not has_events:
+        if not has_events:
+            return None
+        return self._connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def _upgrade_old_layout(self, stored_version: int | None) -> None:
+        """
+        Empty the event tables of a database made before
+        FIRST_READABLE_SCHEMA_VERSION.
+
+        Their events follow the old flat lexicon and can no longer be read;
+        the network and seed.py refill the index.
+
+        :param stored_version: the layout version found on disk, or None.
+        """
+        if (
+            stored_version is None
+            or stored_version >= FIRST_READABLE_SCHEMA_VERSION
+        ):
             return
         for table in TABLES_DROPPED_BY_UPGRADE:
             self._connection.execute(f"DROP TABLE IF EXISTS {table}")
+
+    def _refresh_search_text(self, stored_version: int | None) -> None:
+        """
+        Rebuild every event's search column from its stored record, for a
+        database whose search text was built without the address.
+
+        Upgrades in place: the events stay indexed, only the derived search
+        column is recomputed (by _search_text, the one place it is defined).
+
+        :param stored_version: the layout version found on disk, or None.
+        """
+        if (
+            stored_version is None
+            or stored_version < FIRST_READABLE_SCHEMA_VERSION
+            or stored_version >= SEARCH_INCLUDES_ADDRESS_VERSION
+        ):
+            return
+        rows = self._connection.execute(
+            "SELECT uri, record FROM events"
+        ).fetchall()
+        with self._connection:
+            for row in rows:
+                record = EventRecord.model_validate(json.loads(row["record"]))
+                self._connection.execute(
+                    "UPDATE events SET search = ? WHERE uri = ?",
+                    (_search_text(record), row["uri"]),
+                )
 
     def close(self) -> None:
         """
@@ -640,6 +686,25 @@ class SqliteStore:
             uris = [row["uri"] for row in rows]
             _purge(connection, uris)
         return uris
+
+    def ended_events_with_subscribers(
+        self, cutoff: datetime
+    ) -> list[IndexedEvent]:
+        """
+        Return the events that ended before a cutoff and still have
+        subscribers: exactly those whose subscribers have not yet been told.
+
+        :param cutoff: events whose endsAt is earlier than this have ended.
+        :returns: the events, soonest-ended first.
+        """
+        rows = self._fetch_all(
+            "SELECT * FROM events e WHERE e.ends_at < ? AND EXISTS ("
+            " SELECT 1 FROM subscription_records s"
+            " WHERE s.event_uri = e.uri)"
+            " ORDER BY e.ends_at, e.uri",
+            (to_iso(cutoff),),
+        )
+        return [_row_to_event(row) for row in rows]
 
     def list_tags(self, now: datetime) -> list[Count]:
         """

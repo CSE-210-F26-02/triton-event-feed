@@ -47,7 +47,36 @@ export const OAUTH_SCOPE = clientMetadataTemplate.scope;
 /** Where the backend publishes the client metadata document in production. */
 export const OAUTH_CLIENT_METADATA_PATH = "/oauth-client-metadata.json";
 
-/** localStorage key of a saved app-password session (resumed on reload). */
+/**
+ * Delete the app-password session an earlier version kept in localStorage, where any
+ * script on the page could read its tokens. The user simply logs in again.
+ * @returns {void}
+ */
+function forgetLegacyPasswordSession() {
+  try {
+    globalThis.localStorage?.removeItem(PASSWORD_SESSION_STORAGE_KEY);
+  } catch {
+    /* storage blocked (some private modes): nothing was stored there either */
+  }
+}
+
+/**
+ * The page's sessionStorage, or null where reading it throws (some private modes).
+ * @returns {Storage|null} - the tab's session storage
+ */
+function getSessionStorage() {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * sessionStorage key of a saved app-password session (resumed on reload). It holds the
+ * session's tokens, so it is never put in localStorage: sessionStorage ends with the
+ * tab instead of lasting forever (see the README's "Where login data is kept").
+ */
 const PASSWORD_SESSION_STORAGE_KEY = "session";
 
 /** Hostnames of a local development server (a "loopback" OAuth client). */
@@ -203,7 +232,7 @@ class AuthProvider {
    */
   constructor({
     location = globalThis.location,
-    storage = globalThis.localStorage ?? null,
+    storage = getSessionStorage(),
     handleResolver = DEFAULT_HANDLE_RESOLVER,
     plcDirectoryUrl,
     passwordService = DEFAULT_PASSWORD_SERVICE,
@@ -211,6 +240,8 @@ class AuthProvider {
     passwordSessionApi = PasswordSession,
     createClient = (session) => new Client(session),
   } = {}) {
+    // Earlier versions kept this session's tokens in localStorage: delete them there.
+    forgetLegacyPasswordSession();
     this.#clientId = buildClientId(location);
     this.#dependencies = {
       location,

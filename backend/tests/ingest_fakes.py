@@ -163,6 +163,17 @@ class FakeStore:
         """
         raise NotImplementedError(NOT_USED_BY_INGEST)
 
+    def ended_events_with_subscribers(
+        self, cutoff: datetime
+    ) -> list[IndexedEvent]:
+        """
+        Return ended events that still have subscribers. (not faked)
+
+        :param cutoff: events whose endsAt is earlier than this have ended.
+        :raises NotImplementedError: always; the ingest code never calls it.
+        """
+        raise NotImplementedError(NOT_USED_BY_INGEST)
+
     def list_tags(self, now: datetime) -> list[Count]:
         """
         Count the events that are still visible, per tag. (not faked)

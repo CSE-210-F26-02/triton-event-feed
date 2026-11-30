@@ -94,6 +94,8 @@ export const TEST_ENV = Object.freeze({
     "https://public.api.bsky.app,https://bsky.social",
   VITE_LEAFLET_JS_URL: "https://leaflet.test/leaflet.js",
   VITE_LEAFLET_CSS_URL: "https://leaflet.test/leaflet.css",
+  VITE_LEAFLET_JS_INTEGRITY: "sha384-dGVzdGxlYWZsZXRqcw==",
+  VITE_LEAFLET_CSS_INTEGRITY: "sha384-dGVzdGxlYWZsZXRjc3M=",
   VITE_MAP_TILE_URL: "https://tiles.test/{z}/{x}/{y}.png",
   VITE_MAP_TILE_ATTRIBUTION: "&copy; Test tiles",
   VITE_MAP_MAX_ZOOM: "19",

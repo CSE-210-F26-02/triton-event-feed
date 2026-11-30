@@ -1,7 +1,7 @@
 """
 Development-only API routes.
-Used to mock-data when full backend is not complete, e.g signup/login, or to
-test the app without a real network connection.
+Used to demo and test the app without a real AT Protocol account or network
+connection. They exist only when DEV_MODE is on.
 
 POST /api/dev/records: pretend a record change arrived from the network.
 POST /api/dev/did-documents: pretend an account's DID document is published,
@@ -19,29 +19,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 
-from api.deps import get_app_settings
+from api.deps import get_app_settings, get_processor, get_signing_keys
 from config import Settings
-from identity.did_documents import SigningKeyResolver
+from identity.did_documents import DevSigningKeyResolver, SigningKeyResolver
 from ingest.commit import MessageHandler
 
 router = APIRouter(prefix="/api")
-
-HTTP_NOT_FOUND = 404
-HTTP_BAD_REQUEST = 400
-
-
-def get_processor(request: Request) -> MessageHandler:
-    """
-    Return the commit processor that main.py placed on app.state.
-
-    :param request: the current HTTP request, whose app.state holds it.
-
-    :returns: the processor that applies record changes to the index.
-    """
-
-    return request.app.state.processor
 
 
 def require_dev_mode(
@@ -56,7 +41,7 @@ def require_dev_mode(
     """
 
     if not settings.dev_mode:
-        raise HTTPException(HTTP_NOT_FOUND, "Not Found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
 
 
 @router.post("/dev/records", dependencies=[Depends(require_dev_mode)])
@@ -78,18 +63,6 @@ async def post_dev_record(
     return {"ok": True}
 
 
-def get_signing_keys(request: Request) -> SigningKeyResolver:
-    """
-    Return the signing key resolver that main.py placed on app.state.
-
-    :param request: the current HTTP request, whose app.state holds it.
-
-    :returns: finds accounts' signing keys from their DID documents.
-    """
-
-    return request.app.state.signing_keys
-
-
 @router.post("/dev/did-documents", dependencies=[Depends(require_dev_mode)])
 def post_dev_did_document(
     document: Annotated[dict[str, Any], Body()],
@@ -103,10 +76,14 @@ def post_dev_did_document(
 
     :returns: {"did": the DID it was registered for}.
 
-    :raises HTTPException: 400 when the document has no id or no key.
+    :raises HTTPException: 404 when the server's resolver is not the dev
+        one (a second lock behind require_dev_mode), 400 when the document
+        has no id or no key.
     """
 
+    if not isinstance(signing_keys, DevSigningKeyResolver):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     try:
         return {"did": signing_keys.register_document(document)}
     except ValueError as error:
-        raise HTTPException(HTTP_BAD_REQUEST, str(error)) from error
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from error

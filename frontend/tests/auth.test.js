@@ -185,7 +185,7 @@ describe("AuthProvider.init", () => {
     await expect(provider.init()).rejects.toThrow("offline");
   });
 
-  it("falls back to a saved app-password session (Charlie's d40cb69)", async () => {
+  it("falls back to a saved app-password session", async () => {
     const storage = memoryStorage();
     storage.setItem("session", JSON.stringify({ did: ACCOUNT_DID }));
     const { provider, passwordSessionApi } = setup({ storage });
@@ -282,5 +282,48 @@ describe("AuthProvider login and logout", () => {
     expect(session.signOut).toHaveBeenCalledTimes(1);
     expect(provider.isSessionValid()).toBe(false);
     expect(provider.onLogout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AuthProvider keeps app-password tokens out of localStorage", () => {
+  it("deletes a session an earlier version saved in localStorage", () => {
+    const local = memoryStorage();
+    local.setItem("session", '{"accessJwt":"old","refreshJwt":"old"}');
+    local.setItem("cm:demo-did", "did:plc:demo");
+    vi.stubGlobal("localStorage", local);
+    try {
+      setup();
+      expect(local.getItem("session")).toBeNull();
+      expect(local.getItem("cm:demo-did")).toBe("did:plc:demo");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("saves a new password session in sessionStorage by default, never localStorage", async () => {
+    const session = memoryStorage();
+    const local = memoryStorage();
+    vi.stubGlobal("sessionStorage", session);
+    vi.stubGlobal("localStorage", local);
+    try {
+      const passwordSessionApi = {
+        // The library reports each new token pair through onUpdated.
+        login: vi.fn(async ({ onUpdated }) => {
+          onUpdated({ accessJwt: "new-access", refreshJwt: "new-refresh" });
+          return { logout: vi.fn(async () => {}) };
+        }),
+      };
+      const provider = new AuthProvider({
+        location: LOCAL_PAGE,
+        passwordSessionApi,
+        createClient: (passwordSession) => ({ passwordSession }),
+      });
+      provider.onSuccessfulLogin = vi.fn();
+      await provider.loginPassword("student.test", "app-password");
+      expect(session.getItem("session")).toContain("new-refresh");
+      expect(local.length).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

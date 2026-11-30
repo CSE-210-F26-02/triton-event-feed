@@ -26,9 +26,10 @@ const DID_WEB_PREFIX = "did:web:";
 /** Error from an XRPC call (an AT Protocol HTTP request) that a server refused. */
 export class XrpcError extends Error {
   /**
-   * @param {number} status HTTP status code
-   * @param {string} error machine-readable error name, e.g. "ExpiredToken"
-   * @param {string} [message] human-readable explanation from the server
+   * Create the error from a refused XRPC response.
+   * @param {number} status - HTTP status code
+   * @param {string} error - machine-readable error name, e.g. "ExpiredToken"
+   * @param {string} [message] - human-readable explanation from the server
    */
   constructor(status, error, message) {
     super(message || error || `XRPC ${status}`);
@@ -41,8 +42,8 @@ export class XrpcError extends Error {
 /**
  * Decode an XRPC response, turning an error status into an XrpcError. Shared by both
  * writers, so a refused write reads the same whichever way the user logged in.
- * @param {Response} response
- * @returns {Promise<object>} the decoded JSON body ({} when empty)
+ * @param {Response} response - the server's HTTP response
+ * @returns {Promise<object>} - the decoded JSON body ({} when empty)
  * @throws {XrpcError} when the server answered with an error status
  */
 export async function readXrpcResponse(response) {
@@ -108,7 +109,7 @@ export function didDocumentUrl(accountDid, plcBase) {
 
 /**
  * Send one XRPC (AT Protocol HTTP) request.
- * @param {typeof fetch} fetchImpl
+ * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
  * @param {string} url full URL, e.g. https://bsky.social/xrpc/com.atproto.server.createSession
  * @param {{method?: string, body?: object, token?: string}} [options] `token` is sent
  *   as the "Authorization: Bearer" login token
@@ -134,7 +135,7 @@ export async function sendXrpc(
 /**
  * Turn a username (handle) into the account's permanent id (DID), trying each
  * configured handle resolver in turn.
- * @param {typeof fetch} fetchImpl
+ * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
  * @param {string[]} resolverBases handle resolver URLs
  * @param {string} handle e.g. "alice.bsky.social"
  * @returns {Promise<string>} the DID

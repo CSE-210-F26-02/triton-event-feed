@@ -21,19 +21,20 @@
  * create-event form rule (issue #6); otherwise every event that has already
  * happened would become invalid.
  */
+import {
+  LATITUDE_RANGE,
+  LONGITUDE_RANGE,
+  isWithinRange,
+} from "../coordinates.js";
 import { lexiconIssues } from "./registry.js";
-import { EVENT_LIMITS, EVENT_NSID, countGraphemes } from "./eventSchema.js";
-
-// Re-exported so existing imports keep working; modules that do not validate should
-// import these from ./eventSchema.js, which does not load the validator.
-export { EVENT_LIMITS, EVENT_NSID, countGraphemes };
+import { EVENT_NSID } from "./eventSchema.js";
 
 /**
  * @typedef {object} Location
- * @property {string} lat Decimal degrees as a string, -90 to 90, e.g. "32.8801".
- * @property {string} lng Decimal degrees as a string, -180 to 180.
- * @property {string} [name] Place name, e.g. "Price Center". Max 100 characters.
- * @property {string} [address] Street address. Max 300 characters.
+ * @property {string} lat Decimal degrees as a string, e.g. "32.8801" (LATITUDE_RANGE).
+ * @property {string} lng Decimal degrees as a string (LONGITUDE_RANGE).
+ * @property {string} [name] Place name, e.g. "Price Center".
+ * @property {string} [address] Street address.
  */
 
 /**
@@ -44,14 +45,16 @@ export { EVENT_LIMITS, EVENT_NSID, countGraphemes };
  */
 
 /**
+ * An event record. Size limits are not repeated here: they live in the lexicon
+ * (lexicons/app/communitymap/event.json) and are read into EVENT_LIMITS (eventSchema.js).
  * @typedef {object} EventRecord
  * @property {"app.communitymap.event"} $type
- * @property {string} name Event title, 1-100 characters.
- * @property {string} [description] Max 3000 characters.
+ * @property {string} name Event title (required, non-empty).
+ * @property {string} [description] Longer text about the event.
  * @property {string} startsAt ISO datetime with timezone, e.g. "2026-12-01T18:00:00.000Z".
  * @property {string} endsAt ISO datetime with timezone. Must be after startsAt.
  * @property {Location} location
- * @property {string[]} [tags] At most 10 tags, each 1-32 characters.
+ * @property {string[]} [tags] Lower-case tags without "#".
  * @property {StrongRef} [group] The app.communitymap.group record this event belongs to.
  * @property {string} createdAt ISO datetime with timezone.
  */
@@ -69,22 +72,22 @@ export { EVENT_LIMITS, EVENT_NSID, countGraphemes };
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
 
 /**
- * Checks that a lat/lng string is a decimal number within [min, max].
- *
- * @param {unknown} value
- * @param {string} field "lat" or "lng"
- * @param {number} min
- * @param {number} max
- * @returns {ValidationIssue | null}
+ * Checks that a lat/lng string is a decimal number within its range.
+ * @param {unknown} value - the coordinate from the record (untrusted)
+ * @param {string} field - "lat" or "lng", used in the path and message
+ * @param {{min: number, max: number}} range - LATITUDE_RANGE or LONGITUDE_RANGE
+ * @returns {ValidationIssue|null} - the problem, or null when it is fine
  */
-function checkCoordinate(value, field, min, max) {
+function checkCoordinate(value, field, range) {
   const path = `location.${field}`;
   if (typeof value !== "string" || !DECIMAL_RE.test(value)) {
     return { path, message: `${field} must be a decimal number` };
   }
-  const degrees = Number(value);
-  if (degrees < min || degrees > max) {
-    return { path, message: `${field} must be between ${min} and ${max}` };
+  if (!isWithinRange(Number(value), range)) {
+    return {
+      path,
+      message: `${field} must be between ${range.min} and ${range.max}`,
+    };
   }
   return null;
 }
@@ -123,11 +126,11 @@ export function validateEvent(record) {
     if (location && typeof location === "object") {
       // Missing lat/lng is already reported by stage 1.
       if (location.lat !== undefined) {
-        const issue = checkCoordinate(location.lat, "lat", -90, 90);
+        const issue = checkCoordinate(location.lat, "lat", LATITUDE_RANGE);
         if (issue) errors.push(issue);
       }
       if (location.lng !== undefined) {
-        const issue = checkCoordinate(location.lng, "lng", -180, 180);
+        const issue = checkCoordinate(location.lng, "lng", LONGITUDE_RANGE);
         if (issue) errors.push(issue);
       }
     }

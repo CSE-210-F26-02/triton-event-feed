@@ -131,7 +131,7 @@ export function statusBadges(status) {
  * Status to badge an event with: "ended" whenever the event is over (even if the
  * AppView has not marked it yet), otherwise its EventView.status.
  * @param {{status?: string}} event
- * @param {boolean} ended result of filters.isEnded for this event
+ * @param {boolean} ended result of eventStatus.isEnded for this event
  * @returns {string|undefined}
  */
 export function displayStatus(event, ended) {

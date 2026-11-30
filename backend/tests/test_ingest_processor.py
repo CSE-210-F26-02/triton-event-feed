@@ -9,16 +9,11 @@ from typing import Any
 
 import pytest
 
+from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.diff import diff_events
 from ingest.hashtags import extract_hashtags
 from ingest.processor import CommitProcessor
-from models import (
-    EVENT_NSID,
-    LISTENER_NSID,
-    POST_NSID,
-    SUBSCRIPTION_NSID,
-    EventRecord,
-)
+from models import EventRecord
 from tests.ingest_fakes import (
     FakeNotifier,
     FakeResolver,
@@ -92,6 +87,7 @@ def listener_record(
     :returns: the record.
     """
     return {
+        "$type": LISTENER_NSID,
         "subject": subject,
         "hashtag": hashtag,
         "createdAt": "2026-11-11T00:00:00Z",
@@ -299,6 +295,23 @@ async def test_listener_for_someone_elses_event_rejected(
     )
     await processor.handle(
         commit(LISTENER_NSID, "create", "l3", {"subject": EVENT_URI})
+    )
+    assert store.listeners == {}
+
+
+async def test_listener_with_hashtag_over_the_byte_limit_rejected(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    # 33 "é": 33 characters, 66 UTF-8 bytes. The lexicon's maxLength (64)
+    # counts bytes, so this record breaks the schema even though it is short.
+    over_limit_hashtag = "é" * 33
+    await processor.handle(
+        commit(
+            LISTENER_NSID,
+            "create",
+            "l1",
+            listener_record(hashtag=over_limit_hashtag),
+        )
     )
     assert store.listeners == {}
 

@@ -121,8 +121,9 @@ export function listFiles(folder) {
 
 /**
  * Content of every file in a Rollup bundle, keyed by file name.
- * @param {Record<string, {type: string, code?: string, source?: string | Uint8Array}>} bundle
- * @returns {Record<string, string | Uint8Array>}
+ * @param {Record<string, {type: string, code?: string, source?: string | Uint8Array}>} bundle -
+ *   the bundle Rollup hands to generateBundle (chunks carry `code`, assets `source`)
+ * @returns {Record<string, string | Uint8Array>} - each file's content, by file name
  */
 function bundleContents(bundle) {
   const contents = {};
@@ -134,8 +135,8 @@ function bundleContents(bundle) {
 /**
  * Vite plugin that emits dist/sw.js with the build's VERSION and SHELL.
  * Only runs for `vite build`; the dev server serves frontend/sw.js unchanged.
- * @param {{sourcePath: string}} options sourcePath: the hand-written sw.js
- * @returns {import("vite").Plugin}
+ * @param {{sourcePath: string}} options - sourcePath: the hand-written sw.js
+ * @returns {import("vite").Plugin} - the plugin to list in vite.config.mjs
  */
 export function serviceWorkerPlugin({ sourcePath }) {
   let publicDir = "";

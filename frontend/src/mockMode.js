@@ -1,9 +1,12 @@
 /**
- * STUB / DEV ONLY: with `?mock` in the page URL, answer /api/* from in-browser mock data
- * (src/stubs/mockApi.js) and the AT Protocol calls from a fake PDS (src/stubs/mockPds.js),
- * so the UI, including both logins ("Log in with Bluesky" via stubs/mockOAuth.js, and app
- * password) and subscriptions, can be previewed (and e2e-tested) without the backend or
- * a Bluesky account. Remove with the stubs.
+ * TEST INFRASTRUCTURE (permanent): with `?mock` in the page URL, answer /api/* from
+ * in-browser mock data (src/stubs/mockApi.js) and the AT Protocol calls from a fake PDS
+ * (src/stubs/mockPds.js), so the UI, including both logins ("Log in with Bluesky" via
+ * stubs/mockOAuth.js, and app password) and subscriptions, can be demoed offline and
+ * e2e-tested without the backend or a Bluesky account. The Playwright stories for
+ * logged-in flows depend on it (the README's user-story table), so keep the fakes in
+ * step with the real backend and PDS. Loaded only by dynamic import when `?mock` is
+ * present, so the production bundle never carries it.
  * @module mockMode
  */
 import { configOrReport } from "./startupProblems.js";

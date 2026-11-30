@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
-import {
-  buildSubscriptionRecord,
-  validateSubscription,
-} from "../src/lexicon/validateSubscription.js";
+import { validateSubscription } from "../src/lexicon/validateSubscription.js";
+import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import { createMockFetch, eventMatchesQuery } from "../src/stubs/mockApi.js";
 import { memoryStorage } from "./helpers.js";
 
@@ -118,6 +116,7 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
     expect(await names("q=scripps")).toEqual([
       "Sunset Walk (meet-up spot TBD)",
     ]); // matches the place name
+    expect(await names("q=voigt")).toEqual(["ACM Fall Hack Night"]); // the address
     expect(await names("tag=food&group=acm-at-ucsd")).toEqual([]);
   });
 

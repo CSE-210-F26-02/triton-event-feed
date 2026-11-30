@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
 
 from models import Notification, NotificationKind
-from store.base import EventStore
+from store.base import SubscriberNotificationStore
+from utils.clock import Clock, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -22,13 +22,18 @@ class SubscriptionNotifier:
     Stores notifications and pushes them to connected SSE clients.
     """
 
-    def __init__(self, store: EventStore) -> None:
+    def __init__(
+        self, store: SubscriberNotificationStore, clock: Clock = utcnow
+    ) -> None:
         """
         Create a notifier that persists into store.
 
         :param store: where notifications and subscriptions live.
+        :param clock: returns the current time, stamped on each notification
+            (tests pass a fixed one).
         """
         self._store = store
+        self._clock = clock
         self._queues: dict[str, set[asyncio.Queue[Notification]]] = {}
 
     async def publish(
@@ -42,7 +47,7 @@ class SubscriptionNotifier:
         :param message: the readable text shown to the subscriber.
         :returns: how many subscribers were notified.
         """
-        now = datetime.now(UTC)
+        now = self._clock()
         subscribers = self._store.subscribers_of(event_uri)
         for subscriber in subscribers:
             notification = self._store.add_notification(

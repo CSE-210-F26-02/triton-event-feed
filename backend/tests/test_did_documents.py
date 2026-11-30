@@ -8,6 +8,7 @@ import pytest
 
 from identity.did_documents import (
     MAX_DID_DOCUMENT_BYTES,
+    DevSigningKeyResolver,
     SigningKeyResolver,
     SigningKeyUnavailable,
     signing_key_from_did_document,
@@ -115,10 +116,82 @@ async def test_oversized_or_missing_documents_give_no_key():
 
 
 def test_registered_documents_need_an_id_and_a_key():
-    resolver = SigningKeyResolver(is_public=no_host_is_public)
+    resolver = DevSigningKeyResolver(is_public=no_host_is_public)
     with pytest.raises(ValueError, match="id"):
         resolver.register_document({})
     with pytest.raises(ValueError, match="#atproto"):
         resolver.register_document({"id": "did:plc:keyless"})
     account = make_test_account()
     assert resolver.register_document(account.did_document()) == account.did
+
+
+def test_a_document_with_a_key_type_the_sdk_cannot_read_gives_no_key():
+    # Older documents use EcdsaSecp256k1VerificationKey2019, for which the
+    # SDK's get_did_key raises ValueError; that must mean "no key", not a
+    # crash of the request that asked.
+    document = {
+        "id": "did:plc:legacy",
+        "verificationMethod": [
+            {
+                "id": "did:plc:legacy#atproto",
+                "type": "EcdsaSecp256k1VerificationKey2019",
+                "controller": "did:plc:legacy",
+                "publicKeyMultibase": "zQ3sh",
+            }
+        ],
+    }
+    assert signing_key_from_did_document(document, "did:plc:legacy") is None
+
+
+def test_a_document_that_is_not_an_object_gives_no_key():
+    assert signing_key_from_did_document([], "did:plc:x") is None  # type: ignore[arg-type]
+
+
+def test_the_production_resolver_cannot_be_handed_documents():
+    assert not hasattr(SigningKeyResolver(), "register_document")
+
+
+async def test_the_dev_resolver_prefers_registered_documents():
+    account = make_test_account()
+    resolver = DevSigningKeyResolver(is_public=no_host_is_public)
+    resolver.register_document(account.did_document())
+    key = await resolver.signing_key(account.did, force_refresh=True)
+    assert key == f"did:key:{account.public_multikey}"
+    with pytest.raises(SigningKeyUnavailable):
+        await resolver.signing_key("did:plc:unregistered", force_refresh=True)
+
+
+def test_registering_a_non_object_is_refused():
+    resolver = DevSigningKeyResolver(is_public=no_host_is_public)
+    with pytest.raises(ValueError, match="id"):
+        resolver.register_document("not a document")  # type: ignore[arg-type]
+
+
+async def test_a_cached_key_expires_after_its_time_to_live():
+    account = make_test_account("did:plc:expiring")
+    requested: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """
+        Serve the account's DID document and note the request.
+
+        :param request: the request the resolver sent.
+        :returns: the document.
+        """
+        requested.append(str(request.url))
+        return httpx.Response(200, json=account.did_document())
+
+    current_seconds = [0.0]
+    resolver = SigningKeyResolver(
+        httpx.AsyncClient(transport=httpx.MockTransport(answer)),
+        is_public=every_host_is_public,
+        ttl_seconds=60,
+        clock=lambda: current_seconds[0],
+    )
+    await resolver.signing_key(account.did, force_refresh=False)
+    current_seconds[0] = 59
+    await resolver.signing_key(account.did, force_refresh=False)
+    assert len(requested) == 1
+    current_seconds[0] = 61
+    await resolver.signing_key(account.did, force_refresh=False)
+    assert len(requested) == 2

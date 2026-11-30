@@ -10,14 +10,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { validateSubscription } from "../src/lexicon/validateSubscription.js";
 import {
   SUBSCRIPTION_NSID,
   buildSubscriptionRecord,
-  validateSubscription,
-} from "./validateSubscription.js";
+} from "../src/lexicon/subscriptionSchema.js";
 
 const fixturesDir = fileURLToPath(
-  new URL("../../../fixtures/subscription/", import.meta.url),
+  new URL("../../fixtures/subscription/", import.meta.url),
 );
 
 const EVENT_URI =

@@ -25,7 +25,6 @@ Example:
 
 import logging
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +32,7 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-from models import DID_PATTERN, MAX_DID_LENGTH
+from atproto_ids import is_valid_did
 
 # backend/config.py -> backend/.env, wherever Python is started from.
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -76,7 +75,6 @@ DEFAULT_EXPIRY_PURGE_DAYS = 7
 # site (local development): service auth tokens are addressed to it.
 DEFAULT_DEVELOPMENT_SERVICE_DID = "did:web:localhost"
 _DID_WEB_PREFIX = "did:web:"
-_DID_RE = re.compile(DID_PATTERN)
 
 # Smallest accepted values: a 0-second polling interval would spin the CPU.
 _MIN_INTERVAL_SECONDS = 1
@@ -504,7 +502,7 @@ def _service_did(
         if public_site_url is None:
             return DEFAULT_DEVELOPMENT_SERVICE_DID
         return did_web_for_site(public_site_url)
-    if len(value) > MAX_DID_LENGTH or not _DID_RE.match(value):
+    if not is_valid_did(value):
         problems.append(f"{SERVICE_DID} must be a DID, got {value!r}")
         return None
     return value

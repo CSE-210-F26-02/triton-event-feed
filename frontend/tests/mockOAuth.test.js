@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   MOCK_HANDLE_REQUIRED_MESSAGE,
   MOCK_OAUTH_PENDING_KEY,
+  MOCK_OAUTH_SESSION_KEY,
   createMockAuthProvider,
 } from "../src/stubs/mockOAuth.js";
 import { createMockPdsFetch, mockDidForHandle } from "../src/stubs/mockPds.js";
@@ -107,5 +108,33 @@ describe("stubs/mockOAuth", () => {
 
   it("needs the fake PDS", () => {
     expect(() => createMockAuthProvider({})).toThrow(TypeError);
+  });
+});
+
+describe("stubs/mockOAuth keeps its session out of localStorage", () => {
+  it("saves the (fake) tokens in sessionStorage by default, never localStorage", async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+    try {
+      const pdsFetch = createMockPdsFetch({
+        tokens: TOKENS,
+        storage: memoryStorage(),
+      });
+      const reload = vi.fn();
+      await createMockAuthProvider({ pdsFetch, reload }).startOAuthLogin(
+        HANDLE,
+      );
+      const restored = createMockAuthProvider({ pdsFetch, reload });
+      await restored.oAuthRestore();
+      expect(restored.oAuthSession).not.toBeNull();
+      expect(local.length).toBe(0);
+      expect(session.getItem(MOCK_OAUTH_SESSION_KEY)).toContain(
+        TOKENS.accessTokenPrefix,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

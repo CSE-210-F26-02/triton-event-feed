@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import httpx
 
-from identity.did_documents import did_document_url
-from ingest.handles import HandleResolver, handle_from_did_document
+from identity.did_documents import did_document_url, handle_from_did_document
+from ingest.handles import HandleResolver
 
 
 async def every_host_is_public(url: str) -> bool:
@@ -76,11 +76,22 @@ def test_did_document_url() -> None:
 def test_handle_from_did_document() -> None:
     assert (
         handle_from_did_document(
-            {"alsoKnownAs": ["https://x", "at://alice.test"]}
+            {
+                "id": "did:plc:a",
+                "alsoKnownAs": ["https://x", "at://alice.test"],
+            }
         )
         == "alice.test"
     )
-    assert handle_from_did_document({"alsoKnownAs": "at://nope"}) is None
+    assert (
+        handle_from_did_document({"id": "did:plc:a", "alsoKnownAs": "at://x"})
+        is None
+    )
+    assert handle_from_did_document({"id": "did:plc:a"}) is None
+    assert (
+        handle_from_did_document({"id": "did:plc:a", "alsoKnownAs": ["at://"]})
+        is None
+    )
     assert handle_from_did_document([]) is None
 
 

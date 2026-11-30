@@ -1,5 +1,6 @@
 /**
- * Validator and builder for app.communitymap.subscription records (#19).
+ * Validator for app.communitymap.subscription records (#19). The builder and NSID live
+ * in subscriptionSchema.js, which does not load the validator.
  *
  * A subscription record means "notify me when this event changes". It is saved in the
  * subscriber's own AT Protocol account (on their PDS, the server that stores it), not in
@@ -21,17 +22,10 @@
  * The backend's twin is backend/lexicon/subscription.py; both run fixtures/subscription/.
  * @module lexicon/validateSubscription
  */
-import { parseAtUri } from "../records.js";
+import { parseAtUri } from "../atUri.js";
 import { EVENT_NSID } from "./eventSchema.js";
 import { lexiconIssues } from "./registry.js";
-import {
-  SUBSCRIPTION_NSID,
-  buildSubscriptionRecord,
-} from "./subscriptionSchema.js";
-
-// Re-exported so existing imports keep working; modules that do not validate should
-// import these from ./subscriptionSchema.js, which does not load the validator.
-export { SUBSCRIPTION_NSID, buildSubscriptionRecord };
+import { SUBSCRIPTION_NSID } from "./subscriptionSchema.js";
 
 /**
  * @typedef {import('./registry.js').ValidationIssue} ValidationIssue
@@ -50,8 +44,8 @@ const SUBJECT_NOT_EVENT_ISSUE = Object.freeze({
 /**
  * Stage 2: the subject must be an event record. Skipped when the subject or its uri is
  * missing / not a string, because stage 1 already reports that.
- * @param {unknown} record
- * @returns {ValidationIssue[]}
+ * @param {unknown} record - the subscription record (untrusted)
+ * @returns {ValidationIssue[]} - empty when the subject is an event record
  */
 function subjectCollectionIssues(record) {
   const uri = /** @type {any} */ (record)?.subject?.uri;

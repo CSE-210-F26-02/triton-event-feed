@@ -9,7 +9,8 @@
  * Hashes that are not routes (e.g. the "#main" skip link) are ignored.
  * @module router
  */
-import { EVENT_NSID, parseAtUri } from "./records.js";
+import { buildAtUri, parseAtUri } from "./atUri.js";
+import { EVENT_NSID } from "./lexicon/eventSchema.js";
 
 /** Prefix shared by all event routes. */
 export const EVENT_ROUTE_PREFIX = "#/event/";
@@ -70,7 +71,7 @@ export function parseHash(hash = "") {
   const looksValid =
     repoDid?.startsWith("did:") && recordKey && !/[/?#\s]/.test(recordKey);
   if (!looksValid) return { view: "event", uri: null };
-  return { view: "event", uri: `at://${repoDid}/${EVENT_NSID}/${recordKey}` };
+  return { view: "event", uri: buildAtUri(repoDid, EVENT_NSID, recordKey) };
 }
 
 /**

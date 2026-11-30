@@ -3,7 +3,7 @@
  * on their own Bluesky (PDS) sign-in page, so they never type a password into our site.
  *
  * Implements LoginMethod (loginMethod.js). The OAuth protocol itself (PKCE, PAR, DPoP,
- * token storage and refresh) is run by Charlie's AuthProvider (frontend/auth/auth.js),
+ * token storage and refresh) is run by AuthProvider (frontend/auth/auth.js),
  * which this class wraps. Requests go through the OAuth session's fetchHandler, which
  * signs each one with a key that never leaves this browser (DPoP) and refreshes expired
  * access tokens on its own. When the session can no longer be refreshed (revoked, or too

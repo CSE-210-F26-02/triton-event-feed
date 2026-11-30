@@ -4,25 +4,23 @@ POST /api/import/ical: import events from an iCalendar feed on demand.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from typing import Annotated
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
 
 from api.deps import get_notifier, get_store
 from ingest.ical import import_feed
 from notify.base import Notifier
 from store.base import EventStore
-from utils.netguard import is_public_url
+from utils.netguard import UnsafeUrlError, UrlGuard, is_public_url
 
 router = APIRouter(prefix="/api")
 
 ALLOWED_URL_SCHEMES = ("http", "https")
-HTTP_UNPROCESSABLE = 422
-HTTP_BAD_GATEWAY = 502
 
 
 class IcalImportRequest(BaseModel):
@@ -66,7 +64,7 @@ async def get_http_client() -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-def get_url_guard() -> Callable[[str], bool]:
+def get_url_guard() -> UrlGuard:
     """
     Return the check that refuses URLs pointing at private hosts.
 
@@ -80,7 +78,7 @@ def get_url_guard() -> Callable[[str], bool]:
 @router.post("/import/ical")
 async def import_ical(
     body: IcalImportRequest,
-    url_guard: Annotated[Callable[[str], bool], Depends(get_url_guard)],
+    url_guard: Annotated[UrlGuard, Depends(get_url_guard)],
     store: Annotated[EventStore, Depends(get_store)],
     notifier: Annotated[Notifier, Depends(get_notifier)],
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
@@ -89,26 +87,31 @@ async def import_ical(
     Fetch an iCal feed and index its current events.
 
     :param body: the JSON body, holding the feed's url.
-    :param url_guard: refuses URLs that point at private hosts (SSRF guard).
+    :param url_guard: refuses URLs that point at private hosts (SSRF guard);
+        applied to the URL and to every redirect the feed answers with.
     :param store: the event index.
     :param notifier: tells subscribers about changed events.
     :param client: the HTTP client that downloads the feed.
     :returns: how many events were imported.
-    :raises HTTPException: 422 for a private host, 502 when the feed cannot
-        be fetched or is not an iCalendar file.
+    :raises HTTPException: 422 when the URL or a redirect points at a
+        private host, 502 when the feed cannot be fetched or is not an
+        iCalendar file.
     """
-    if not url_guard(body.url):
-        raise HTTPException(
-            HTTP_UNPROCESSABLE, "url must point to a public host"
-        )
     try:
-        imported_count = await import_feed(body.url, store, notifier, client)
+        imported_count = await import_feed(
+            body.url, store, notifier, client, url_guard=url_guard
+        )
+    except UnsafeUrlError as error:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "url must point to a public host",
+        ) from error
     except httpx.HTTPError as error:
         raise HTTPException(
-            HTTP_BAD_GATEWAY, f"could not fetch feed: {error}"
+            status.HTTP_502_BAD_GATEWAY, f"could not fetch feed: {error}"
         ) from error
     except ValueError as error:
         raise HTTPException(
-            HTTP_BAD_GATEWAY, "feed is not a valid iCalendar file"
+            status.HTTP_502_BAD_GATEWAY, "feed is not a valid iCalendar file"
         ) from error
     return IcalImportResponse(imported=imported_count)

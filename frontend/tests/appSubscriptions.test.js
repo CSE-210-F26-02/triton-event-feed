@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SUBSCRIPTION_NSID } from "../src/lexicon/validateSubscription.js";
+import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import {
   MOCK_PDS_STORAGE_KEY,
   mockDidForHandle,
@@ -17,7 +17,6 @@ import {
 } from "../src/views/subscribeButton.js";
 import { memoryStorage, testConfig, testMockConfig } from "./helpers.js";
 
-globalThis.__CM_NO_AUTOSTART__ = true;
 const { start } = await import("../src/app.js");
 
 const html = readFileSync(resolve(__dirname, "../index.html"), "utf8");
@@ -265,6 +264,23 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     expect(findElement("#login-reason").textContent).toBe(
       "Log in to see your subscriptions.",
     );
+  });
+
+  it("keeps login tokens out of localStorage (any script on the page can read it)", async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    await bootMockApp("", { local, session });
+    await logInFromHeader();
+    const storedValues = (storage) =>
+      Array.from({ length: storage.length }, (_unused, index) =>
+        storage.getItem(storage.key(index)),
+      ).join("\n");
+    const testTokenPrefixes = ["test-access-", "test-refresh-"]; // tests/helpers.js
+    expect(local.length).toBeGreaterThan(0); // the demo account's records live there
+    for (const tokenSign of [...testTokenPrefixes, "accessJwt", "refreshJwt"])
+      expect(storedValues(local)).not.toContain(tokenSign);
+    // The session (with its tokens) lives in sessionStorage, which ends with the tab.
+    expect(storedValues(session)).toContain("accessJwt");
   });
 
   it("logging out clears the subscribed state", async () => {

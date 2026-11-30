@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
+from atproto_ids import EVENT_NSID
 from ingest.commit import Commit, parse_commit
-from models import EVENT_NSID
 
 AUTHOR_DID = "did:plc:host"
 EVENT_RECORD = {"name": "Taco Night"}

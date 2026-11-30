@@ -1,0 +1,10 @@
+{
+  "description": "A field the lexicon does not define is ignored (lexicons may gain optional fields).",
+  "record": {
+    "$type": "app.communitymap.listener",
+    "subject": "at://did:plc:7iza6de2dwap2sbkpav7c6c6/app.communitymap.event/3lbxq7k2mzs2a",
+    "hashtag": "taconight",
+    "createdAt": "2026-11-26T18:00:00.000Z",
+    "note": "future field"
+  }
+}

@@ -4,13 +4,8 @@
  * @module views/listView
  */
 import { createElementTree } from "../dom.js";
-import {
-  SORT_ORDERS,
-  groupByDay,
-  isEnded,
-  isUpdated,
-  normalizeSortOrder,
-} from "../filters.js";
+import { isEnded, isUpdated } from "../eventStatus.js";
+import { SORT_ORDERS, groupByDay, normalizeSortOrder } from "../filters.js";
 import { describeGroup } from "../lexicon/eventView.js";
 import { renderStatusBadges } from "./statusBadges.js";
 import { renderSubscribeButton } from "./subscribeButton.js";
@@ -77,7 +72,7 @@ export function renderCard(event, options = {}) {
   const href = osmUrl(event);
   const isSubscribed = subscribed.has(event.uri);
   const distance = formatDistance(event.distanceKm);
-  const group = describeGroup(event.group); // lexicon strongRef or legacy string
+  const group = describeGroup(event.group); // a strongRef to a group record, or null
 
   return createElementTree(
     "article",

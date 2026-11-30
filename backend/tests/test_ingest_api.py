@@ -12,9 +12,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import dev, imports
+from atproto_ids import EVENT_NSID
+from identity.did_documents import DevSigningKeyResolver, SigningKeyResolver
 from ingest.processor import CommitProcessor
-from models import EVENT_NSID
 from tests.ingest_fakes import FakeNotifier, FakeStore
+from tests.service_auth_fakes import make_test_account
 from tests.settings_factory import make_test_settings
 
 ICAL_FEED_TEXT = """BEGIN:VCALENDAR
@@ -36,11 +38,22 @@ def feed_handler(request: httpx.Request) -> httpx.Response:
     Answer the fake feed requests made by the import route.
 
     :param request: the outgoing request.
-    :returns: an iCal feed, or an HTML page for /html.
+    :returns: an iCal feed, an HTML page for /html, or a redirect for
+        /to-internal (to a private host) and /to-public (to a public feed).
     :raises httpx.ConnectError: for the host down.example.
+    :raises AssertionError: if a request ever reaches internal.local.
     """
     if request.url.host == "down.example":
         raise httpx.ConnectError("down")
+    if request.url.host == "internal.local":
+        raise AssertionError("the guard must stop requests to private hosts")
+    if request.url.path == "/to-internal":
+        # A public feed that redirects to a private host (the SSRF bypass).
+        return httpx.Response(
+            302, headers={"location": "http://internal.local/admin.ics"}
+        )
+    if request.url.path == "/to-public":
+        return httpx.Response(302, headers={"location": "/feed.ics"})
     if request.url.path == "/html":
         return httpx.Response(200, text="<html>hi</html>")
     return httpx.Response(200, text=ICAL_FEED_TEXT)
@@ -156,3 +169,47 @@ def test_import_ical_rejects_private_host() -> None:
         "/api/import/ical", json={"url": "http://internal.local/feed.ics"}
     )
     assert response.status_code == 422
+
+
+def test_import_ical_refuses_a_redirect_to_a_private_host() -> None:
+    client, store = make_app()
+    response = client.post(
+        "/api/import/ical",
+        json={"url": "https://cal.example.edu/to-internal"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "url must point to a public host"
+    assert store.events == {}
+
+
+def test_import_ical_follows_a_redirect_to_a_public_host() -> None:
+    client, store = make_app()
+    response = client.post(
+        "/api/import/ical", json={"url": "https://cal.example.edu/to-public"}
+    )
+    assert response.status_code == 200
+    assert response.json() == {"imported": 1}
+    assert len(store.events) == 1
+
+
+def test_dev_did_documents_404_without_the_dev_resolver() -> None:
+    # Even with dev mode on, a production resolver cannot be handed keys:
+    # the route's second lock behind require_dev_mode.
+    client, _store = make_app()
+    client.app.state.signing_keys = SigningKeyResolver()  # type: ignore[attr-defined]
+    account = make_test_account()
+    response = client.post(
+        "/api/dev/did-documents", json=account.did_document()
+    )
+    assert response.status_code == 404
+
+
+def test_dev_did_documents_registers_with_the_dev_resolver() -> None:
+    client, _store = make_app()
+    client.app.state.signing_keys = DevSigningKeyResolver()  # type: ignore[attr-defined]
+    account = make_test_account()
+    response = client.post(
+        "/api/dev/did-documents", json=account.did_document()
+    )
+    assert response.status_code == 200
+    assert response.json() == {"did": account.did}

@@ -10,11 +10,10 @@ import {
   coordsOf,
   groupByDay,
   haversineKm,
-  isEnded,
-  isUpdated,
   sortByDistance,
   toggleTag,
 } from "../src/filters.js";
+import { isEnded, isUpdated } from "../src/eventStatus.js";
 
 describe("buildEventQuery", () => {
   it("drops empty values and never sends nearMe", () => {

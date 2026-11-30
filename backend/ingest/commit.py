@@ -21,6 +21,8 @@ from abc import abstractmethod
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from atproto_ids import build_at_uri
+
 COMMIT_MESSAGE_KIND = "commit"
 
 
@@ -73,7 +75,7 @@ class Commit:
 
         :returns: the AT URI.
         """
-        return f"at://{self.did}/{self.collection}/{self.rkey}"
+        return build_at_uri(self.did, self.collection, self.rkey)
 
 
 def parse_commit(message: dict[str, Any]) -> Commit | None:

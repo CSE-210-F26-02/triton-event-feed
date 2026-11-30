@@ -173,6 +173,13 @@ def test_health_check_router_is_mounted(tmp_path):
     assert response.json() == {"status": "API is running"}
 
 
+def test_health_check_is_marked_deprecated_in_the_openapi_reference(tmp_path):
+    settings = make_test_settings(database_path=str(tmp_path / "t.db"))
+    paths = create_app(settings, background=False).openapi()["paths"]
+    assert paths["/api/health/check"]["get"]["deprecated"] is True
+    assert "deprecated" not in paths["/api/health"]["get"]
+
+
 def test_create_app_reads_settings_from_the_environment(tmp_path, monkeypatch):
     settings = make_test_settings(
         database_path=str(tmp_path / "t.db"), dev_mode=True

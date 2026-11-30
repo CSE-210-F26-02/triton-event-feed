@@ -34,23 +34,23 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Protocol
 
-from pydantic import ValidationError
-
-from ingest.commit import Commit, parse_commit
-from ingest.hashtags import extract_hashtags
-from ingest.indexing import index_event
-from lexicon.event import InvalidEventRecord, parse_event
-from lexicon.subscription import validate_subscription
-from models import (
+from atproto_ids import (
     EVENT_NSID,
     LISTENER_NSID,
     POST_NSID,
     SUBSCRIPTION_NSID,
-    EventUpdate,
-    IndexedEvent,
-    Listener,
-    ListenerRecord,
+    parse_at_uri,
 )
+from ingest.commit import Commit, parse_commit
+from ingest.hashtags import extract_hashtags
+from ingest.indexing import cancel_event, index_event
+from lexicon import (
+    InvalidRecord,
+    parse_event,
+    parse_listener,
+    parse_subscription,
+)
+from models import EventUpdate, IndexedEvent, Listener
 from notify.base import Notifier
 from store.base import EventStore
 from utils.clock import utcnow
@@ -144,11 +144,11 @@ class CommitProcessor:
         :param commit: a change to an app.communitymap.event record.
         """
         if commit.operation == "delete":
-            await self._delete_event(commit.uri)
+            await cancel_event(self.store, self.notifier, commit.uri)
             return
         try:
             record = parse_event(commit.record or {})
-        except InvalidEventRecord as error:
+        except InvalidRecord as error:
             logger.info(
                 "skipping invalid event %s: %s",
                 commit.uri,
@@ -168,21 +168,6 @@ class CommitProcessor:
             updated_at=now,
         )
         await index_event(self.store, self.notifier, event, existing)
-
-    async def _delete_event(self, uri: str) -> None:
-        """
-        Tell subscribers an event was cancelled, then delete it.
-
-        :param uri: the AT URI of the deleted event record.
-        """
-        existing = self.store.get_event(uri)
-        if existing is None:
-            return
-        # Publish first: the notifier looks up subscribers of this event.
-        await self.notifier.publish(
-            uri, "deleted", f"{existing.record.name} was cancelled"
-        )
-        self.store.delete_event(uri)
 
     async def _author_handle(
         self, did: str, existing: IndexedEvent | None
@@ -238,16 +223,20 @@ class CommitProcessor:
         :returns: the listener, or None (and a log line) when it is invalid.
         """
         try:
-            record = ListenerRecord.model_validate(commit.record or {})
-        except ValidationError as error:
+            record = parse_listener(commit.record)
+        except InvalidRecord as error:
             logger.info(
                 "skipping invalid listener %s: %s",
                 commit.uri,
-                error.errors()[:_MAX_LOGGED_ERRORS],
+                error.problems[:_MAX_LOGGED_ERRORS],
             )
             return None
-        owned_prefix = f"at://{commit.did}/{EVENT_NSID}/"
-        if not record.subject.startswith(owned_prefix):
+        subject = parse_at_uri(record.subject)
+        if (
+            subject is None
+            or subject.did != commit.did
+            or subject.collection != EVENT_NSID
+        ):
             logger.info(
                 "rejecting listener %s: subject %s not owned by author",
                 commit.uri,
@@ -272,17 +261,19 @@ class CommitProcessor:
         if commit.operation == "delete":
             self.store.delete_subscription(commit.uri)
             return
-        problems = validate_subscription(commit.record)
-        if problems:
+        try:
+            record = parse_subscription(commit.record)
+        except InvalidRecord as error:
             logger.info(
                 "skipping invalid subscription %s: %s",
                 commit.uri,
-                problems[:_MAX_LOGGED_ERRORS],
+                error.problems[:_MAX_LOGGED_ERRORS],
             )
             self.store.delete_subscription(commit.uri)
             return
-        event_uri = (commit.record or {})["subject"]["uri"]
-        self.store.save_subscription(commit.uri, commit.did, event_uri)
+        self.store.save_subscription(
+            commit.uri, commit.did, record.subject.uri
+        )
 
     # posts
 

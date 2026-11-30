@@ -72,6 +72,25 @@ describe("DeferredLoginMethods", () => {
     expect(deferred.byId("oauth")?.id).toBe("oauth");
   });
 
+  it("load() restores each method once, so a method can log in afterwards", async () => {
+    const { deferred } = setup();
+    const oauth = (await deferred.load()).byId("oauth");
+    const restore = vi.spyOn(oauth, "restore");
+    await deferred.load();
+    await deferred.restoreAll();
+    expect(restore).not.toHaveBeenCalled(); // already restored during the first load
+    expect(deferred.isLoaded).toBe(true);
+  });
+
+  it("restoreAll gives the same summary however often it is asked", async () => {
+    const { deferred } = setup(true);
+    const [first, second] = await Promise.all([
+      deferred.restoreAll(),
+      deferred.restoreAll(),
+    ]);
+    expect(second).toBe(first);
+  });
+
   it("restoreAll loads the methods and restores the saved login", async () => {
     const { deferred, password } = setup(true);
     const summary = await deferred.restoreAll();

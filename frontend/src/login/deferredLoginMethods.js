@@ -4,8 +4,11 @@
  * The login methods bring the Bluesky login libraries (about 45 KB compressed; see
  * loginMethodsFactory.js). So that the page can show events without waiting for them,
  * the app holds this stand-in instead: it has the same members as LoginMethods, and
- * loads the real ones on first use (restoreAll at startup, or load()). Until they have
- * loaded, nobody is logged in: `active` is null and `all` is empty.
+ * loads the real ones on first use: restoreAll() at startup when a saved login may
+ * exist (login/savedLoginHints.js), or load() when someone opens the login dialog.
+ * Loading always runs each method's restore once, since a method must start (e.g.
+ * create its OAuth client) before it can log in. Until then, nobody is logged in:
+ * `active` is null and `all` is empty.
  * @module login/deferredLoginMethods
  */
 import { createLazyLoader } from "../util.js";
@@ -16,12 +19,15 @@ export class DeferredLoginMethods {
   /** @type {LoginMethods|null} */
   #loaded = null;
 
+  /** @type {import('./loginMethods.js').RestoreSummary|null} */
+  #restoreSummary = null;
+
   /** @type {() => Promise<LoginMethods>} */
   #loadOnce;
 
   /**
    * @param {() => Promise<LoginMethods>} loadLoginMethods - imports the login code and
-   *   builds the LoginMethods (called once; again only if a load failed)
+   *   builds the LoginMethods (called once; again only if loading or restoring failed)
    * @throws {TypeError} when loadLoginMethods is not a function
    */
   constructor(loadLoginMethods) {
@@ -33,20 +39,21 @@ export class DeferredLoginMethods {
       const loginMethods = await loadLoginMethods();
       if (!(loginMethods instanceof LoginMethods))
         throw new TypeError("loadLoginMethods must resolve to a LoginMethods");
+      this.#restoreSummary = await loginMethods.restoreAll();
       this.#loaded = loginMethods;
       return loginMethods;
     });
   }
 
   /**
-   * Load the login methods (once; later calls share the same load).
-   * @returns {Promise<LoginMethods>} - the real login methods
+   * Load the login methods and restore their sessions (once; later calls share it).
+   * @returns {Promise<LoginMethods>} - the real login methods, ready to log in
    */
   load() {
     return this.#loadOnce();
   }
 
-  /** @returns {boolean} - true once the login methods have loaded */
+  /** @returns {boolean} - true once the login methods have loaded and restored */
   get isLoaded() {
     return this.#loaded !== null;
   }
@@ -71,12 +78,14 @@ export class DeferredLoginMethods {
   }
 
   /**
-   * Load the login methods, then let each restore its session (see LoginMethods).
+   * Load the login methods and let each restore its session (see LoginMethods); the
+   * restore runs once, so later calls get the same summary.
    * @returns {Promise<import('./loginMethods.js').RestoreSummary>} - what was restored
    * @throws {Error} when the login code could not be loaded (e.g. offline, not cached)
    */
   async restoreAll() {
-    return (await this.load()).restoreAll();
+    await this.load();
+    return this.#restoreSummary;
   }
 
   /**

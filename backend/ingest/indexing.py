@@ -1,5 +1,5 @@
 """
-Saves a new version of an event and tells its subscribers what changed.
+Saves a new version of an event, or cancels one, and tells its subscribers.
 
 Shared by every way an event can reach the index: Jetstream commits
 (ingest/processor.py) and iCal feeds (ingest/ical.py). Keeping it here,
@@ -39,3 +39,28 @@ async def index_event(
                 event.uri, "updated", DIFF_SEPARATOR.join(diffs)
             )
     return result
+
+
+async def cancel_event(
+    store: EventStore, notifier: Notifier, event_uri: str
+) -> bool:
+    """
+    Tell an event's subscribers it was cancelled, then delete it.
+
+    The order matters: deleting the event also deletes its subscriptions,
+    so the notifier must look the subscribers up first. Calling this,
+    rather than store.delete_event, makes that order impossible to get
+    wrong.
+
+    :param store: the event index.
+    :param notifier: sends the "deleted" notification.
+    :param event_uri: the cancelled event's id (its AT URI).
+    :returns: True when the event was in the index (and is now gone).
+    """
+    existing = store.get_event(event_uri)
+    if existing is None:
+        return False
+    await notifier.publish(
+        event_uri, "deleted", f"{existing.record.name} was cancelled"
+    )
+    return store.delete_event(event_uri)

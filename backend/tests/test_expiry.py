@@ -1,13 +1,13 @@
 """
-Tests for the expiry sweep (expiry.py): ended events are announced, then
+Tests for the expiry sweep (jobs/expiry.py): ended events are announced, then
 deleted, and a failing sweep does not stop the loop.
 """
 
 import asyncio
 from datetime import datetime, timedelta
 
-from expiry import run_expiry_loop, sweep_once
-from models import EventQuery, Page
+from jobs.expiry import run_expiry_loop, sweep_once
+from models import IndexedEvent
 from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 from tests.ingest_fakes import FakeStore
 from tests.settings_factory import make_test_settings
@@ -76,12 +76,13 @@ class BoomStore(FakeStore):
         super().__init__()
         self.calls = 0
 
-    def query_events(self, query: EventQuery, now: datetime) -> Page:
+    def ended_events_with_subscribers(
+        self, cutoff: datetime
+    ) -> list[IndexedEvent]:
         """
         Count the attempt, then fail.
 
-        :param query: ignored.
-        :param now: ignored.
+        :param cutoff: ignored.
         :raises RuntimeError: always.
         """
         self.calls += 1
@@ -96,3 +97,25 @@ async def test_loop_survives_exceptions(notifier):
         await asyncio.sleep(0)
     task.cancel()
     assert store.calls >= 2
+
+
+async def test_subscribers_are_told_once_even_when_the_event_is_kept(
+    store, notifier, make_event, now
+):
+    # With a purge delay the ended event stays in the index for a while;
+    # the second sweep must not tell its subscribers again.
+    ended_event = make_event("old", start_in_hours=-3, end_in_hours=-1)
+    store.upsert_event(ended_event)
+    store.save_subscription(
+        subscription_record_uri(SUBSCRIBER_DID, "s1"),
+        SUBSCRIBER_DID,
+        ended_event.uri,
+    )
+    for _sweep in range(2):
+        removed = await sweep_once(
+            store, notifier, now, grace_seconds=0, purge_days=7
+        )
+        assert removed == []
+    assert len(store.list_notifications(SUBSCRIBER_DID)) == 1
+    assert store.get_event(ended_event.uri) is not None
+    assert store.subscribers_of(ended_event.uri) == []

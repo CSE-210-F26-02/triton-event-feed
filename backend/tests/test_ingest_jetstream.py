@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.jetstream import (
     Backoff,
     CursorSaver,
@@ -24,7 +25,6 @@ from ingest.jetstream import (
     resume_cursor,
 )
 from ingest.processor import CommitProcessor
-from models import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from tests.ingest_fakes import FakeNotifier, FakeStore
 
 JETSTREAM_BASE_URL = "wss://js.example/subscribe"
@@ -304,6 +304,7 @@ async def test_posts_stream_only_with_listener_dids() -> None:
     assert urls and all(POST_NSID not in url for url in urls)
 
     listener = {
+        "$type": LISTENER_NSID,
         "subject": f"at://{AUTHOR_DID}/{EVENT_NSID}/ev1",
         "hashtag": "tacos",
         "createdAt": "2026-11-11T00:00:00Z",

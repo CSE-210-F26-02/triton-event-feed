@@ -5,6 +5,8 @@ paging, ETags and tag/group counts.
 
 from datetime import timedelta
 
+import pytest
+
 from models import EventUpdate, Location
 from tests.conftest import group_ref
 
@@ -205,3 +207,36 @@ def test_events_etag_not_modified_and_invalidation(
     changed = client.get("/api/events", headers={"If-None-Match": etag})
     assert changed.status_code == 200
     assert changed.headers["etag"] != etag
+
+
+def test_routes_ask_the_injected_clock_for_now(app, client, store, make_event):
+    # The event runs from 1 to 2 hours after the test's "now". Moving the
+    # app's clock a day ahead must hide it and mark it ended, which only
+    # happens if the routes use the clock instead of the real time.
+    store.upsert_event(make_event("soon", tags=["food"], group="ACM"))
+    event_uri = make_event("soon").uri
+    assert len(client.get("/api/events").json()["events"]) == 1
+
+    real_clock = app.state.clock
+    app.state.clock = lambda: real_clock() + timedelta(days=1)
+    assert client.get("/api/events").json()["events"] == []
+    assert client.get("/api/tags").json() == []
+    assert client.get("/api/groups").json() == []
+    detail = client.get("/api/event", params={"uri": event_uri}).json()
+    assert detail["status"] == "ended"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"q": "x" * 201},
+        [("tag", "food")] * 33,
+        {"limit": 0},
+        {"limit": 101},
+        {"bbox": "1,2"},
+        {"group": "g" * 1001},
+        {"sort": "random"},
+    ],
+)
+def test_list_events_refuses_oversized_or_invalid_parameters(client, params):
+    assert client.get("/api/events", params=params).status_code == 422

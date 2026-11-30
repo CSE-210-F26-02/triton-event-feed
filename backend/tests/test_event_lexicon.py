@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from atproto_ids import EVENT_NSID
 from lexicon import InvalidEventRecord, parse_event, validate_event
-from lexicon.event import LEXICON_PATH, count_graphemes
+from lexicon.common import count_graphemes, lexicon_path
 from models import EventRecord
 
 # backend/tests/test_event_lexicon.py -> parents[2] is the repo root.
@@ -60,7 +61,7 @@ def test_invalid_fixture(fixture):
 
 
 def test_lexicon_path_exists():
-    assert LEXICON_PATH.is_file()
+    assert lexicon_path(EVENT_NSID).is_file()
 
 
 def test_graphemes_count_emoji_as_one():

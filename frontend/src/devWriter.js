@@ -7,45 +7,25 @@
  * a Jetstream commit and posts it to POST /api/dev/records, which feeds it to the backend
  * as if it came from the network. The fake author is a made-up account id (DID) saved
  * in localStorage. Each record gets the real fingerprint (CID) a PDS would give it
- * (computed with @atproto/lex-cbor and lex-data), so records that point at it, like
- * subscriptions,
- * validate exactly as they would on the real network.
+ * (recordCid.js, loaded on the first save), so records that point at it, like
+ * subscriptions, validate exactly as they would on the real network.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module devWriter
  */
-import { encode as encodeDagCbor } from "@atproto/lex-cbor";
-import { cidForCbor } from "@atproto/lex-data";
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
-import { getStorage, randomId, storageGet, storageSet } from "./util.js";
+import { generateTimestampRecordKey } from "./recordKeys.js";
+import { buildAtUri } from "./atUri.js";
+import { EVENT_NSID } from "./lexicon/eventSchema.js";
+import { LISTENER_NSID } from "./lexicon/listenerSchema.js";
+import { buildListenerRecord } from "./records.js";
+import {
+  createLazyLoader,
+  getStorage,
+  randomId,
+  storageGet,
+  storageSet,
+} from "./util.js";
 
 const DEMO_DID_STORAGE_KEY = "cm:demo-did";
-const BASE32_SORTABLE_ALPHABET = "234567abcdefghijklmnopqrstuvwxyz";
-
-let lastTimestampMicros = 0n;
-const clockId = BigInt(Math.floor(Math.random() * 1024));
-
-/**
- * Generate a record key (a record's name within its type, like a file name) in the
- * format real accounts use, a "TID" (timestamp id): 13 chars of base32-sortable encoding
- * of (microsecond timestamp << 10 | clock id), so later keys sort after earlier ones.
- * Monotonic within this page.
- * @param {number} [nowMs]
- * @returns {string}
- */
-export function generateTimestampRecordKey(nowMs = Date.now()) {
-  let timestampMicros = BigInt(Math.floor(nowMs)) * 1000n;
-  if (timestampMicros <= lastTimestampMicros)
-    timestampMicros = lastTimestampMicros + 1n;
-  lastTimestampMicros = timestampMicros;
-  let remainingBits = ((timestampMicros & ((1n << 53n) - 1n)) << 10n) | clockId;
-  let encodedRecordKey = "";
-  for (let characterIndex = 0; characterIndex < 13; characterIndex++) {
-    encodedRecordKey =
-      BASE32_SORTABLE_ALPHABET[Number(remainingBits & 31n)] + encodedRecordKey;
-    remainingBits >>= 5n;
-  }
-  return encodedRecordKey;
-}
 
 /**
  * Build a message shaped like a Jetstream commit: one record created, updated or deleted
@@ -79,18 +59,18 @@ export function buildCommit({
   };
 }
 
+/** Loads the record fingerprint code (recordCid.js) the first time a record is saved. */
+const loadRecordCidModule = createLazyLoader(() => import("./recordCid.js"));
+
 /**
- * The fingerprint (CID) a PDS gives a record: the hash of its DAG-CBOR encoding. Same
- * result as cidForLex from @atproto/lex-cbor; the bytes are copied into a Uint8Array
- * made here first, because the hasher checks `instanceof Uint8Array` and rejects the
- * encoder's array when it comes from another JavaScript realm (as in the jsdom tests).
- * @param {object} record - the record's JSON (no floating-point numbers, like every
- *   AT Protocol record; coordinates are strings)
+ * Compute a record's fingerprint (CID), loading the code for it on first use (see
+ * recordCid.js for how it is computed).
+ * @param {object} record - the record's JSON
  * @returns {Promise<string>} - the CID, e.g. "bafyrei..."
  */
 export async function recordCid(record) {
-  const encodedRecord = Uint8Array.from(encodeDagCbor(record));
-  return (await cidForCbor(encodedRecord)).toString();
+  const { recordCid: computeRecordCid } = await loadRecordCidModule();
+  return computeRecordCid(record);
 }
 
 /**
@@ -114,7 +94,7 @@ export function createDevWriter({ api, storage = getStorage("localStorage") }) {
     });
     await api.postDevRecord(jetstreamCommit);
     return {
-      uri: `at://${demoDid}/${collection}/${recordKey}`,
+      uri: buildAtUri(demoDid, collection, recordKey),
       cid: jetstreamCommit.commit.cid,
     };
   }

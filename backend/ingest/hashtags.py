@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from models import HASHTAG_PREFIX
+from models import normalize_tag
 
 # The facet feature type Bluesky uses to mark a span of text as a hashtag.
 TAG_FACET = "app.bsky.richtext.facet#tag"
@@ -64,5 +64,5 @@ def _facet_tags(facets: Any) -> set[str]:
             if isinstance(feature, dict) and feature.get("$type") == TAG_FACET:
                 tag = feature.get("tag")
                 if isinstance(tag, str):
-                    tags.add(tag.lstrip(HASHTAG_PREFIX).lower())
+                    tags.add(normalize_tag(tag))
     return tags

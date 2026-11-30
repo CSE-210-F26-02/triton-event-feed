@@ -1,10 +1,19 @@
 """
-Tests for the JSON views the API returns (utils/views.py).
+Tests for the JSON views the API returns (api/views.py).
 """
 
 from datetime import timedelta
 
-from utils.views import event_view
+import pytest
+
+from api import views
+from api.views import (
+    colliding_view_keys,
+    ensure_view_keys_are_distinct,
+    event_view,
+    json_field_names,
+)
+from models import EventRecord, IndexedEvent
 
 
 def test_event_view_shape(make_event, now):
@@ -57,3 +66,36 @@ def test_status_naive_now(make_event, now):
         ]
         == "live"
     )
+
+
+def test_event_record_and_index_metadata_keys_do_not_clash():
+    metadata_keys = json_field_names(IndexedEvent, exclude={"record"})
+    record_keys = json_field_names(EventRecord, exclude=set())
+    assert "uri" in metadata_keys and "name" in record_keys
+    assert colliding_view_keys(metadata_keys, record_keys) == set()
+    ensure_view_keys_are_distinct()  # does not raise
+
+
+@pytest.mark.parametrize(
+    ("metadata_keys", "record_keys", "clashes"),
+    [
+        ({"uri", "source"}, {"name", "source"}, {"source"}),
+        ({"uri"}, {"status"}, {"status"}),
+        ({"status"}, {"name"}, {"status"}),
+        ({"uri"}, {"name"}, set()),
+    ],
+)
+def test_colliding_view_keys_finds_every_overwrite(
+    metadata_keys, record_keys, clashes
+):
+    assert colliding_view_keys(metadata_keys, record_keys) == clashes
+
+
+def test_a_record_field_named_like_metadata_stops_startup(monkeypatch):
+    monkeypatch.setattr(
+        views,
+        "json_field_names",
+        lambda model, exclude: {"uri", "name"},
+    )
+    with pytest.raises(TypeError, match="uri"):
+        views.ensure_view_keys_are_distinct()

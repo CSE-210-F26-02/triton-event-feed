@@ -1,7 +1,7 @@
 /**
- * STUB / DEV ONLY: an in-browser fake of a Bluesky account server, so login and
- * subscriptions (#19) can be previewed, and e2e-tested, without a real account. Enabled
- * only with `?mock` in the page URL, alongside stubs/mockApi.js.
+ * TEST INFRASTRUCTURE (permanent): an in-browser fake of a Bluesky account server, so
+ * login and subscriptions (#19) can be demoed, and e2e-tested, without a real account.
+ * Enabled only with `?mock` in the page URL, alongside stubs/mockApi.js.
  *
  * What it fakes (AT Protocol terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md):
  *   - a PDS (Personal Data Server): the server that stores a user's account ("repo")
@@ -19,7 +19,8 @@
  * - Only the XRPC calls the app makes are implemented.
  * @module stubs/mockPds
  */
-import { generateTimestampRecordKey } from "../devWriter.js";
+import { buildAtUri } from "../atUri.js";
+import { generateTimestampRecordKey } from "../recordKeys.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
 
 /** Origin of the fake PDS (never contacted: every request is answered in-page). */
@@ -244,7 +245,7 @@ function repoHandlers(store, tokens) {
     const key = chooseRecordKey(requestedRecordKey);
     store.put(repo, collection, key, { cid: MOCK_RECORD_CID, value: record });
     return respond({
-      uri: `at://${repo}/${collection}/${key}`,
+      uri: buildAtUri(repo, collection, key),
       cid: MOCK_RECORD_CID,
     });
   };
@@ -277,7 +278,7 @@ function listRecords(store, url) {
   const offset = Number(url.searchParams.get("cursor")) || 0;
   const allRecords = Object.entries(store.collection(repo, collection)).map(
     ([recordKey, entry]) => ({
-      uri: `at://${repo}/${collection}/${recordKey}`,
+      uri: buildAtUri(repo, collection, recordKey),
       cid: entry.cid,
       value: entry.value,
     }),

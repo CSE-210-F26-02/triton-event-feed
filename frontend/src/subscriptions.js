@@ -18,10 +18,10 @@
  * needed, which is only once someone is logged in.
  * @module subscriptions
  */
-import { isEnded } from "./filters.js";
+import { isEnded } from "./eventStatus.js";
 import { isPlainObject } from "./lexicon/eventView.js";
 import { buildSubscriptionRecord } from "./lexicon/subscriptionSchema.js";
-import { parseAtUri } from "./records.js";
+import { parseAtUri } from "./atUri.js";
 import { createLazyLoader } from "./util.js";
 
 /**

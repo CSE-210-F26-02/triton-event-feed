@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { recordWriterFor } from "../src/repoRecords.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import fullFixture from "../../fixtures/event/valid/full.json";
-import { SUBSCRIPTION_NSID } from "../src/lexicon/validateSubscription.js";
+import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { createMockPdsFetch } from "../src/stubs/mockPds.js";
 import {
   SUBSCRIPTION_ERROR,
@@ -24,7 +24,6 @@ import { PENDING_EVENT_NOTICE, renderDetail } from "../src/views/detailView.js";
 import { SUBSCRIBE_LABEL } from "../src/views/subscribeButton.js";
 import { memoryStorage, testMockConfig } from "./helpers.js";
 
-globalThis.__CM_NO_AUTOSTART__ = true;
 const { keepPending, pendingEventView } = await import("../src/eventList.js");
 
 /** Fake token prefixes, from the shared test env (frontend/.env in the app). */

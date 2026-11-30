@@ -17,13 +17,16 @@
  * (login/), subscriptions (subscriptions.js, subscriptionController.js).
  *
  * Features the first screen does not need are loaded on first use, so the page's first
- * download stays small: the login code (DeferredLoginMethods, loaded while the events
- * load), the login dialog and the compose form (createDeferredView), and the lexicon
- * validator (loaded by the views that check records). Startup draws the page and loads
- * events first, then restores a saved login (runStartup).
+ * download stays small: the login code (DeferredLoginMethods), the login dialog
+ * (createLoginOpener), the compose form (createDeferredView), and the lexicon validator
+ * (loaded by the views that check records). Startup draws the page and loads events
+ * first, then restores a saved login, but only if the browser holds a trace of one
+ * (login/savedLoginHints.js); a logged-out visitor loads the login code only on
+ * opening the login dialog (runStartup).
  * @module app
  */
 import { createApi } from "./api.js";
+import { createDevWriter } from "./devWriter.js";
 import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
 import { copyEventLink } from "./eventLinks.js";
@@ -37,6 +40,10 @@ import {
 } from "./deferredView.js";
 import { DeferredLoginMethods } from "./login/deferredLoginMethods.js";
 import {
+  forgetLegacyLoginTokens,
+  mightHaveSavedLogin,
+} from "./login/savedLoginHints.js";
+import {
   SESSION_EXPIRED_MESSAGE,
   isOAuthCallbackUrl,
   reportRestoredLogins,
@@ -48,12 +55,16 @@ import { createRouteLayout } from "./routeLayout.js";
 import { createRouter, parseHash } from "./router.js";
 import { notificationsTarget, requestServiceAuthToken } from "./serviceAuth.js";
 import { createSignal } from "./signal.js";
-import { configOrReport, reportStartupFailure } from "./startupProblems.js";
+import { configOrReport } from "./startupProblems.js";
 import { createStore } from "./store.js";
 import { createSubscriptionController } from "./subscriptionController.js";
 import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
-import { runInBackground, settledOrTimedOut } from "./util.js";
+import {
+  createLazyLoader,
+  runInBackground,
+  settledOrTimedOut,
+} from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
 import { createDetailView } from "./views/detailView.js";
@@ -71,7 +82,7 @@ const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
  * Wait before re-fetching after a write, so Jetstream has had time to deliver the new
  * record to the AppView (our backend) and it can be listed.
  */
-const INDEXER_RECONCILE_DELAY_MS = 1500;
+export const INDEXER_RECONCILE_DELAY_MS = 1500;
 
 /**
  * Longest wait for the first events before the login code (about 80 KB) starts loading
@@ -88,8 +99,8 @@ const EVENT_DELETED_MESSAGE = "Event deleted.";
 /** The service worker that makes the app work offline (emitted by the build). */
 const SERVICE_WORKER_URL = "./sw.js";
 
-/** The element whose presence means "this is the app page": start automatically. */
-const APP_ROOT_SELECTOR = "#list";
+/** The element whose presence means "this is the app page"; main.js starts the app there. */
+export const APP_ROOT_SELECTOR = "#list";
 
 /**
  * Find one element of the app page.
@@ -411,9 +422,8 @@ function connectSignals(app) {
 
 /**
  * Turn demo posting on when the backend runs in dev mode (best-effort: offline with
- * nothing cached, the app stays read-only). The dev writer is loaded only then: it
- * brings the record encoding libraries (CBOR, CIDs) that no other part of the app
- * needs, so a production page never downloads them.
+ * nothing cached, the app stays read-only). The dev writer itself is small; the record
+ * fingerprint libraries it needs (CBOR, CIDs) load on its first save (recordCid.js).
  * @param {object} services - from createServices
  * @returns {Promise<void>} - resolves once the server config was read (or not)
  */
@@ -421,11 +431,9 @@ async function loadServerConfig({ api, store, writers }) {
   try {
     const { data: serverConfig } = await api.config();
     store.set({ config: serverConfig });
-    if (!serverConfig?.devMode) return;
-    const { createDevWriter } = await import("./devWriter.js");
-    writers.enableDemoMode(createDevWriter({ api }));
+    if (serverConfig?.devMode) writers.enableDemoMode(createDevWriter({ api }));
   } catch {
-    /* offline with nothing cached (or the dev writer failed to load): read-only */
+    /* offline with nothing cached: read-only */
   }
 }
 
@@ -463,12 +471,15 @@ function followLoginReturnRoute(returnTo, { routerStarted, routeLayout }) {
 }
 
 /**
- * Show the page and load the events, then load the login code, restore a saved login
- * and redraw what depends on it. The login code (and, in dev mode, the dev writer)
- * waits for the first events, so on a slow connection they do not compete with what
- * the first screen shows. Back from the Bluesky sign-in page, the URL holds the
- * sign-in result instead of a route: the login is then restored at once, and the
- * router starts only after the login code has read it.
+ * Show the page and load the events, then read the server config, restore a saved
+ * login and redraw what depends on it.
+ *   - No trace of a saved login (mightHaveSavedLogin): the login code is not loaded at
+ *     all until someone opens the login dialog, and the config is read right away.
+ *   - A trace: the login code (about 80 KB) waits for the first events (at most
+ *     LOGIN_CODE_MAX_WAIT_MS), so on a slow connection it does not compete with them.
+ *   - Back from the Bluesky sign-in page, the URL holds the sign-in result instead of a
+ *     route: the login is restored at once, and the router starts only after the
+ *     login code has read it.
  * @param {{services: object, subscriptionServices: object, header: {render(): void},
  *   render: () => void, routeLayout: {apply(route: object): void}}} app - the app
  * @returns {Promise<void>} - resolves once the login is restored and the route shown
@@ -477,16 +488,19 @@ async function runStartup(app) {
   const { services, subscriptionServices, header, render, routeLayout } = app;
   const { router, events } = services;
   const routerWaitsForLogin = isOAuthCallbackUrl();
+  const restoreAtStartup = mightHaveSavedLogin();
   render();
   if (!routerWaitsForLogin) router.start(routeLayout.apply);
   runInBackground(events.loadFacets(), "Loading tags and groups");
   const firstEventsLoad = events.loadEvents();
   runInBackground(firstEventsLoad, "Loading events");
-  if (!routerWaitsForLogin)
+  // Only the login code is big enough to slow the events down; a logged-out visit
+  // skips it, so its config request need not wait.
+  if (restoreAtStartup && !routerWaitsForLogin)
     await settledOrTimedOut(firstEventsLoad, LOGIN_CODE_MAX_WAIT_MS);
   const [, returnTo] = await Promise.all([
     loadServerConfig(services),
-    restoreLogins(services),
+    restoreAtStartup ? restoreLogins(services) : null,
   ]);
   followLoginReturnRoute(returnTo, {
     routerStarted: !routerWaitsForLogin,
@@ -503,23 +517,46 @@ async function runStartup(app) {
 }
 
 /**
+ * The login dialog, created the first time it opens: opening it loads the login code
+ * (and restores sessions) when startup skipped that for a logged-out visitor. Should
+ * that load find a saved login after all, the user is shown as logged in instead.
+ * @param {{loginMethods: DeferredLoginMethods, signals: AppSignals,
+ *   toast: Function}} services - the login methods, the app signals and the toaster
+ * @returns {{open(request?: object): Promise<void>}} - opens the dialog
+ */
+function createLoginOpener({ loginMethods, signals, toast }) {
+  const loadLoginView = createLazyLoader(async () => {
+    await loginMethods.load();
+    return createLoginView({
+      methods: loginMethods.all,
+      onLoggedIn: () => signals.session.emit({ loggedIn: true }),
+    });
+  });
+  return {
+    async open(request) {
+      let loginView;
+      try {
+        loginView = await loadLoginView();
+      } catch {
+        toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" });
+        return;
+      }
+      if (loginMethods.active) {
+        await signals.session.emit({ loggedIn: true });
+        return;
+      }
+      loginView.open(request);
+    },
+  };
+}
+
+/**
  * Build every view and connect it to the services.
  * @param {object} services - from createServices
  * @returns {object} - everything runStartup needs
  */
 function buildApp(services) {
-  const { loginMethods, signals, toast } = services;
-  const login = createDeferredView({
-    loadView: async () => {
-      await loginMethods.load();
-      return createLoginView({
-        methods: loginMethods.all,
-        onLoggedIn: () => signals.session.emit({ loggedIn: true }),
-      });
-    },
-    methodNames: ["open"],
-    onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
-  });
+  const login = createLoginOpener(services);
   const subscriptionServices = createSubscriptionServices(services, login);
   const panes = createPanes(services, subscriptionServices, login);
   const listViews = createListViews(services);
@@ -552,6 +589,7 @@ function buildApp(services) {
  * @returns {Promise<void>} - resolves once the app is running (or showed why not)
  */
 export async function start({ config, mockConfig, createAuthProvider } = {}) {
+  forgetLegacyLoginTokens();
   const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
   if (!appConfig) return;
   const mockSetup = await mockOptions(
@@ -574,12 +612,4 @@ function registerServiceWorker() {
     .catch(() => {
       /* offline support is best-effort */
     });
-}
-
-if (
-  typeof window !== "undefined" &&
-  !globalThis.__CM_NO_AUTOSTART__ &&
-  document.querySelector(APP_ROOT_SELECTOR)
-) {
-  start().catch((error) => reportStartupFailure(error));
 }

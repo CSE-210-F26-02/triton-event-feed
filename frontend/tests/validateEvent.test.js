@@ -10,10 +10,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { EVENT_LIMITS, validateEvent } from "./validateEvent.js";
+import { validateEvent } from "../src/lexicon/validateEvent.js";
+import { EVENT_LIMITS } from "../src/lexicon/eventSchema.js";
 
 const fixturesDir = fileURLToPath(
-  new URL("../../../fixtures/event/", import.meta.url),
+  new URL("../../fixtures/event/", import.meta.url),
 );
 
 /** Reads every .json fixture in fixtures/event/<folder>/ as [fileName, data]. */

@@ -1,8 +1,25 @@
 """
 Storage interface. The SQLite implementation lives in store/sqlite.py.
 
-Everything above this layer depends only on this Protocol, so the index can be
-swapped (Postgres, in-memory for tests) without touching ingest or API code.
+Everything above this layer depends only on these Protocols, so the index can
+be swapped (Postgres, in-memory for tests) without touching ingest or API code.
+
+The interface is split by role, so a consumer can ask for only what it uses
+(and a test fake only has to implement that):
+
+  * EventIndex: events, their announcements, and tag/group counts.
+  * ListenerIndex: hosts' listener records.
+  * SubscriptionIndex: who follows which event.
+  * NotificationLog: saved notifications.
+  * CursorStore: how far through a live feed we have read.
+
+EventStore combines them all; SqliteStore implements it, and main.py hands
+that one object to every consumer.
+
+SqliteStore is synchronous (sqlite3 behind a lock) and is called from async
+handlers, so each query briefly blocks the event loop. That is acceptable for
+the single backend instance (docs/projects/triton-event-feed/ADR/
+Single-Backend-Instance.md); an async database would change this.
 """
 
 from __future__ import annotations
@@ -24,12 +41,11 @@ from models import (
 UpsertResult = Literal["created", "updated", "unchanged"]
 
 
-class EventStore(Protocol):
+class EventIndex(Protocol):
     """
-    The index of events, listeners, subscriptions and notifications.
+    The searchable index of events, with their announcements and counts.
     """
 
-    # events
     @abstractmethod
     def upsert_event(self, event: IndexedEvent) -> UpsertResult:
         """
@@ -55,8 +71,9 @@ class EventStore(Protocol):
     def delete_event(self, uri: str) -> bool:
         """
         Delete an event and everything attached to it (tags, announcements,
-        subscriptions). Publish the "deleted" notification before calling,
-        while the subscribers can still be looked up.
+        subscriptions). To cancel an event, call ingest.indexing.cancel_event
+        instead: it tells the subscribers first, while they can still be
+        looked up.
 
         :param uri: the event's id (its AT URI).
         :returns: True when the event existed.
@@ -88,6 +105,19 @@ class EventStore(Protocol):
         pass
 
     @abstractmethod
+    def ended_events_with_subscribers(
+        self, cutoff: datetime
+    ) -> list[IndexedEvent]:
+        """
+        Return the events that ended before a cutoff and still have
+        subscribers: exactly those whose subscribers have not yet been told.
+
+        :param cutoff: events whose endsAt is earlier than this have ended.
+        :returns: the events, soonest-ended first.
+        """
+        pass
+
+    @abstractmethod
     def list_tags(self, now: datetime) -> list[Count]:
         """
         Count the events that are still visible, per tag.
@@ -108,7 +138,7 @@ class EventStore(Protocol):
         """
         pass
 
-    # updates (announcements)
+    # announcements attached to events
     @abstractmethod
     def add_update(self, update: EventUpdate) -> None:
         """
@@ -128,7 +158,12 @@ class EventStore(Protocol):
         """
         pass
 
-    # listeners
+
+class ListenerIndex(Protocol):
+    """
+    Hosts' listener records: "attach my #hashtag posts to my event".
+    """
+
     @abstractmethod
     def upsert_listener(self, listener: Listener) -> None:
         """
@@ -170,8 +205,14 @@ class EventStore(Protocol):
         """
         pass
 
-    # subscriptions: one row per app.communitymap.subscription record, which a
-    # user saves in their own account; subscriber_did is the record's author.
+
+class SubscriptionIndex(Protocol):
+    """
+    Who follows which event: one row per app.communitymap.subscription
+    record, which a user saves in their own account; subscriber_did is the
+    record's author.
+    """
+
     @abstractmethod
     def save_subscription(
         self, record_uri: str, subscriber_did: str, event_uri: str
@@ -223,7 +264,12 @@ class EventStore(Protocol):
         """
         pass
 
-    # notifications
+
+class NotificationLog(Protocol):
+    """
+    Saved notifications, so a subscriber can catch up after being offline.
+    """
+
     @abstractmethod
     def add_notification(self, notification: Notification) -> Notification:
         """
@@ -247,8 +293,13 @@ class EventStore(Protocol):
         """
         pass
 
-    # ingest cursors: how far through a live feed we have read, so a restart
-    # resumes there (e.g. the Jetstream time_us of the last message)
+
+class CursorStore(Protocol):
+    """
+    Ingest cursors: how far through a live feed we have read, so a restart
+    resumes there (e.g. the Jetstream time_us of the last message).
+    """
+
     @abstractmethod
     def get_cursor(self, name: str) -> int | None:
         """
@@ -268,3 +319,32 @@ class EventStore(Protocol):
         :param value: the position, e.g. a Jetstream time_us.
         """
         pass
+
+
+class SubscriberNotificationStore(
+    SubscriptionIndex, NotificationLog, Protocol
+):
+    """
+    What the notifier needs: who follows an event, and where to save the
+    notification it sends them.
+    """
+
+
+class JetstreamStore(CursorStore, ListenerIndex, Protocol):
+    """
+    What the Jetstream client needs: its saved cursor, and which hosts have
+    listeners (whose posts it follows).
+    """
+
+
+class EventStore(
+    EventIndex,
+    ListenerIndex,
+    SubscriptionIndex,
+    NotificationLog,
+    CursorStore,
+    Protocol,
+):
+    """
+    The whole index: every role above, in one object (SqliteStore).
+    """

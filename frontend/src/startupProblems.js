@@ -7,6 +7,7 @@
  * @module startupProblems
  */
 import { createElementTree } from "./dom.js";
+import { PRODUCT_NAME } from "./productName.js";
 
 /** Where startup problems replace the event list. */
 export const EVENT_LIST_SELECTOR = "#list";
@@ -70,7 +71,7 @@ export function reportStartupFailure(
   error,
   pageDocument = globalThis.document,
 ) {
-  console.error("Triton Event Feed failed to start:", error);
+  console.error(`${PRODUCT_NAME} failed to start:`, error);
   const list = pageDocument?.querySelector?.(EVENT_LIST_SELECTOR);
   if (!list) return;
   const message = pageDocument.createElement("p");

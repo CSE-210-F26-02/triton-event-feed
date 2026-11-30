@@ -11,3 +11,6 @@ Files that both the frontend and the backend read, so each value is defined once
   `rpc:app.communitymap.getNotifications`: asking the user's PDS for a service auth
   token that proves to our backend which account is reading its notifications
   (`backend/identity/service_auth.py`).
+- `naming-abbreviations.json`: the cryptic abbreviations no name may use ("msg",
+  "btn", ...). The frontend's ESLint config (`id-denylist`) and the backend's
+  `tests/test_naming.py` both read it, so the two stacks enforce the same list.

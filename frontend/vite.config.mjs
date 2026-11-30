@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { contentSecurityPolicyPlugin } from "./build/contentSecurityPolicyBuild.js";
 import { inlineStylesheetPlugin } from "./build/inlineStylesheetBuild.js";
 import { mapResourceHintsPlugin } from "./build/mapResourceHintsBuild.js";
 import {
@@ -35,6 +36,9 @@ export default defineConfig({
     // Copies the app's small stylesheet into dist/index.html, so the first paint does
     // not wait for a second file.
     inlineStylesheetPlugin(),
+    // Writes the Content-Security-Policy into dist/index.html. After the plugin above:
+    // the policy allows the inlined stylesheet by its hash.
+    contentSecurityPolicyPlugin(),
     // Adds Leaflet preloads and a tile server preconnect (URLs from .env) to
     // dist/index.html.
     mapResourceHintsPlugin(),

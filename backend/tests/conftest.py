@@ -12,17 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import events, meta, subscriptions
+from atproto_ids import EVENT_NSID, GROUP_NSID, SUBSCRIPTION_NSID
 from config import Settings
 from identity.stream_tickets import StreamTickets
-from models import (
-    EVENT_NSID,
-    GROUP_NSID,
-    SUBSCRIPTION_NSID,
-    EventRecord,
-    IndexedEvent,
-    Location,
-    StrongRef,
-)
+from models import EventRecord, IndexedEvent, Location, StrongRef
 from notify.service import SubscriptionNotifier
 from store.sqlite import SqliteStore
 from tests.service_auth_fakes import (
@@ -179,6 +172,7 @@ def app(
     notifier: SubscriptionNotifier,
     settings: Settings,
     subscriber_account: FakeAccount,
+    now: datetime,
 ) -> FastAPI:
     """
     A FastAPI app with the event, meta and subscription routes.
@@ -187,6 +181,7 @@ def app(
     :param notifier: the test's notifier.
     :param settings: the test's settings.
     :param subscriber_account: the only account service auth knows.
+    :param now: the time the app's clock always returns.
     :returns: the app, without background loops.
     """
     app = FastAPI()
@@ -197,6 +192,7 @@ def app(
     app.state.settings = settings
     app.state.service_auth = make_verifier(subscriber_account)
     app.state.stream_tickets = StreamTickets()
+    app.state.clock = lambda: now
     return app
 
 

@@ -135,3 +135,34 @@ describe("service worker cache writes", () => {
     expect(cache.put).not.toHaveBeenCalled();
   });
 });
+
+describe("service worker and login data", () => {
+  it("leaves requests with an Authorization header to the browser, uncached", async () => {
+    const cache = fakeCache();
+    const fetchImpl = vi.fn(async () => new Response("[]"));
+    const { listeners } = loadServiceWorker({ cache, fetchImpl });
+    let handled = false;
+    listeners.fetch({
+      request: new Request(
+        `${ORIGIN}/api/notifications?subscriberId=did:plc:a`,
+        {
+          headers: { Authorization: "Bearer service-auth-token" },
+        },
+      ),
+      respondWith: () => (handled = true),
+    });
+    await flush();
+    expect(handled).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("still caches the public API (no Authorization header)", async () => {
+    const cache = fakeCache();
+    const fetchImpl = vi.fn(async () => new Response("[]"));
+    const { listeners } = loadServiceWorker({ cache, fetchImpl });
+    await dispatchFetch(listeners.fetch, "/api/events");
+    await flush();
+    expect(cache.put).toHaveBeenCalledOnce();
+  });
+});

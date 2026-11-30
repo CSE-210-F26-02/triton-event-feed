@@ -15,6 +15,7 @@ import {
 } from "../eventPublisher.js";
 import { validateEventRecord } from "../eventRecordValidation.js";
 import { EVENT_LIMITS } from "../lexicon/eventSchema.js";
+import { LISTENER_LIMITS } from "../lexicon/listenerSchema.js";
 import { buildEventRecord, validateHashtag } from "../records.js";
 import { runInBackground } from "../util.js";
 
@@ -54,8 +55,12 @@ const FIELDS = [
   "hashtag",
 ];
 
-/** Longest listener hashtag (lexicons/app.communitymap.listener.json, maxLength). */
-const MAX_HASHTAG_LENGTH = 64;
+/**
+ * The hashtag box's maxlength. The lexicon limits the hashtag in UTF-8 bytes, while an
+ * input's maxlength counts UTF-16 units, which are never more than the bytes, so this
+ * only stops typing well past the limit; validateHashtag reports the exact byte limit.
+ */
+const HASHTAG_INPUT_MAX_LENGTH = LISTENER_LIMITS.hashtagMaxBytes;
 
 /** Form-only rule: the lexicon makes the place name optional, the form asks for it. */
 const LOCATION_NAME_REQUIRED = "Location name is required.";
@@ -264,12 +269,15 @@ export function buildForm(event) {
         value: (event?.tags || []).join(", "),
         placeholder: "free food, music",
       }),
-      "Comma-separated, up to 10.",
+      `Comma-separated, up to ${EVENT_LIMITS.tagsMaxCount}.`,
     ),
     field(
       "hashtag",
       "Sync from Bluesky hashtag (optional)",
-      input({ maxlength: MAX_HASHTAG_LENGTH, placeholder: "ucsdhackathon" }),
+      input({
+        maxlength: HASHTAG_INPUT_MAX_LENGTH,
+        placeholder: "ucsdhackathon",
+      }),
       "Your Bluesky posts with this hashtag appear as updates on the event.",
     ),
     createElementTree("p", { class: "form-status", role: "status" }),

@@ -1,14 +1,19 @@
 """
-FastAPI dependencies. main.py puts the concrete objects on app.state.
+FastAPI dependencies: the only place routes read the services main.py puts
+on app.state. A route that needs a service depends on one of these functions,
+so no router reaches into app.state itself.
 """
 
 from fastapi import Request
 
 from config import Settings
+from identity.did_documents import SigningKeyResolver
 from identity.service_auth import ServiceAuthVerifier
 from identity.stream_tickets import StreamTickets
+from ingest.commit import MessageHandler
 from notify.base import LiveNotifier, Notifier
 from store.base import EventStore
+from utils.clock import Clock
 
 
 def get_store(request: Request) -> EventStore:
@@ -71,3 +76,36 @@ def get_stream_tickets(request: Request) -> StreamTickets:
     :returns: the one-time tickets for opening live streams.
     """
     return request.app.state.stream_tickets
+
+
+def get_processor(request: Request) -> MessageHandler:
+    """
+    Return the commit processor that main.py placed on app.state.
+
+    :param request: the current HTTP request, whose app.state holds it.
+    :returns: the processor that applies record changes to the index.
+    """
+    return request.app.state.processor
+
+
+def get_signing_keys(request: Request) -> SigningKeyResolver:
+    """
+    Return the signing key resolver that main.py placed on app.state.
+
+    :param request: the current HTTP request, whose app.state holds it.
+    :returns: finds accounts' signing keys from their DID documents.
+    """
+    return request.app.state.signing_keys
+
+
+def get_clock(request: Request) -> Clock:
+    """
+    Return the clock that main.py placed on app.state.
+
+    Routes ask it for "now" instead of calling datetime.now, so tests can
+    fix the time that decides which events are visible or ended.
+
+    :param request: the current HTTP request, whose app.state holds it.
+    :returns: a function returning the current time in UTC.
+    """
+    return request.app.state.clock

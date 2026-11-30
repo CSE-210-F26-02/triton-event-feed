@@ -26,7 +26,7 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
 from api.deps import get_app_settings
@@ -50,7 +50,6 @@ CLIENT_METADATA_TEMPLATE_PATH = (
 # Stands for the site's public address in the template.
 SITE_URL_PLACEHOLDER = "{SITE_URL}"
 
-HTTP_NOT_FOUND = 404
 
 # PDSes may re-download the document; an hour keeps that cheap but lets a
 # changed deployment take effect the same day.
@@ -130,6 +129,6 @@ def client_metadata(
     """
     site_url = settings.public_site_url
     if site_url is None:
-        raise HTTPException(HTTP_NOT_FOUND, NO_PUBLIC_SITE_MESSAGE)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_PUBLIC_SITE_MESSAGE)
     document = build_client_metadata(load_client_metadata_template(), site_url)
     return JSONResponse(document, headers={"Cache-Control": CACHE_CONTROL})

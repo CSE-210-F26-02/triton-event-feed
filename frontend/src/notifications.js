@@ -16,6 +16,7 @@
  * @module notifications
  */
 import { getStorage, runInBackground, storageGet, storageSet } from "./util.js";
+import { PRODUCT_NAME } from "./productName.js";
 
 /** Prefix of the per-subscriber "last notification id seen" storage key. */
 const LAST_KEY_PREFIX = "cm:last-notification-id";
@@ -26,7 +27,7 @@ const DEFAULT_BASE_DELAY_MS = 1000;
 /** Longest wait between reconnect attempts. */
 const MAX_BACKOFF_MS = 30000;
 /** Title of system notifications. */
-const NOTIFICATION_TITLE = "Community Map";
+const NOTIFICATION_TITLE = PRODUCT_NAME;
 
 /**
  * Pure catch-up merge: keep notifications newer than `lastId`, sorted by id, deduped.
@@ -219,11 +220,11 @@ function scheduleReconnect(client) {
 async function streamTicket(client, forSubscriber) {
   const authToken = await client.getAuthToken(forSubscriber);
   if (!authToken) return null;
-  const { data } = await client.api.notificationStreamTicket(
+  const issuedTicket = await client.api.notificationStreamTicket(
     forSubscriber,
     authToken,
   );
-  return typeof data?.ticket === "string" ? data.ticket : null;
+  return typeof issuedTicket?.ticket === "string" ? issuedTicket.ticket : null;
 }
 
 /**
@@ -322,7 +323,7 @@ async function askPermissionOnce({ NotificationImpl, storage }) {
  * `watch(null)` otherwise.
  * @param {{api: {notifications(id: string, since: number|null, authToken: string):
  *   Promise<{data: any}>, notificationStreamTicket(id: string, authToken: string):
- *   Promise<{data: {ticket: string}}>, notificationStreamUrl(id: string, ticket: string):
+ *   Promise<{ticket: string}>, notificationStreamUrl(id: string, ticket: string):
  *   string}, getAuthToken: (subscriberId: string) => Promise<string|null>,
  *   storage?: Storage|null, EventSourceImpl?: typeof EventSource|null,
  *   NotificationImpl?: typeof Notification|null, toast?: (message: string) => void,

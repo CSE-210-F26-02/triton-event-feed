@@ -1,15 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { cidForLex } from "@atproto/lex-cbor";
-import {
-  buildCommit,
-  createDevWriter,
-  generateTimestampRecordKey,
-  recordCid,
-} from "../src/devWriter.js";
-import {
-  buildSubscriptionRecord,
-  validateSubscription,
-} from "../src/lexicon/validateSubscription.js";
+import { buildCommit, createDevWriter, recordCid } from "../src/devWriter.js";
+import { generateTimestampRecordKey } from "../src/recordKeys.js";
+import { validateSubscription } from "../src/lexicon/validateSubscription.js";
+import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import { memoryStorage } from "./helpers.js";
 
 describe("generateTid", () => {

@@ -9,27 +9,38 @@
  * record before it is saved is in eventRecordValidation.js, which only the compose form
  * loads, so this module (used by the router and the list) stays small. Terms:
  * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * Record addresses (AT URIs) are built and parsed in atUri.js.
  * @module records
  */
 import { EVENT_NSID } from "./lexicon/eventSchema.js";
+import {
+  LISTENER_LIMITS,
+  LISTENER_NSID,
+  utf8ByteLength,
+} from "./lexicon/listenerSchema.js";
 
-export { EVENT_NSID };
-export const LISTENER_NSID = "app.communitymap.listener";
-
-/** Longest listener hashtag, in UTF-8 bytes (lexicons/app.communitymap.listener.json). */
-const MAX_HASHTAG_BYTES = 64;
+/** Leading "#" characters, which a tag may be typed with but is stored without. */
+const LEADING_HASH_MARKS = /^#+/;
+/** Any whitespace; a hashtag may not contain it. */
+const WHITESPACE = /\s/;
 
 /**
- * Length of text in UTF-8 bytes, which is what a lexicon's maxLength measures.
- * @param {string} text - the text to measure
- * @returns {number} - its size in bytes
+ * Turn a tag or hashtag as someone typed it into the form that is stored and compared:
+ * no surrounding spaces, no leading "#", lower case. The one place this rule lives on
+ * the frontend; the backend's twin is normalize_tag in backend/models.py.
+ * @param {unknown} rawTag - the tag as typed, e.g. " #FreeFood"
+ * @returns {string} - e.g. "freefood" ("" when nothing is left)
  */
-const utf8Bytes = (text) => new TextEncoder().encode(text).length;
+export const normalizeTag = (rawTag) =>
+  String(rawTag ?? "")
+    .trim()
+    .replace(LEADING_HASH_MARKS, "")
+    .toLowerCase();
 
 /**
  * Normalize a comma-separated tag string (strip "#", lowercase, dedupe), like the backend.
- * @param {string|string[]} input
- * @returns {string[]}
+ * @param {string|string[]} input - "a, #B" or ["a", "#B"]
+ * @returns {string[]} - the distinct non-empty normalized tags, in first-seen order
  */
 export function parseTags(input) {
   const tagCandidates = Array.isArray(input)
@@ -37,7 +48,7 @@ export function parseTags(input) {
     : String(input || "").split(",");
   const normalizedTags = [];
   for (const rawTag of tagCandidates) {
-    const tag = rawTag.trim().replace(/^#+/, "").toLowerCase();
+    const tag = normalizeTag(rawTag);
     if (tag && !normalizedTags.includes(tag)) normalizedTags.push(tag);
   }
   return normalizedTags;
@@ -103,47 +114,35 @@ export function buildEventRecord(input) {
 
 /**
  * Build an app.communitymap.listener record.
- * @param {string} subject at:// URI of the event
- * @param {string} hashtag with or without leading "#"
- * @returns {object}
+ * @param {string} subject - at:// URI of the event
+ * @param {string} hashtag - with or without leading "#"; stored normalized
+ * @param {string} [createdAt] - ISO datetime; defaults to now
+ * @returns {object} - the listener record to save
  */
-export function buildListenerRecord(subject, hashtag) {
+export function buildListenerRecord(
+  subject,
+  hashtag,
+  createdAt = new Date().toISOString(),
+) {
   return {
     $type: LISTENER_NSID,
     subject,
-    hashtag: String(hashtag).trim().replace(/^#+/, "").toLowerCase(),
-    createdAt: new Date().toISOString(),
+    hashtag: normalizeTag(hashtag),
+    createdAt,
   };
 }
 
 /**
- * Validate a hashtag for a listener record ("" means none, which is valid).
- * @param {string} tag
- * @returns {string|null} error message
+ * Validate a hashtag for a listener record ("" means none, which is valid). The tag is
+ * measured as it will be saved (normalized), in UTF-8 bytes as the lexicon counts it.
+ * @param {unknown} tag - the hashtag as typed
+ * @returns {string|null} - an error message, or null when it is fine
  */
 export function validateHashtag(tag) {
-  const normalizedTag = String(tag || "")
-    .trim()
-    .replace(/^#+/, "");
+  const normalizedTag = normalizeTag(tag);
   if (!normalizedTag) return null;
-  if (utf8Bytes(normalizedTag) > MAX_HASHTAG_BYTES)
-    return `Hashtag is too long (max ${MAX_HASHTAG_BYTES}).`;
-  if (/\s/.test(normalizedTag)) return "Hashtag cannot contain spaces.";
+  if (utf8ByteLength(normalizedTag) > LISTENER_LIMITS.hashtagMaxBytes)
+    return `Hashtag is too long (max ${LISTENER_LIMITS.hashtagMaxBytes} bytes).`;
+  if (WHITESPACE.test(normalizedTag)) return "Hashtag cannot contain spaces.";
   return null;
-}
-
-/**
- * Split a record's address, its AT URI, into its three parts:
- * at://<owner's account DID>/<record type NSID>/<record key>.
- * @param {string} uri
- * @returns {{repoDid: string, collection: string, recordKey: string}|null}
- *   repoDid: the DID of the account whose repository holds the record;
- *   collection: the record type, e.g. "app.communitymap.event";
- *   recordKey: the record's key within that collection (AT Protocol "rkey")
- */
-export function parseAtUri(uri) {
-  const match = /^at:\/\/([^/]+)\/([^/]+)\/([^/?#]+)$/.exec(uri || "");
-  return match
-    ? { repoDid: match[1], collection: match[2], recordKey: match[3] }
-    : null;
 }

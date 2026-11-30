@@ -7,6 +7,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "atproto==0.0.75",
+  "cachetools==8.0.4",
   "dotenv>=0.9.9",
   "fastapi==0.163.1",
   "httpx==0.28.1",
@@ -22,9 +23,13 @@ dependencies = [
 # exported from uv.lock (see the comment in .github/workflows/ci.yml).
 [dependency-groups]
 dev = [
+  # FastAPI's TestClient (Starlette) is built on httpx2; with only httpx installed
+  # it still works but warns that httpx support is deprecated.
+  "httpx2==2.16.2",
   "pyright[nodejs]==1.1.414",
   "pytest==9.2.0",
   "pytest-asyncio==1.4.1.post1",
+  "pytest-cov==7.1.0",
   "ruff==0.17.4",
 ]
 
@@ -35,23 +40,21 @@ dev = [
 # importable when pytest runs.
 pythonpath = ["."]
 asyncio_mode = "auto"
+# Each async fixture gets the event loop of the test using it (pytest-asyncio's
+# future default; leaving it unset makes pytest-asyncio warn on every run).
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
-[tool.black]
-# Match flake8's 79-character limit (backend/.flake8; CI runs both). With the
-# same limit, black wraps long lines in parentheses itself, so names never have
-# to be shortened to fit.
-line-length = 79
-target-version = ["py312"]
-
 [tool.ruff]
-# Same 79-character limit as black and flake8 so all three agree.
+# ruff is the only Python linter and formatter (`ruff check`, `ruff format`;
+# .github/workflows/ci.yml). At 79 characters `ruff format` wraps long lines in
+# parentheses itself, so names never have to be shortened to fit.
 line-length = 79
 target-version = "py312"
 
 [tool.ruff.lint]
-# Docstring layout (black and `ruff format` never move docstring text, so
-# these lint rules do it; `ruff check --fix .` rewrites old-style docstrings):
+# Docstring layout (`ruff format` never moves docstring text, so these
+# lint rules do it; `ruff check --fix .` rewrites old-style docstrings):
 #   D213: a multi-line docstring's summary starts on the line after """.
 #   D209: its closing """ goes on a line of its own.
 # One-sentence docstrings use the same three-line layout; ruff has no rule for
@@ -64,10 +67,26 @@ build-backend = "setuptools.build_meta"
 
 # Layout: api/ (endpoints), store/ (database), ingest/ (Jetstream, iCal),
 # notify/ (subscriber notifications), identity/ (DID documents and service
-# auth), utils/ (helpers), lexicon/ (record validators); main.py, config.py, models.py, expiry.py and seed.py sit in
-# backend/ itself.
+# auth), jobs/ (background loops: expiry, iCal polling), utils/ (helpers),
+# lexicon/ (record validators); main.py, config.py, models.py, atproto_ids.py
+# and seed.py sit in backend/ itself.
 [tool.setuptools]
-py-modules = ["main", "config", "models", "expiry", "seed"]
+py-modules = ["main", "config", "models", "atproto_ids", "seed"]
 
 [tool.setuptools.packages.find]
-include = ["api*", "store*", "ingest*", "notify*", "utils*", "lexicon*", "identity*"]
+include = [
+  "api*", "store*", "ingest*", "notify*", "utils*", "lexicon*", "identity*",
+  "jobs*",
+]
+
+# Coverage of the backend's own code (`pytest --cov`, run by CI): the tests
+# themselves and installed packages are not measured. CI fails below
+# fail_under, so new code arrives with its tests.
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", ".venv/*"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true

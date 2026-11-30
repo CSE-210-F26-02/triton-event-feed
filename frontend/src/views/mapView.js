@@ -15,6 +15,7 @@
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { createElementTree } from "../dom.js";
+import { INTEGRITY_CROSS_ORIGIN_MODE } from "../subresourceIntegrity.js";
 import { coordsOf } from "../filters.js";
 import { formatTimeWindow } from "../format.js";
 
@@ -26,6 +27,8 @@ import { formatTimeWindow } from "../format.js";
 const MAP_CONFIG_FIELDS = Object.freeze([
   "leafletJs",
   "leafletCss",
+  "leafletJsIntegrity",
+  "leafletCssIntegrity",
   "tileUrl",
   "attribution",
   "maxZoom",
@@ -241,12 +244,21 @@ let leafletPromise = null;
 export function loadLeaflet(config) {
   if (globalThis.L) return Promise.resolve(globalThis.L);
   leafletPromise ??= new Promise((resolve, reject) => {
+    // `integrity`: the browser refuses a CDN copy whose contents differ from the
+    // expected hash (a tampered file never runs); it requires a CORS fetch.
     document.head.append(
-      createElementTree("link", { rel: "stylesheet", href: config.leafletCss }),
+      createElementTree("link", {
+        rel: "stylesheet",
+        href: config.leafletCss,
+        integrity: config.leafletCssIntegrity,
+        crossorigin: INTEGRITY_CROSS_ORIGIN_MODE,
+      }),
     );
     const script = createElementTree("script", {
       src: config.leafletJs,
       async: true,
+      integrity: config.leafletJsIntegrity,
+      crossorigin: INTEGRITY_CROSS_ORIGIN_MODE,
     });
     script.onload = () => resolve(globalThis.L);
     script.onerror = () => {

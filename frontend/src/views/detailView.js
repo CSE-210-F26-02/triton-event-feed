@@ -10,7 +10,7 @@
  * @module views/detailView
  */
 import { createElementTree, safeHttpUrl } from "../dom.js";
-import { isEnded, isUpdated } from "../filters.js";
+import { isEnded, isUpdated } from "../eventStatus.js";
 import {
   blueskyProfileUrl,
   displayStatus,
@@ -622,8 +622,8 @@ const withRequestedUri = (eventView, requestedUri) =>
  *
  * Loading strategy (good on poor Wi-Fi): render the copy already in the feed immediately
  * (`findEvent`), then refresh from GET /api/event for the full record + announcements.
- * STUB: the backend does not implement GET /api/event yet; until it does, events opened
- * from the feed still render from the feed copy, while deep links show "Could not load".
+ * If that request fails, an event opened from the feed stays rendered from the feed copy,
+ * while a deep link with no feed copy shows "Could not load".
  *
  * Only at:// URIs of app.communitymap.event records are fetched; anything else shows
  * "Event not found" without a request. An event is shown first and checked against the

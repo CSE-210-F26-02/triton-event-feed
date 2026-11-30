@@ -13,6 +13,8 @@
  * object in tests), validates every variable, and reports all problems at once.
  * @module config
  */
+import { LATITUDE_RANGE, LONGITUDE_RANGE } from "./coordinates.js";
+import { isSubresourceIntegrity } from "./subresourceIntegrity.js";
 
 /** Every variable the frontend reads, by config field. */
 export const ENV_KEYS = Object.freeze({
@@ -21,6 +23,8 @@ export const ENV_KEYS = Object.freeze({
   handleResolverUrls: "VITE_ATPROTO_HANDLE_RESOLVER_URLS",
   leafletJsUrl: "VITE_LEAFLET_JS_URL",
   leafletCssUrl: "VITE_LEAFLET_CSS_URL",
+  leafletJsIntegrity: "VITE_LEAFLET_JS_INTEGRITY",
+  leafletCssIntegrity: "VITE_LEAFLET_CSS_INTEGRITY",
   mapTileUrl: "VITE_MAP_TILE_URL",
   mapTileAttribution: "VITE_MAP_TILE_ATTRIBUTION",
   mapMaxZoom: "VITE_MAP_MAX_ZOOM",
@@ -45,8 +49,6 @@ const TOKEN_PREFIX_PATTERN = /^[A-Za-z0-9._~-]+$/;
 const TILE_PLACEHOLDERS = Object.freeze(["{z}", "{x}", "{y}"]);
 /** Leaflet zoom levels accepted for the zoom variables. */
 const ZOOM_RANGE = Object.freeze({ min: 0, max: 22 });
-const LATITUDE_RANGE = Object.freeze({ min: -90, max: 90 });
-const LONGITUDE_RANGE = Object.freeze({ min: -180, max: 180 });
 
 /** Raised when variables are missing or invalid; `problems` has one entry per variable. */
 export class ConfigError extends Error {
@@ -64,6 +66,9 @@ export class ConfigError extends Error {
  * @typedef {object} MapConfig
  * @property {string} leafletJs URL of leaflet.js
  * @property {string} leafletCss URL of leaflet.css
+ * @property {string} leafletJsIntegrity SRI hash of leaflet.js (the browser refuses a
+ *   copy with other contents; see src/subresourceIntegrity.js)
+ * @property {string} leafletCssIntegrity SRI hash of leaflet.css
  * @property {string} tileUrl tile URL template with {z}/{x}/{y}
  * @property {string} attribution HTML credit required by the tile provider
  * @property {number} maxZoom
@@ -127,6 +132,24 @@ function readHttpUrl(reader, name) {
   if (!isHttpUrl(value))
     return reader.fail(name, "must be an http(s) URL", value);
   return value.replace(/\/+$/, "");
+}
+
+/**
+ * A required Subresource Integrity value, e.g. "sha384-..." (see subresourceIntegrity.js).
+ * @param {ReturnType<typeof createReader>} reader - collects problems
+ * @param {string} name - the variable to read
+ * @returns {string|null} - the value, or null when missing or malformed
+ */
+function readIntegrity(reader, name) {
+  const value = reader.required(name);
+  if (value === null) return null;
+  if (!isSubresourceIntegrity(value))
+    return reader.fail(
+      name,
+      'must be an SRI hash like "sha384-<base64>"',
+      value,
+    );
+  return value;
 }
 
 /** Comma-separated list of http(s) URLs (at least one). */
@@ -198,6 +221,8 @@ function readMapConfig(reader) {
   return {
     leafletJs: readHttpUrl(reader, ENV_KEYS.leafletJsUrl),
     leafletCss: readHttpUrl(reader, ENV_KEYS.leafletCssUrl),
+    leafletJsIntegrity: readIntegrity(reader, ENV_KEYS.leafletJsIntegrity),
+    leafletCssIntegrity: readIntegrity(reader, ENV_KEYS.leafletCssIntegrity),
     tileUrl: readTileUrl(reader, ENV_KEYS.mapTileUrl),
     attribution: reader.required(ENV_KEYS.mapTileAttribution),
     maxZoom: readNumber(reader, ENV_KEYS.mapMaxZoom, zoom),

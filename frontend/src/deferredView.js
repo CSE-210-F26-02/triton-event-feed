@@ -16,7 +16,8 @@ export const VIEW_UNAVAILABLE_MESSAGE =
 
 /**
  * Check the options of createDeferredView.
- * @param {{loadView: unknown, methodNames: unknown, onLoadFailed: unknown}} options
+ * @param {{loadView: unknown, methodNames: unknown, onLoadFailed: unknown}} options - the
+ *   options as passed in (untrusted until checked)
  * @returns {void}
  * @throws {TypeError} when an option has the wrong type
  */

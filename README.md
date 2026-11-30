@@ -1,8 +1,8 @@
-# Community Map
+# Triton Event Feed
 
 Campus events on the AT Protocol. Students browse a feed of events near UCSD, filter by tag or org, and subscribe to get live updates. Hosts post events with their Bluesky account, so the data lives in their own PDS and not in our database.
 
-**Status:** working prototype. It has 98 backend tests, 81 frontend tests and 16 Playwright user-story tests, and CI runs all of them.
+**Status:** working prototype. It has backend and frontend unit tests and Playwright user-story tests, and CI (`.github/workflows/ci.yml`) runs all of them on every pull request.
 
 ## Run it
 
@@ -28,7 +28,7 @@ Every login method implements one interface, `LoginMethod` (`frontend/src/login/
 | Class | What it does |
 |---|---|
 | `LoginMethod` | Abstract base: the contract (`id`, `form`, `loggedIn`/`did`/`handle`, `login`, `logout`, `restore`, and the `postXrpc`/`getXrpc` transport) (login methods know nothing about the app's records: `recordWriterFor(method)` in `frontend/src/repoRecords.js` adds the record operations, such as create an event or subscribe, on top of any method's transport) |
-| `OAuthLogin` | "Log in with Bluesky"; runs the OAuth protocol through Charlie's `AuthProvider` (`frontend/auth/auth.js`) |
+| `OAuthLogin` | "Log in with Bluesky"; runs the OAuth protocol through `AuthProvider` (`frontend/auth/auth.js`) |
 | `AppPasswordLogin` | Handle + app password |
 | `LoginMethods` | The list of available methods (`frontend/src/login/loginMethods.js`): which one is in use, restoring sessions at startup |
 
@@ -45,13 +45,36 @@ The app asks only for the scopes it needs: `atproto` plus writing its own three 
 
 Expired sessions: the OAuth library refreshes access tokens on its own. When a session cannot be refreshed any more (revoked or too old), the app logs out and says "Your Bluesky session expired. Please log in again." Denying consent on the sign-in page returns to the site with "Login cancelled."
 
-Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstream, iCal, handles), `notify/` (subscriber notifications), `utils/` (helpers), `lexicon/` (record validators); `main.py`, `config.py`, `models.py`, `expiry.py` and `seed.py` sit in `backend/` itself.
+**Where login data is kept.** No login token is ever written to `localStorage`, which lasts forever and which any script on the page can read.
 
-Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test`
+| Login | Kept in | What |
+|---|---|---|
+| Bluesky (OAuth) | IndexedDB (the OAuth library's) | tokens bound (DPoP) to a private key the browser can use but never export, so a copied token is useless elsewhere |
+| Bluesky (OAuth) | `localStorage` `@@atproto/oauth-client-browser(sub)` | only which account is logged in (its public DID) |
+| App password | `sessionStorage` `cm:atproto-session` | the session's tokens; gone when the tab closes |
+| `?mock` Bluesky stand-in | `sessionStorage` `cm:mock-oauth-session` | fake tokens for the in-browser fake PDS |
+
+The service worker never caches a request that carries an `Authorization` header (`frontend/sw.js`). `sessionStorage` and IndexedDB are not secret from scripts on the page either: what keeps injected scripts out is serving no untrusted script. App-password tokens are plain bearer tokens, so prefer "Log in with Bluesky". Tests: `frontend/tests/appSubscriptions.test.js`, `frontend/tests/mockOAuth.test.js`, `frontend/tests/sw.test.js`, and `e2e/tests/oauth-login.spec.js` (checks a real OAuth login's storage and that its key is non-extractable).
+
+**Which scripts may run (Content-Security-Policy and integrity).** The built page carries a Content-Security-Policy that the build writes into `index.html` (`frontend/build/contentSecurityPolicyBuild.js`), from the same `.env` values the app uses:
+
+| Allowed | From |
+|---|---|
+| Scripts | this site, and the exact Leaflet file (`VITE_LEAFLET_JS_URL`); no inline scripts, no `eval` |
+| Styles | this site, the exact Leaflet stylesheet, and the inlined app stylesheet by its hash |
+| Images | this site, `data:` (Leaflet's empty tile), Leaflet's `images/` folder, the tile server |
+| Connections | this site and any `https:` address: Bluesky login talks to the user's own account server, which can be anywhere |
+| Nothing | plugins (`object-src 'none'`); `<base>` and forms stay on this site |
+
+The backend adds `Content-Security-Policy: frame-ancestors 'none'` (no other site may frame the app) and `X-Content-Type-Options: nosniff` to every response (`backend/utils/security_headers.py`). Leaflet is loaded from the CDN with Subresource Integrity: `VITE_LEAFLET_JS_INTEGRITY` and `VITE_LEAFLET_CSS_INTEGRITY` hold the files' SHA-384 hashes, and the browser refuses a copy with other contents. **Changing the Leaflet version means changing its URLs and both hashes together** (`openssl dgst -sha384 -binary leaflet.js | openssl base64 -A`); the app refuses to start without valid hashes. A new third-party script, stylesheet, image host or tile server must be added to the policy too, or the browser will block it (the security stories in `e2e/tests/security.spec.js` fail if any page action is blocked).
+
+Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstream, iCal, handles), `notify/` (subscriber notifications), `identity/` (DID documents, service auth), `jobs/` (background loops: expiry, iCal polling), `utils/` (helpers), `lexicon/` (record validators); `main.py`, `config.py`, `models.py` (data models), `atproto_ids.py` (record type names, DIDs, AT URIs) and `seed.py` sit in `backend/` itself.
+
+Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test` (CI also runs `ruff check`, `ruff format --check`, `pyright -p ..`, `npm run lint` and `npm run format-check`)
 
 User-story tests (Playwright; starts its own seeded server on :8100):
 ```bash
-cd e2e && npm ci && npx playwright install chromium && npx playwright test
+cd e2e && npm ci && npm run install-browsers && npm test
 ```
 
 | User story | Spec |
@@ -64,6 +87,7 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
 | Publish an event and subscribe to it before it is indexed | `e2e/tests/publish-and-subscribe.spec.js` |
 | Small phones (280px and 320px wide): every button fits, nothing scrolls sideways | `e2e/tests/mobile-layout.spec.js` |
+| Security: the page breaks no rule of its policy (feed, map, forms, demo, Bluesky login); a tampered map library is refused | `e2e/tests/security.spec.js` |
 
 ## What it does
 
@@ -72,7 +96,7 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 | Curated feed: list view first, filters by tag, group and text, "near me" | `frontend/src/views/listView.js`, `filterBar.js`, `GET /api/events` |
 | Map of events/POIs (secondary tab, loaded on demand) | `frontend/src/views/mapView.js` (Leaflet + OSM; tile URL is configurable) |
 | Hosts post events with a time window and location | `frontend/src/atproto.js` writes `app.communitymap.event` to the user's PDS |
-| Events expire gracefully | Badges show "Ending soon", subscribers get an "ended" notice, then `backend/expiry.py` removes the event |
+| Events expire gracefully | Badges show "Ending soon", subscribers get an "ended" notice, then `backend/jobs/expiry.py` removes the event |
 | Subscribe to an event and get notified when it changes | A subscription is an `app.communitymap.subscription` record in the subscriber's own account (`frontend/src/subscriptions.js`); the backend learns it from Jetstream (`backend/ingest/processor.py`) and notifies that account by its DID (`backend/notify/`, `/api/notifications?subscriberId=<DID>`, SSE stream, plus catch-up on reconnect) |
 | Only you can read your notifications | Every notification request carries an AT Protocol service auth token from the user's own PDS (`frontend/src/serviceAuth.js`); the backend checks its signature against the account's DID document (`backend/identity/`). The live stream opens with a one-time ticket, because `EventSource` cannot send headers |
 | Listeners: sync event updates from Bluesky posts (Host Henry) | An `app.communitymap.listener` record. A post with `#hashtag` becomes an announcement on the event |

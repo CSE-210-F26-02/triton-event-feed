@@ -20,7 +20,7 @@
  * Nothing here talks to the network; every function is pure.
  * @module lexicon/eventView
  */
-import { parseAtUri } from "../records.js";
+import { parseAtUri } from "../atUri.js";
 import { EVENT_NSID } from "./eventSchema.js";
 
 /** The record fields defined by the lexicon (everything else on an EventView is metadata). */

@@ -56,8 +56,8 @@ export { eventLexicon, subscriptionLexicon };
  * Turns a @atproto/lexicon error message into { path, message }.
  * Its messages look like 'Record/location must have the property "lat"'.
  *
- * @param {string} message
- * @returns {ValidationIssue}
+ * @param {string} message - the library's error message
+ * @returns {ValidationIssue} - where the problem is, and the message
  */
 export function toIssue(message) {
   const match = /^Record((?:\/[^\s/]+)*)(?:\s|$)/.exec(message);
@@ -71,9 +71,9 @@ export function toIssue(message) {
 /**
  * Run the lexicon rules for one record type. assertValidRecord stops at the first
  * problem, so this returns at most one issue.
- * @param {string} lexiconId e.g. "app.communitymap.event"
- * @param {unknown} record
- * @returns {ValidationIssue[]}
+ * @param {string} lexiconId - the record type, e.g. "app.communitymap.event"
+ * @param {unknown} record - the record to check (untrusted)
+ * @returns {ValidationIssue[]} - empty when valid, else the first problem
  */
 export function lexiconIssues(lexiconId, record) {
   try {

@@ -4,10 +4,8 @@ Import events from iCalendar (.ics) feeds into the index.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -15,8 +13,9 @@ import httpx
 from icalendar import Calendar, Event
 from pydantic import ValidationError
 
-from config import Settings
+from atproto_ids import EVENT_NSID
 from ingest.indexing import index_event
+from lexicon.common import truncate_text
 from lexicon.event import (
     MAX_DESCRIPTION_GRAPHEMES,
     MAX_LOCATION_NAME_GRAPHEMES,
@@ -24,12 +23,15 @@ from lexicon.event import (
     MAX_TAG_GRAPHEMES,
     MAX_TAGS,
     parse_event,
-    truncate_text,
 )
-from models import EVENT_NSID, HASHTAG_PREFIX, EventRecord, IndexedEvent
+from models import EventRecord, IndexedEvent, normalize_tag
 from notify.base import Notifier
 from store.base import EventStore
-from utils.clock import utcnow
+from utils.clock import Clock, utcnow
+from utils.netguard import (
+    UrlGuard,
+    get_with_guarded_redirects,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +58,6 @@ MALFORMED_VEVENT_ERRORS = (
     AttributeError,
     ValidationError,
 )
-
-Clock = Callable[[], datetime]
 
 
 def _sha1_hex(text: str) -> str:
@@ -181,7 +181,7 @@ def _tags(vevent: Event) -> list[str]:
     """
     tags: list[str] = []
     for category in vevent.categories:
-        tag = str(category).strip().lstrip(HASHTAG_PREFIX).lower()
+        tag = normalize_tag(str(category))
         tag = truncate_text(tag, MAX_TAG_GRAPHEMES)
         if tag and tag not in tags:
             tags.append(tag)
@@ -319,6 +319,8 @@ async def import_feed(
     notifier: Notifier,
     client: httpx.AsyncClient,
     clock: Clock = utcnow,
+    *,
+    url_guard: UrlGuard,
 ) -> int:
     """
     Fetch and index one feed.
@@ -328,12 +330,17 @@ async def import_feed(
     :param notifier: tells subscribers about changed events.
     :param client: the HTTP client used to fetch the feed.
     :param clock: returns the current time (injected for tests).
+    :param url_guard: checks the URL and every redirect target before it is
+        fetched: is_public_url for URLs a user sent, trust_configured_url
+        for the operator's own ICAL_FEED_URLS. Required, so every caller
+        decides how far it trusts the URL.
     :returns: The number of current events imported.
+    :raises UnsafeUrlError: when the URL or a redirect fails url_guard.
     :raises httpx.HTTPError: when the feed cannot be fetched.
     :raises ValueError: when the body is not iCalendar.
     """
-    response = await client.get(
-        url, timeout=FETCH_TIMEOUT_SECONDS, follow_redirects=True
+    response = await get_with_guarded_redirects(
+        client, url, url_guard, FETCH_TIMEOUT_SECONDS
     )
     response.raise_for_status()
     events = parse_ics(response.text, url, clock())
@@ -342,58 +349,3 @@ async def import_feed(
         event = _keep_created_at(event, existing)
         await index_event(store, notifier, event, existing)
     return len(events)
-
-
-async def run_ical_loop(
-    store: EventStore,
-    notifier: Notifier,
-    settings: Settings,
-    client: httpx.AsyncClient | None = None,
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-    clock: Clock = utcnow,
-) -> None:
-    """
-    Poll every configured feed forever; a failing feed is logged and
-    skipped.
-
-    :param store: the event store.
-    :param notifier: tells subscribers about changed events.
-    :param settings: supplies the feed URLs and polling interval.
-    :param client: HTTP client to use; None creates (and closes) one.
-    :param sleep: waits between rounds (injected for tests).
-    :param clock: returns the current time (injected for tests).
-    """
-    if not settings.ical_feed_urls:
-        return
-    http_client = client or httpx.AsyncClient()
-    try:
-        while True:
-            for url in settings.ical_feed_urls:
-                await _import_logged(url, store, notifier, http_client, clock)
-            await sleep(settings.ical_interval_seconds)
-    finally:
-        if client is None:
-            await http_client.aclose()
-
-
-async def _import_logged(
-    url: str,
-    store: EventStore,
-    notifier: Notifier,
-    client: httpx.AsyncClient,
-    clock: Clock,
-) -> None:
-    """
-    Import one feed, logging (not raising) any failure.
-
-    :param url: the feed's URL.
-    :param store: the event index.
-    :param notifier: tells subscribers about changed events.
-    :param client: the HTTP client that downloads the feed.
-    :param clock: returns the current time.
-    """
-    try:
-        imported_count = await import_feed(url, store, notifier, client, clock)
-        logger.info("imported %d events from %s", imported_count, url)
-    except Exception as error:  # keep polling other feeds / next round
-        logger.warning("ical import failed for %s: %r", url, error)

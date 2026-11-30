@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import fullFixture from "../../fixtures/event/valid/full.json";
-import {
-  SUBSCRIPTION_NSID,
-  validateSubscription,
-} from "../src/lexicon/validateSubscription.js";
+import { validateSubscription } from "../src/lexicon/validateSubscription.js";
+import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import {
   SUBSCRIPTION_ERROR,
   SubscriptionError,

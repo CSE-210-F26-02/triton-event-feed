@@ -18,7 +18,7 @@ from models import (
     Notification,
 )
 from seed import seed
-from store.sqlite import SqliteStore, to_iso
+from store.sqlite import SCHEMA_VERSION, SqliteStore, to_iso
 from tests.conftest import SUBSCRIBER_DID, group_ref, subscription_record_uri
 
 
@@ -436,9 +436,95 @@ def test_a_database_from_the_old_flat_lexicon_is_cleared_not_crashed(
         assert upgraded.get_event("at://x") is None
         assert upgraded.get_cursor("jetstream") == 42  # other tables kept
         version = upgraded._connection.execute("PRAGMA user_version")
-        assert version.fetchone()[0] == 2
+        assert version.fetchone()[0] == SCHEMA_VERSION
     finally:
         upgraded.close()
     # Opening it again changes nothing.
     reopened = SqliteStore(database_path)
     reopened.close()
+
+
+def _event_at_address(make_event, rkey: str, address: str):
+    """
+    Build an event whose location has a street address.
+
+    :param make_event: the conftest event factory.
+    :param rkey: the event's record key.
+    :param address: the location's address.
+    :returns: the event.
+    """
+    event = make_event(rkey)
+    location = event.record.location.model_copy(update={"address": address})
+    record = event.record.model_copy(update={"location": location})
+    return event.model_copy(update={"record": record})
+
+
+def test_search_covers_the_location_address(store, make_event, now):
+    store.upsert_event(
+        _event_at_address(make_event, "1", "9500 Gilman Dr, La Jolla")
+    )
+    store.upsert_event(make_event("2"))
+    assert uris(store.query_events(EventQuery(text="gilman"), now)) == ["1"]
+    assert uris(store.query_events(EventQuery(text="LA JOLLA"), now)) == ["1"]
+
+
+def test_a_version_2_database_gets_address_search_without_losing_events(
+    tmp_path, make_event, now
+):
+    database_path = str(tmp_path / "v2.db")
+    first_open = SqliteStore(database_path)
+    first_open.upsert_event(
+        _event_at_address(make_event, "1", "9500 Gilman Dr")
+    )
+    # Make it look like a version 2 database: search text without address.
+    first_open._connection.execute(
+        "UPDATE events SET search = 'test event\n\nprice center\n'"
+    )
+    first_open._connection.execute("PRAGMA user_version = 2")
+    first_open._connection.commit()
+    first_open.close()
+
+    upgraded = SqliteStore(database_path)
+    try:
+        assert upgraded.get_event(make_event("1").uri) is not None
+        found = upgraded.query_events(EventQuery(text="gilman"), now)
+        assert uris(found) == ["1"]
+        version = upgraded._connection.execute("PRAGMA user_version")
+        assert version.fetchone()[0] == SCHEMA_VERSION
+    finally:
+        upgraded.close()
+
+
+def test_ended_events_with_subscribers_lists_only_who_needs_telling(
+    store, make_event, now
+):
+    def subscribe_to(event, key):
+        """
+        Subscribe the test subscriber to an event.
+
+        :param event: the event to follow.
+        :param key: the subscription record's key.
+        """
+        store.save_subscription(
+            subscription_record_uri(SUBSCRIBER_DID, key),
+            SUBSCRIBER_DID,
+            event.uri,
+        )
+
+    ended_first = make_event("a", start_in_hours=-5, end_in_hours=-4)
+    ended_later = make_event("b", start_in_hours=-3, end_in_hours=-1)
+    ended_unwatched = make_event("c", start_in_hours=-3, end_in_hours=-2)
+    still_running = make_event("d", start_in_hours=-1, end_in_hours=1)
+    for event in (ended_first, ended_later, ended_unwatched, still_running):
+        store.upsert_event(event)
+    subscribe_to(ended_later, "s1")
+    subscribe_to(ended_first, "s2")
+    subscribe_to(ended_first, "s3")  # two records, still listed once
+    subscribe_to(still_running, "s4")
+
+    found = store.ended_events_with_subscribers(now)
+    assert [event.uri for event in found] == [ended_first.uri, ended_later.uri]
+
+    store.delete_subscriptions_to(ended_first.uri)
+    found = store.ended_events_with_subscribers(now)
+    assert [event.uri for event in found] == [ended_later.uri]

@@ -14,7 +14,7 @@ import {
   toDisplayEvent,
 } from "../src/lexicon/eventView.js";
 import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
-import { EVENT_NSID } from "../src/lexicon/validateEvent.js";
+import { EVENT_NSID } from "../src/lexicon/eventSchema.js";
 import { lexiconEventView, sampleEvent } from "./helpers.js";
 
 const GROUP_URI =

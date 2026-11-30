@@ -22,7 +22,15 @@ import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from fastapi.responses import StreamingResponse
 
 from api.deps import (
@@ -31,6 +39,7 @@ from api.deps import (
     get_store,
     get_stream_tickets,
 )
+from atproto_ids import DID_PATTERN, MAX_DID_LENGTH
 from identity.service_auth import (
     GET_NOTIFICATIONS_METHOD,
     ServiceAuthError,
@@ -38,7 +47,7 @@ from identity.service_auth import (
     bearer_token,
 )
 from identity.stream_tickets import TICKET_LIFETIME_SECONDS, StreamTickets
-from models import DID_PATTERN, MAX_DID_LENGTH, Notification
+from models import Notification
 from notify.base import LiveNotifier
 from store.base import EventStore
 
@@ -46,9 +55,6 @@ router = APIRouter(prefix="/api")
 
 PING_INTERVAL_SECONDS = 15.0
 
-HTTP_UNAUTHORIZED = 401
-HTTP_FORBIDDEN = 403
-HTTP_SERVICE_UNAVAILABLE = 503
 
 # Tells the client which kind of credential to send (RFC 6750).
 BEARER_CHALLENGE = {"WWW-Authenticate": "Bearer"}
@@ -93,13 +99,13 @@ async def require_subscriber(
         issuer_did = await verifier.verify(token, GET_NOTIFICATIONS_METHOD)
     except ServiceAuthError as error:
         raise HTTPException(
-            status_code=HTTP_UNAUTHORIZED,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(error),
             headers=BEARER_CHALLENGE,
         ) from error
     if issuer_did != subscriber_id:
         raise HTTPException(
-            status_code=HTTP_FORBIDDEN,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail="the token belongs to another account",
         )
     return subscriber_id
@@ -229,12 +235,12 @@ async def stream_notifications(
     """
     if not tickets.redeem(ticket, subscriber_id):
         raise HTTPException(
-            status_code=HTTP_UNAUTHORIZED,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="the stream ticket is unknown, used or expired",
         )
     if notifier is None:
         raise HTTPException(
-            status_code=HTTP_SERVICE_UNAVAILABLE,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="live notifications unavailable",
         )
     return StreamingResponse(

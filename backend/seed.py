@@ -14,9 +14,10 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+from atproto_ids import EVENT_NSID, GROUP_NSID, build_at_uri
 from config import load_settings_from_environment
 from lexicon.event import parse_event
-from models import EVENT_NSID, GROUP_NSID, IndexedEvent
+from models import IndexedEvent
 from store.base import EventStore
 
 PLACES: dict[str, tuple[str, str, str]] = {
@@ -208,7 +209,7 @@ def _group_ref(group_name: str, owner_did: str) -> dict[str, str]:
     """
     record_key = _NOT_RECORD_KEY_CHARACTERS.sub("-", group_name.lower())
     return {
-        "uri": f"at://{owner_did}/{GROUP_NSID}/{record_key.strip('-')}",
+        "uri": build_at_uri(owner_did, GROUP_NSID, record_key.strip("-")),
         "cid": SEED_GROUP_CID,
     }
 
@@ -254,7 +255,7 @@ def _seed_event(row: SeedRow, now: datetime) -> IndexedEvent:
         record_json["group"] = _group_ref(group, did)
     record = parse_event(record_json)
     return IndexedEvent(
-        uri=f"at://{did}/{EVENT_NSID}/{rkey}",
+        uri=build_at_uri(did, EVENT_NSID, rkey),
         cid=f"{SEED_CID_PREFIX}{rkey}",
         author_did=did,
         author_handle=handle,

@@ -12,8 +12,10 @@ import { getStorage, storageGet, storageSet } from "./util.js";
 
 /**
  * Create a cache.
- * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [options]
- * @returns {Cache}
+ * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [options] -
+ *   where entries are kept (default localStorage; null caches nothing), the key prefix
+ *   that marks this cache's entries, and the clock stamped on each entry
+ * @returns {Cache} - get/set/remove/clear over that storage
  */
 export function createCache({
   storage = getStorage("localStorage"),
@@ -22,6 +24,11 @@ export function createCache({
 } = {}) {
   const keyOf = (key) => prefix + key;
 
+  /**
+   * Read an entry.
+   * @param {string} key - the entry's key (without the prefix)
+   * @returns {CacheEntry|null} - the entry, or null when missing or unreadable
+   */
   function get(key) {
     const storedJson = storageGet(storage, keyOf(key));
     if (!storedJson) return null;
@@ -33,6 +40,13 @@ export function createCache({
     }
   }
 
+  /**
+   * Save an entry, stamped with the current time. When storage is full, this cache's
+   * old entries are dropped and the save is tried once more.
+   * @param {string} key - the entry's key (without the prefix)
+   * @param {any} value - any JSON-serializable value
+   * @returns {boolean} - true when the entry was saved
+   */
   function set(key, value) {
     const serializedEntry = JSON.stringify({ value, savedAt: now() });
     if (storageSet(storage, keyOf(key), serializedEntry)) return true;
@@ -40,10 +54,19 @@ export function createCache({
     return storageSet(storage, keyOf(key), serializedEntry);
   }
 
+  /**
+   * Delete one entry.
+   * @param {string} key - the entry's key (without the prefix)
+   * @returns {void}
+   */
   function remove(key) {
     storageSet(storage, keyOf(key), null);
   }
 
+  /**
+   * Delete every entry of this cache (other keys in the storage are kept).
+   * @returns {void}
+   */
   function clear() {
     try {
       for (let index = storage.length - 1; index >= 0; index--) {

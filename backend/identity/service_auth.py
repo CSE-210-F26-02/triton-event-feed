@@ -22,16 +22,17 @@ proves the caller is that DID.
 
 from __future__ import annotations
 
-import re
+import heapq
 import time
+from abc import abstractmethod
 from collections.abc import Callable
 from typing import Any, Protocol
 
 from atproto_server.auth.jwt import parse_jwt, verify_jwt_async
 from atproto_server.exceptions import InvalidTokenError
 
+from atproto_ids import is_valid_did
 from identity.did_documents import SigningKeyUnavailable
-from models import DID_PATTERN, MAX_DID_LENGTH
 
 # The fragment naming our service in token audiences and in our DID
 # document (did:web:<site>#triton_notifications).
@@ -49,8 +50,6 @@ ATPROTO_KEY_ID = "#atproto"
 
 BEARER_PREFIX = "Bearer "
 
-_DID = re.compile(DID_PATTERN)
-
 
 class ServiceAuthError(Exception):
     """
@@ -63,6 +62,7 @@ class SigningKeyLookup(Protocol):
     Anything that can find an account's signing key (see did_documents.py).
     """
 
+    @abstractmethod
     async def signing_key(self, did: str, force_refresh: bool) -> str:
         """
         Return an account's signing key as a did:key string.
@@ -71,7 +71,7 @@ class SigningKeyLookup(Protocol):
         :param force_refresh: True skips any cache.
         :returns: the key.
         """
-        ...
+        pass
 
 
 def service_audience(service_did: str) -> str:
@@ -105,6 +105,10 @@ def bearer_token(authorization_header: str | None) -> str:
 class ReplayGuard:
     """
     Remembers the nonces (jti) of accepted tokens until they expire.
+
+    Expired nonces are forgotten lazily: a min-heap keeps them ordered by
+    expiry, so each check pops only the ones that have just expired instead
+    of rescanning every nonce (O(log n) per check, not O(n)).
     """
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
@@ -115,6 +119,28 @@ class ReplayGuard:
         """
         self.clock = clock
         self._expiry_by_nonce: dict[str, float] = {}
+        self._expiry_heap: list[tuple[float, str]] = []
+
+    def _forget_expired(self, now: float) -> None:
+        """
+        Drop every nonce whose token expired (plus the clock leeway).
+
+        :param now: the current UNIX time.
+        """
+        while (
+            self._expiry_heap
+            and self._expiry_heap[0][0] + CLOCK_LEEWAY_SECONDS <= now
+        ):
+            _expiry, nonce = heapq.heappop(self._expiry_heap)
+            self._expiry_by_nonce.pop(nonce, None)
+
+    def __len__(self) -> int:
+        """
+        Count the nonces still remembered.
+
+        :returns: how many unexpired nonces are kept.
+        """
+        return len(self._expiry_by_nonce)
 
     def accept_once(self, nonce: str, expires_at: float) -> bool:
         """
@@ -124,15 +150,11 @@ class ReplayGuard:
         :param expires_at: the token's exp; after it the nonce is forgotten.
         :returns: True the first time, False for a replay.
         """
-        now = self.clock()
-        self._expiry_by_nonce = {
-            seen_nonce: expiry
-            for seen_nonce, expiry in self._expiry_by_nonce.items()
-            if expiry + CLOCK_LEEWAY_SECONDS > now
-        }
+        self._forget_expired(self.clock())
         if nonce in self._expiry_by_nonce:
             return False
         self._expiry_by_nonce[nonce] = expires_at
+        heapq.heappush(self._expiry_heap, (expires_at, nonce))
         return True
 
 
@@ -204,7 +226,7 @@ class ServiceAuthVerifier:
         :returns: the key as a did:key string.
         :raises ServiceAuthError: when iss is not a DID or has no key.
         """
-        if len(did) > MAX_DID_LENGTH or not _DID.match(did):
+        if not is_valid_did(did):
             raise ServiceAuthError("the token's issuer is not a DID")
         try:
             return await self.signing_keys.signing_key(did, force_refresh)

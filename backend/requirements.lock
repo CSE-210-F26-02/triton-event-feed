@@ -20,6 +20,10 @@ atproto==0.0.75 \
     --hash=sha256:73d297c620170c48cc3bb8c1ac2ab22073d1e8ac69ef3cb2828e1f5bc3a25573 \
     --hash=sha256:e00d8c176f18264611bba9e6a4c8f545e6b009d121a2795b9e965a987de0855d
     # via triton-event-feed-backend
+cachetools==8.0.4 \
+    --hash=sha256:848260eb4bd6dd7da26989f087080d8f08a745b1d3a6e1a27f64f0efe11a9a26 \
+    --hash=sha256:ce520d6f857f34d792847328f1a55f567650c34f86be6a99ba720330f14b9abd
+    # via triton-event-feed-backend
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e

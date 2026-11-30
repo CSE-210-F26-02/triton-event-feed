@@ -17,6 +17,7 @@ ESLint's id-length rule for the same purpose.)
 """
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -32,14 +33,15 @@ MIN_NAME_LENGTH = 3
 # returns as JSON.
 ALLOWED_SHORT_NAMES = {"id"}
 
-# Abbreviations whose meaning a newcomer cannot guess; spell them out.
-ABBREVIATIONS = {
-    "addr", "arr", "btn", "cb", "cfg", "cm", "cnt", "coll", "conn", "ctx",
-    "cur", "desc", "dt", "dur", "el", "ev", "evt", "fmt", "fn", "gen", "idx",
-    "kw", "kwd", "li", "loc", "msg", "norm", "num", "obj", "op", "pos",
-    "prev", "proc", "punct", "rec", "req", "res", "resp", "sep", "sub",
-    "subs", "tmp", "tx", "upd", "val",
-}  # fmt: skip
+# Abbreviations whose meaning a newcomer cannot guess; spell them out. The
+# list lives in shared/naming-abbreviations.json, which the frontend's ESLint
+# config reads too, so both stacks refuse exactly the same words.
+ABBREVIATIONS_FILE = (
+    BACKEND_DIR.parent / "shared" / "naming-abbreviations.json"
+)
+ABBREVIATIONS = set(
+    json.loads(ABBREVIATIONS_FILE.read_text(encoding="utf-8"))["abbreviations"]
+)
 
 # Names a library chooses, which our code must use as-is: pytest passes its
 # built-in fixtures by parameter name (tmp_path is a temporary folder).
@@ -190,3 +192,8 @@ def test_allows_descriptive_and_domain_names():
         "tmp_path",
     ):
         assert naming_problem(name) is None, name
+
+
+def test_abbreviations_come_from_the_shared_file():
+    # The words each stack used to refuse on its own are all in the one list.
+    assert {"msg", "err", "kwd", "punct"} <= ABBREVIATIONS

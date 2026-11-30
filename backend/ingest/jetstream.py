@@ -40,9 +40,9 @@ from urllib.parse import urlencode
 
 import websockets
 
+from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.commit import MessageHandler
-from models import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
-from store.base import EventStore
+from store.base import CursorStore, JetstreamStore
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ class CursorSaver:
 
     def __init__(
         self,
-        store: EventStore,
+        store: CursorStore,
         name: str,
         every: int = CURSOR_SAVE_EVERY_MESSAGES,
         interval_seconds: float = CURSOR_SAVE_INTERVAL_SECONDS,
@@ -243,7 +243,7 @@ class JetstreamClient:
         self,
         url: str,
         processor: MessageHandler,
-        store: EventStore,
+        store: JetstreamStore,
         listener_changes: ListenerChangeSignal | None = None,
         cursor_name: str = DEFAULT_CURSOR_NAME,
         connect: Connect = websockets.connect,

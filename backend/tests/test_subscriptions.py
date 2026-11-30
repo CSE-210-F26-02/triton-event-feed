@@ -6,6 +6,7 @@ here, as the indexer would).
 """
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from api.deps import get_live_notifier
 from api.subscriptions import sse_messages
 from models import Notification
+from notify.service import SubscriptionNotifier
 from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 from tests.ingest_fakes import FakeNotifier
 from tests.service_auth_fakes import FakeAccount, make_test_account
@@ -304,3 +306,16 @@ def test_the_stream_needs_a_fresh_ticket_for_the_same_account(
         stream, params={"subscriberId": "did:plc:other", "ticket": ticket}
     )
     assert other_account.status_code == 401  # and the ticket is now used up
+
+
+async def test_notifications_are_stamped_by_the_injected_clock(
+    store, make_event
+):
+    fixed_time = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+    stamping_notifier = SubscriptionNotifier(store, clock=lambda: fixed_time)
+    event = make_event()
+    store.upsert_event(event)
+    subscribe(store, SUBSCRIBER_DID, event.uri)
+    await stamping_notifier.publish(event.uri, "updated", "Moved")
+    (notification,) = store.list_notifications(SUBSCRIBER_DID)
+    assert notification.created_at == fixed_time

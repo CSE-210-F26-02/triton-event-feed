@@ -27,52 +27,24 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import OrderedDict
 from collections.abc import Callable
-from typing import Any
 
 import httpx
+from cachetools import TTLCache
 
 from identity.did_documents import (
     DEFAULT_PLC_URL,
     REQUEST_TIMEOUT_SECONDS,
     PublicUrlCheck,
     fetch_did_document,
+    handle_from_did_document,
     is_public_url_async,
 )
 
 logger = logging.getLogger(__name__)
 
-AT_URI_PREFIX = "at://"
 CACHE_TTL_SECONDS = 3600
 CACHE_MAX_SIZE = 10_000
-
-
-def handle_from_did_document(did_document: Any) -> str | None:
-    """
-    Read the account's handle out of its DID document.
-
-    The handle is the first "alsoKnownAs" entry that starts with "at://",
-    e.g. "at://tritonfood.bsky.social" gives "tritonfood.bsky.social".
-
-    :param did_document: the decoded DID document (untrusted; may be
-        malformed).
-    :returns: The handle, or None if the document has none.
-    """
-
-    aliases = (
-        did_document.get("alsoKnownAs")
-        if isinstance(did_document, dict)
-        else None
-    )
-    for entry in aliases if isinstance(aliases, list) else []:
-        if (
-            isinstance(entry, str)
-            and entry.startswith(AT_URI_PREFIX)
-            and len(entry) > len(AT_URI_PREFIX)
-        ):
-            return entry.removeprefix(AT_URI_PREFIX)
-    return None
 
 
 class HandleResolver:
@@ -115,7 +87,11 @@ class HandleResolver:
         self.ttl_seconds, self.max_size = ttl_seconds, max_size
         self.plc_url, self.clock = plc_url, clock
         self.is_public = is_public
-        self._cache: OrderedDict[str, tuple[float, str | None]] = OrderedDict()
+        # Expires entries after ttl_seconds and drops the least recently
+        # used one when full (cachetools; the clock is injected for tests).
+        self._cache: TTLCache[str, str | None] = TTLCache(
+            maxsize=max_size, ttl=ttl_seconds, timer=clock
+        )
 
     async def resolve(self, did: str) -> str | None:
         """
@@ -125,12 +101,12 @@ class HandleResolver:
         :returns: the handle, or None if it cannot be found.
         """
 
-        cached_entry = self._cache.get(did)
-        if cached_entry is not None and cached_entry[0] > self.clock():
-            self._cache.move_to_end(did)
-            return cached_entry[1]
+        if did in self._cache:  # None is cached too: a failed lookup
+            return self._cache[did]
         handle = await self._fetch(did)
-        self._remember(did, handle)
+        # Failures are cached too, so a missing account is not looked up
+        # again on every event.
+        self._cache[did] = handle
         return handle
 
     async def _fetch(self, did: str) -> str | None:
@@ -145,20 +121,6 @@ class HandleResolver:
             self.client, did, self.plc_url, self.is_public
         )
         return handle_from_did_document(document)
-
-    def _remember(self, did: str, handle: str | None) -> None:
-        """
-        Cache a lookup result, dropping the least recently used entry.
-
-        :param did: the account's permanent id.
-        :param handle: its handle, or None (failures are cached too, so a
-            missing account is not looked up again on every event).
-        """
-
-        self._cache[did] = (self.clock() + self.ttl_seconds, handle)
-        self._cache.move_to_end(did)
-        while len(self._cache) > self.max_size:
-            self._cache.popitem(last=False)
 
     async def aclose(self) -> None:
         """

@@ -43,7 +43,7 @@ function setup({
   const api = {
     notifications: vi.fn(async () => ({ data: notifications, stale: false })),
     notificationStreamTicket: vi.fn(async () => ({
-      data: { ticket: `ticket-${++ticketsIssued}` },
+      ticket: `ticket-${++ticketsIssued}`,
     })),
     notificationStreamUrl: (id, ticket) =>
       `/api/notifications/stream?subscriberId=${id}&ticket=${ticket}`,

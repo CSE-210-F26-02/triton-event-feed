@@ -16,7 +16,10 @@
  * @module repoRecords
  */
 import { SUBSCRIPTION_NSID } from "./lexicon/subscriptionSchema.js";
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
+import { buildAtUri } from "./atUri.js";
+import { EVENT_NSID } from "./lexicon/eventSchema.js";
+import { LISTENER_NSID } from "./lexicon/listenerSchema.js";
+import { buildListenerRecord } from "./records.js";
 
 /** Records requested per com.atproto.repo.listRecords page (the XRPC maximum). */
 export const LIST_RECORDS_PAGE_LIMIT = 100;
@@ -90,7 +93,7 @@ export function createRecordOperations(transport) {
    * @returns {string} at://<their DID>/<record type>/<record key>
    */
   const recordUri = (collection, recordKey) =>
-    `at://${requireAccountDid()}/${collection}/${recordKey}`;
+    buildAtUri(requireAccountDid(), collection, recordKey);
 
   /**
    * Save a new record of one type in the user's account.

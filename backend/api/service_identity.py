@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.deps import get_app_settings
 from config import Settings, did_web_for_site
@@ -26,8 +26,6 @@ router = APIRouter()
 DID_DOCUMENT_PATH = "/.well-known/did.json"
 DID_CONTEXT = ["https://www.w3.org/ns/did/v1"]
 NOTIFICATIONS_SERVICE_TYPE = "TritonEventFeedNotifications"
-
-HTTP_NOT_FOUND = 404
 
 
 def service_did_document(settings: Settings) -> dict[str, Any] | None:
@@ -67,5 +65,7 @@ def did_document(
     """
     document = service_did_document(settings)
     if document is None:
-        raise HTTPException(HTTP_NOT_FOUND, "no DID is hosted on this site")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "no DID is hosted on this site"
+        )
     return document

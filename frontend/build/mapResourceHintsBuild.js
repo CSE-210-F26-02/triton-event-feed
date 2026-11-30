@@ -16,12 +16,19 @@
  * once scrolled to (createMapView), so fetching it early would waste their data.
  * @module mapResourceHintsBuild
  */
+import {
+  INTEGRITY_CROSS_ORIGIN_MODE,
+  isSubresourceIntegrity,
+} from "../src/subresourceIntegrity.js";
+import { ENV_KEYS } from "../src/config.js";
 
-/** The .env keys this plugin reads (the same keys src/config.js reads). */
+/** The .env keys this plugin reads: taken from src/config.js, never retyped. */
 export const MAP_ENV_KEYS = Object.freeze({
-  leafletScript: "VITE_LEAFLET_JS_URL",
-  leafletStylesheet: "VITE_LEAFLET_CSS_URL",
-  tileUrl: "VITE_MAP_TILE_URL",
+  leafletScript: ENV_KEYS.leafletJsUrl,
+  leafletStylesheet: ENV_KEYS.leafletCssUrl,
+  leafletScriptIntegrity: ENV_KEYS.leafletJsIntegrity,
+  leafletStylesheetIntegrity: ENV_KEYS.leafletCssIntegrity,
+  tileUrl: ENV_KEYS.mapTileUrl,
 });
 
 /** URL schemes a resource hint may point at. */
@@ -31,12 +38,21 @@ const ALLOWED_PROTOCOLS = Object.freeze(["http:", "https:"]);
 const TEMPLATE_PLACEHOLDER_START = "{";
 
 /**
- * The preload "as" type of each Leaflet file. No crossorigin attribute: the map view
- * loads both without one, and a preload is only reused when the two match.
+ * The preload "as" type of each Leaflet file, and its integrity hash. The map view
+ * loads both with that hash and crossorigin="anonymous" (src/views/mapView.js); a
+ * preload is only reused when it asks for the file the same way, so it carries both.
  */
 const LEAFLET_PRELOADS = Object.freeze([
-  { envKey: MAP_ENV_KEYS.leafletScript, as: "script" },
-  { envKey: MAP_ENV_KEYS.leafletStylesheet, as: "style" },
+  {
+    envKey: MAP_ENV_KEYS.leafletScript,
+    integrityKey: MAP_ENV_KEYS.leafletScriptIntegrity,
+    as: "script",
+  },
+  {
+    envKey: MAP_ENV_KEYS.leafletStylesheet,
+    integrityKey: MAP_ENV_KEYS.leafletStylesheetIntegrity,
+    as: "style",
+  },
 ]);
 
 /** Where Vite adds the tags: the end of <head>, after the page's own files. */
@@ -87,10 +103,11 @@ export function tileServerOrigin(tileUrlTemplate) {
 function leafletPreloadTags(env) {
   const tags = [];
   const skippedKeys = [];
-  for (const { envKey, as } of LEAFLET_PRELOADS) {
+  for (const { envKey, integrityKey, as } of LEAFLET_PRELOADS) {
     const url = parseHttpUrl(env?.[envKey]);
-    if (!url) {
-      skippedKeys.push(envKey);
+    const integrity = env?.[integrityKey];
+    if (!url || !isSubresourceIntegrity(integrity)) {
+      skippedKeys.push(url ? integrityKey : envKey);
       continue;
     }
     tags.push({
@@ -99,6 +116,8 @@ function leafletPreloadTags(env) {
         rel: "preload",
         as,
         href: url.href,
+        integrity: integrity.trim(),
+        crossorigin: INTEGRITY_CROSS_ORIGIN_MODE,
         media: WIDE_LAYOUT_MEDIA_QUERY,
       },
       injectTo: INJECT_INTO,

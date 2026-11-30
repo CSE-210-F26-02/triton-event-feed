@@ -11,8 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from lexicon import SUBSCRIPTION_NSID, validate_subscription
-from lexicon.subscription import LEXICON_PATH
+from atproto_ids import SUBSCRIPTION_NSID
+from lexicon import (
+    InvalidSubscriptionRecord,
+    parse_subscription,
+    validate_subscription,
+)
+from lexicon.common import lexicon_path
 
 # backend/tests/test_subscription_lexicon.py -> parents[2] is the repo root.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -81,7 +86,7 @@ def test_invalid_fixture(fixture):
 
 
 def test_lexicon_path_exists():
-    assert LEXICON_PATH.is_file()
+    assert lexicon_path(SUBSCRIPTION_NSID).is_file()
 
 
 @pytest.mark.parametrize("record", [None, "subscription", 42, []])
@@ -126,3 +131,18 @@ def test_rejects_createdat_without_timezone():
     record = make_record(createdAt="2026-11-26T18:00:00")
     errors = validate_subscription(record)
     assert len(errors) == 1 and errors[0].startswith("createdAt")
+
+
+def test_parse_subscription_returns_the_typed_record():
+    subscription = parse_subscription(make_record())
+    assert subscription.subject.uri == EVENT_URI
+    assert subscription.subject.cid == EVENT_CID
+
+
+def test_parse_subscription_raises_with_every_problem():
+    with pytest.raises(InvalidSubscriptionRecord) as refusal:
+        parse_subscription({"$type": SUBSCRIPTION_NSID})
+    assert refusal.value.problems == [
+        "subject is required",
+        "createdAt is required",
+    ]

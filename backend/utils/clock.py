@@ -9,7 +9,11 @@ everything in this backend is stored and compared in UTC.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
+
+# A function that returns "now": utcnow in production, a fixed time in tests.
+Clock = Callable[[], datetime]
 
 
 def utcnow() -> datetime:

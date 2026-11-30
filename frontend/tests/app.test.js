@@ -13,11 +13,7 @@ import { dayKey } from "../src/filters.js";
 import { eventHash } from "../src/router.js";
 import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
 
-/** The app re-fetches this long after a save (INDEXER_RECONCILE_DELAY_MS in app.js). */
-const INDEXER_RECONCILE_WAIT_MS = 1500;
-
-globalThis.__CM_NO_AUTOSTART__ = true;
-const { start } = await import("../src/app.js");
+const { start, INDEXER_RECONCILE_DELAY_MS } = await import("../src/app.js");
 const { pendingEventView, upsertEvent, keepPending } =
   await import("../src/eventList.js");
 const { reportStartupFailure } = await import("../src/startupProblems.js");
@@ -29,6 +25,8 @@ const {
 } = await import("../src/login/loginSetup.js");
 const { OAuthCallbackError, TokenRefreshError } =
   await import("@atproto/oauth-client-browser");
+const { OAUTH_CLIENT_SESSION_KEY } =
+  await import("../src/login/savedLoginHints.js");
 
 const html = readFileSync(resolve(__dirname, "../index.html"), "utf8");
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
@@ -242,11 +240,13 @@ describe("app (smoke)", () => {
       fetchMock.mock.calls.some(([url]) => url.startsWith("/api/event?")),
     ).toBe(true);
 
-    // Subscribing while logged out asks the user to log in first (#19).
+    // Subscribing while logged out asks the user to log in first (#19). The login
+    // code loads on that first request (a logged-out visit skips it at startup).
     detailPanel.querySelector("[data-action=subscribe]").click();
-    await flush();
-    expect(document.querySelector("#login-reason").textContent).toBe(
-      "Log in to subscribe to this event.",
+    await vi.waitFor(() =>
+      expect(document.querySelector("#login-reason")?.textContent).toBe(
+        "Log in to subscribe to this event.",
+      ),
     );
 
     // Made-up event URL → friendly not-found page.
@@ -367,17 +367,39 @@ describe("app (smoke)", () => {
  *   replaces the real OAuth one (default: none, so tests never touch IndexedDB)
  * @returns {Promise<import('vitest').Mock>} the fetch mock
  */
+/**
+ * The URL a page is opened at when the browser comes back from the Bluesky sign-in page
+ * with this fake provider's outcome (a failed or completed sign-in), or null when the
+ * fake does not stand for a return from that page.
+ * @param {object|null} authProvider - from fakeAuthProvider
+ * @returns {string|null} - e.g. "/#state=from-login&code=abc"
+ */
+function oAuthCallbackUrlFor(authProvider) {
+  if (authProvider?.lastLoginFailure)
+    return "/#state=from-login&error=access_denied";
+  if (authProvider?.returnTo) return "/#state=from-login&code=abc";
+  return null;
+}
+
 async function bootApp(
   extraRoute = () => null,
   { initialUrl = "/", authProvider = null } = {},
 ) {
-  history.replaceState(null, "", initialUrl);
+  // The fake stands in for the OAuth library, so leave the traces the library leaves:
+  // the sign-in result in the URL, and its saved-session key (startup looks for both).
+  history.replaceState(
+    null,
+    "",
+    oAuthCallbackUrlFor(authProvider) ?? initialUrl,
+  );
   document.documentElement.innerHTML = html.replace(
     /<script[^>]*><\/script>/,
     "",
   );
   vi.stubGlobal("localStorage", memoryStorage());
   vi.stubGlobal("sessionStorage", memoryStorage());
+  if (authProvider?.active)
+    localStorage.setItem(OAUTH_CLIENT_SESSION_KEY, authProvider.session.did);
   const fakeLayer = () => ({
     addTo() {
       return this;
@@ -529,7 +551,7 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
       const listCallsBefore = fetchMock.mock.calls.filter(([url]) =>
         url.startsWith("/api/events"),
       ).length;
-      await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_WAIT_MS);
+      await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_DELAY_MS);
       const listCallsAfter = fetchMock.mock.calls.filter(([url]) =>
         url.startsWith("/api/events"),
       ).length;
@@ -715,6 +737,37 @@ describe("Log in with Bluesky (OAuth, #4) in the app", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     history.replaceState(null, "", "/");
+  });
+
+  it("a logged-out visit skips the login code until Log in is clicked", async () => {
+    const authProvider = fakeAuthProvider();
+    await bootApp(() => null, { authProvider });
+    expect(authProvider.oAuthRestore).not.toHaveBeenCalled();
+    expect(accountText()).toContain("Log in");
+    for (let click = 0; click < 2; click++)
+      [...document.querySelectorAll("#account button")]
+        .find((button) => button.textContent === "Log in")
+        .click();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector("dialog[aria-labelledby=login-title][open]"),
+      ).not.toBeNull(),
+    );
+    expect(authProvider.oAuthRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a login found only when Log in is clicked, instead of asking again", async () => {
+    // e.g. a session saved under a key startup does not know about
+    const authProvider = fakeAuthProvider();
+    await bootApp(() => null, { authProvider });
+    authProvider.active = true;
+    [...document.querySelectorAll("#account button")]
+      .find((button) => button.textContent === "Log in")
+      .click();
+    await vi.waitFor(() => expect(accountText()).toContain("@oauth-user.test"));
+    expect(
+      document.querySelector("dialog[aria-labelledby=login-title][open]"),
+    ).toBeNull();
   });
 
   it("restores an OAuth session at startup and shows the account's handle", async () => {

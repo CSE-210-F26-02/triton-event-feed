@@ -9,9 +9,13 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 data/
+# pytest --cov
+.coverage
 
 # Node
 node_modules/
+# npm run test:coverage
+frontend/coverage/
 
 # Playwright
 e2e/test-results/

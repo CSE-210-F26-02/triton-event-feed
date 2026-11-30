@@ -8,10 +8,10 @@ import { saveErrorMessage } from "../src/eventPublisher.js";
 import { recordWriterFor } from "../src/repoRecords.js";
 import { TokenRefreshError } from "@atproto/oauth-client-browser";
 import { XrpcError } from "../src/atproto.js";
-import { SUBSCRIPTION_NSID } from "../src/lexicon/validateSubscription.js";
+import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { SESSION_EXPIRED_ERROR } from "../src/login/loginMethod.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
-import { EVENT_NSID } from "../src/records.js";
+import { EVENT_NSID } from "../src/lexicon/eventSchema.js";
 import { COMPOSE_MESSAGES } from "../src/views/composeView.js";
 import { jsonResponse } from "./helpers.js";
 

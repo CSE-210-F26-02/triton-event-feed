@@ -10,10 +10,12 @@
  */
 import { EVENT_LIMITS, countGraphemes } from "./lexicon/eventSchema.js";
 import { validateEvent } from "./lexicon/validateEvent.js";
-
-/** Coordinate ranges, in decimal degrees. */
-const MAX_LATITUDE_DEGREES = 90;
-const MAX_LONGITUDE_DEGREES = 180;
+import {
+  LATITUDE_RANGE,
+  LONGITUDE_RANGE,
+  isLatitude,
+  isLongitude,
+} from "./coordinates.js";
 
 /** Form messages, keyed by the form field they are shown next to. */
 const MESSAGES = Object.freeze({
@@ -27,8 +29,8 @@ const MESSAGES = Object.freeze({
   addressTooLong: `Address is too long (max ${EVENT_LIMITS.addressMaxGraphemes} characters).`,
   coordsRequired:
     "Add the event's map position: enter latitude and longitude, or use “Use my location”.",
-  latitudeRange: `Latitude must be a number between -${MAX_LATITUDE_DEGREES} and ${MAX_LATITUDE_DEGREES}.`,
-  longitudeRange: `Longitude must be a number between -${MAX_LONGITUDE_DEGREES} and ${MAX_LONGITUDE_DEGREES}.`,
+  latitudeRange: `Latitude must be a number between ${LATITUDE_RANGE.min} and ${LATITUDE_RANGE.max}.`,
+  longitudeRange: `Longitude must be a number between ${LONGITUDE_RANGE.min} and ${LONGITUDE_RANGE.max}.`,
   tooManyTags: `At most ${EVENT_LIMITS.tagsMaxCount} tags.`,
   tagTooLong: `Each tag must be ${EVENT_LIMITS.tagMaxGraphemes} characters or fewer.`,
   invalidRecord: "This event can't be saved: ",
@@ -88,10 +90,8 @@ function textAndTimeErrors(record) {
  */
 function coordinatesError({ lat, lng }) {
   if (lat == null || lng == null) return MESSAGES.coordsRequired;
-  if (!(Math.abs(Number(lat)) <= MAX_LATITUDE_DEGREES))
-    return MESSAGES.latitudeRange;
-  if (!(Math.abs(Number(lng)) <= MAX_LONGITUDE_DEGREES))
-    return MESSAGES.longitudeRange;
+  if (!isLatitude(Number(lat))) return MESSAGES.latitudeRange;
+  if (!isLongitude(Number(lng))) return MESSAGES.longitudeRange;
   return null;
 }
 

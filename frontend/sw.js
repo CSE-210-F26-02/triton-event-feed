@@ -1,4 +1,4 @@
-/* Community Map service worker (classic script).
+/* Triton Event Feed service worker (classic script).
  * - Pages (navigations): network-first, so a new deploy shows up on the next load;
  *   the cached page is the offline fallback.
  * - Other app files: cache-first (built files have content-hashed names, so a
@@ -15,6 +15,8 @@ const VERSION = "dev";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
 
+/** The header that carries a login or service auth token. */
+const AUTHORIZATION_HEADER = "authorization";
 /**
  * How cached app-shell files are looked up. `ignoreSearch` lets "/?mock" find "/".
  * `ignoreVary` is needed because the backend's CORS middleware answers with
@@ -36,6 +38,7 @@ const SHELL = [
   "./assets/triton-120.webp",
   "./assets/triton-228.webp",
   "./assets/page-background.webp",
+  "./src/main.js",
   "./src/app.js",
   "./src/api.js",
   "./src/atproto.js",
@@ -93,6 +96,10 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
+  // Never cache a request that proves who the user is (e.g. GET /api/notifications with
+  // its service auth token): Cache Storage keeps the request with the response, and
+  // any script on the page can read it. The browser fetches these directly.
+  if (request.headers.has(AUTHORIZATION_HEADER)) return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // Leaflet/tiles: browser default
   const isApi = url.pathname.includes("/api/");
@@ -117,7 +124,7 @@ self.addEventListener("fetch", (event) => {
 /**
  * Fetch the page from the network (keeping a copy), or serve the cached page offline.
  * @param {Request} request a navigation request
- * @returns {Promise<Response>}
+ * @returns {Promise<Response>} - the fresh page, else the cached shell
  */
 async function networkFirstPage(request) {
   try {
@@ -138,7 +145,7 @@ async function networkFirstPage(request) {
  * Fetch an API response from the network (keeping a copy), or serve the cached copy
  * marked as stale when offline.
  * @param {Request} request a same-origin /api/ request
- * @returns {Promise<Response>}
+ * @returns {Promise<Response>} - the network answer, else the last cached one
  */
 async function networkFirst(request) {
   const cache = await caches.open(API_CACHE);
@@ -162,7 +169,7 @@ async function networkFirst(request) {
 /**
  * Serve an app-shell file from the cache, fetching (and keeping) it when missing.
  * @param {Request} request a same-origin static file request
- * @returns {Promise<Response>}
+ * @returns {Promise<Response>} - the cached file, else the network answer
  */
 async function cacheFirst(request) {
   const cachedResponse = await caches.match(request, SHELL_MATCH_OPTIONS);
@@ -176,7 +183,7 @@ async function cacheFirst(request) {
  * Save a response copy without delaying the response itself. Caching is best-effort:
  * a failed write (e.g. storage quota exceeded) is logged and must never fail the fetch.
  * @param {string} cacheName e.g. API_CACHE or SHELL_CACHE
- * @param {Request} request
+ * @param {Request} request - the request the response answers (the cache key)
  * @param {Response} response a clone the cache may consume
  * @returns {void}
  */

@@ -9,6 +9,7 @@ import time
 import pytest
 
 from identity.service_auth import (
+    CLOCK_LEEWAY_SECONDS,
     MAX_TOKEN_LIFETIME_SECONDS,
     ReplayGuard,
     ServiceAuthError,
@@ -119,3 +120,25 @@ def test_replay_guard_forgets_nonces_after_they_expire():
     now[0] = 2000.0  # long after the token expired
     assert guard.accept_once("other", expires_at=2060) is True
     assert "n1" not in guard._expiry_by_nonce
+
+
+def test_replay_guard_keeps_a_nonce_through_the_clock_leeway():
+    now = [1000.0]
+    guard = ReplayGuard(clock=lambda: now[0])
+    guard.accept_once("n1", expires_at=1060)
+    now[0] = 1060 + CLOCK_LEEWAY_SECONDS - 1  # expired, but within leeway
+    assert guard.accept_once("n1", expires_at=1060) is False
+    now[0] = 1060 + CLOCK_LEEWAY_SECONDS
+    assert guard.accept_once("n1", expires_at=1060) is True
+
+
+def test_replay_guard_forgets_only_the_nonces_that_expired():
+    now = [0.0]
+    guard = ReplayGuard(clock=lambda: now[0])
+    for index in range(100):
+        guard.accept_once(f"nonce-{index}", expires_at=float(index))
+    now[0] = 50 + CLOCK_LEEWAY_SECONDS
+    guard.accept_once("late", expires_at=1000.0)
+    # nonce-0 .. nonce-50 are forgotten; nonce-51 .. nonce-99 and "late" stay.
+    assert len(guard) == 50
+    assert guard.accept_once("nonce-51", expires_at=51.0) is False

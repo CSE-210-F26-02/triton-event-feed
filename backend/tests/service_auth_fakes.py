@@ -17,7 +17,7 @@ from atproto_crypto.jws import sign_jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from identity.did_documents import SigningKeyResolver
+from identity.did_documents import DevSigningKeyResolver
 from identity.service_auth import (
     GET_NOTIFICATIONS_METHOD,
     ServiceAuthVerifier,
@@ -124,7 +124,7 @@ def make_verifier(*accounts: FakeAccount) -> ServiceAuthVerifier:
     :param accounts: the accounts whose tokens it can check.
     :returns: the verifier, addressed to TEST_AUDIENCE.
     """
-    signing_keys = SigningKeyResolver(
+    signing_keys = DevSigningKeyResolver(
         plc_url="https://plc.invalid", is_public=no_public_hosts
     )
     for account in accounts:

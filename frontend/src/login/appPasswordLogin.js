@@ -21,9 +21,13 @@ import {
 import { NOT_LOGGED_IN_MESSAGE } from "../repoRecords.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
 import { LoginMethod, sessionExpiredError } from "./loginMethod.js";
+import { APP_PASSWORD_SESSION_KEY } from "./savedLoginHints.js";
 
-/** sessionStorage key of the app-password session. */
-const SESSION_KEY = "cm:atproto-session";
+/**
+ * sessionStorage key of the app-password session. Defined in savedLoginHints.js, which
+ * looks for it at startup to decide whether the login code is needed.
+ */
+const SESSION_KEY = APP_PASSWORD_SESSION_KEY;
 
 /** XRPC error name a PDS sends when the short-lived access token has expired. */
 const EXPIRED_TOKEN_ERROR = "ExpiredToken";
