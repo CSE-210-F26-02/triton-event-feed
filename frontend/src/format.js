@@ -1,8 +1,8 @@
 /**
- * Display formatting shared by views (dates in the user's local time zone).
+ * Display formatting shared by views (Pacific Time by default).
  * @module format
  */
-import { coordsOf, dayKey } from "./filters.js";
+import { coordsOf, EVENT_DISPLAY_TIME_ZONE } from "./filters.js";
 
 /**
  * Format a start–end window, e.g. "3:00 PM – 5:00 PM" or with dates when multi-day.
@@ -11,7 +11,11 @@ import { coordsOf, dayKey } from "./filters.js";
  * @param {{locale?: string, timeZone?: string}} [options]
  * @returns {string}
  */
-export function formatTimeWindow(startsAt, endsAt, { locale, timeZone } = {}) {
+export function formatTimeWindow(
+  startsAt,
+  endsAt,
+  { locale, timeZone = EVENT_DISPLAY_TIME_ZONE } = {},
+) {
   const start = new Date(startsAt);
   const end = new Date(endsAt);
   const timeFormatter = new Intl.DateTimeFormat(locale, {
@@ -27,9 +31,7 @@ export function formatTimeWindow(startsAt, endsAt, { locale, timeZone } = {}) {
     minute: "2-digit",
     timeZone,
   });
-  const sameDay = timeZone
-    ? sameDayInZone(start, end, timeZone)
-    : dayKey(start) === dayKey(end);
+  const sameDay = sameDayInZone(start, end, timeZone);
   return sameDay
     ? `${timeFormatter.format(start)} – ${timeFormatter.format(end)}`
     : `${dateTimeFormatter.format(start)} – ${dateTimeFormatter.format(end)}`;
@@ -53,7 +55,10 @@ function sameDayInZone(firstDate, secondDate, timeZone) {
  * @param {string} isoDateTime @param {{locale?: string, timeZone?: string}} [options]
  * @returns {string}
  */
-export function formatDateTime(isoDateTime, { locale, timeZone } = {}) {
+export function formatDateTime(
+  isoDateTime,
+  { locale, timeZone = EVENT_DISPLAY_TIME_ZONE } = {},
+) {
   return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -158,7 +163,11 @@ export function formatDistance(distanceKm) {
  * @param {{locale?: string, timeZone?: string}} [options]
  * @returns {string}
  */
-export function formatEventWhen(startsAt, endsAt, { locale, timeZone } = {}) {
+export function formatEventWhen(
+  startsAt,
+  endsAt,
+  { locale, timeZone = EVENT_DISPLAY_TIME_ZONE } = {},
+) {
   const start = new Date(startsAt);
   const end = new Date(endsAt);
   const dateOptions = {

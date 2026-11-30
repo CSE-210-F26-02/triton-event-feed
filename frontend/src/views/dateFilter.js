@@ -11,6 +11,7 @@ import { append, createElementTree } from "../dom.js";
 import {
   SELECTION_MODES,
   copySelection,
+  dateOfDayKey,
   daysOfMonth,
   describeAppliedSelection,
   describeDraft,
@@ -23,7 +24,7 @@ import {
   selectDay,
   shiftMonth,
 } from "../dateSelection.js";
-import { dayKey } from "../filters.js";
+import { eventDayKey } from "../filters.js";
 
 /** The calendar button's label while no date filter is applied. */
 const NO_FILTER_LABEL = "Choose event dates";
@@ -244,7 +245,7 @@ const monthRow = (view) =>
  * @returns {HTMLButtonElement} - the button
  */
 function dayButton(view, key, dayOfMonth) {
-  const isToday = key === dayKey(view.now);
+  const isToday = key === eventDayKey(view.now);
   return createElementTree(
     "button",
     {
@@ -470,7 +471,7 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
   /** @type {DateFilterView} */
   const view = {
     state: {
-      month: monthStart(now),
+      month: monthStart(dateOfDayKey(eventDayKey(now))),
       draft: emptySelection(),
       applied: null,
       isOpen: false,

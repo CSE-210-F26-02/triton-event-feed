@@ -9,7 +9,7 @@ import {
   sampleEvent,
   testConfig,
 } from "./helpers.js";
-import { dayKey } from "../src/filters.js";
+import { eventDayKey } from "../src/filters.js";
 import { eventHash } from "../src/router.js";
 import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
 
@@ -60,7 +60,7 @@ function routes(url) {
 describe("app (smoke)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("boots in demo mode and renders events, tags and the New event button", async () => {
+  it("boots in demo mode and renders events, tags and the Create event button", async () => {
     document.documentElement.innerHTML = html.replace(
       /<script[^>]*><\/script>/,
       "",
@@ -108,7 +108,7 @@ describe("app (smoke)", () => {
       "Demo mode",
     );
     expect(document.querySelector("#account").textContent).toContain(
-      "New event",
+      "Create event",
     );
     // Location is never sent to the backend.
     expect(
@@ -151,14 +151,8 @@ describe("app (smoke)", () => {
 
     // Date filtering must include later pages, and update the list and map together.
     const today = new Date();
-    const todayStart = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-      12,
-    );
-    const tomorrow = new Date(todayStart);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const todayStart = new Date(`${eventDayKey(today)}T20:00:00Z`);
+    const tomorrow = new Date(+todayStart + 86_400_000);
     const todayEvent = sampleEvent({
       uri: "at://today",
       name: "Selected day event",
@@ -181,7 +175,7 @@ describe("app (smoke)", () => {
       return jsonResponse(routes(url) ?? [], 200);
     });
     document.querySelector(".date-filter__trigger").click();
-    document.querySelector(`[data-date="${dayKey(today)}"]`).click();
+    document.querySelector(`[data-date="${eventDayKey(today)}"]`).click();
     [...document.querySelectorAll("#event-date-picker button")]
       .find((button) => button.textContent === "Apply")
       .click();
@@ -431,7 +425,7 @@ const toLocalInputValue = (date) =>
  */
 function postEventFromComposeForm(eventName) {
   [...document.querySelectorAll("#account button")]
-    .find((button) => button.textContent === "New event")
+    .find((button) => button.textContent === "Create event")
     .click();
   const form = document.querySelector("form.compose");
   const startsAt = new Date(Date.now() + ONE_DAY_MS);

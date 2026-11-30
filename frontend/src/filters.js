@@ -173,25 +173,40 @@ export function dayKey(date) {
   return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}`;
 }
 
-/** Match any event overlapping a selected local calendar day (end is exclusive). */
+export const EVENT_DISPLAY_TIME_ZONE = "America/Los_Angeles";
+const eventDayFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: EVENT_DISPLAY_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Pacific calendar date for an event timestamp, as YYYY-MM-DD. */
+export function eventDayKey(instant) {
+  const { year, month, day } = Object.fromEntries(
+    eventDayFormatter
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}`;
+}
+
+/** Match any event overlapping a selected Pacific calendar day (end is exclusive). */
 export function filterEventsByDate(events, selection) {
   if (!selection) return events;
-  const interval = (start, end = start) => {
-    const from = new Date(`${start}T00:00:00`);
-    const until = new Date(`${end}T00:00:00`);
-    until.setDate(until.getDate() + 1);
-    return [from.getTime(), until.getTime()];
-  };
   const windows =
     selection.mode === "range"
-      ? [interval(selection.start, selection.end)]
-      : selection.dates.map((day) => interval(day));
+      ? [[selection.start, selection.end]]
+      : selection.dates.map((day) => [day, day]);
   return events.filter((event) => {
-    const start = new Date(event.startsAt).getTime();
-    const end = event.endsAt ? new Date(event.endsAt).getTime() : start;
+    const start = Date.parse(event.startsAt);
+    const end = event.endsAt ? Date.parse(event.endsAt) : start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+      return false;
+    const firstDay = eventDayKey(start);
+    const lastDay = eventDayKey(end > start ? end - 1 : end);
     return windows.some(
-      ([from, until]) =>
-        start < until && (end > from || (start === end && start >= from)),
+      ([from, through]) => firstDay <= through && lastDay >= from,
     );
   });
 }
@@ -204,22 +219,25 @@ export function filterEventsByDate(events, selection) {
  * @returns {string}
  */
 export function dayLabel(day, now, locale) {
-  const startOf = (date) =>
-    new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const dayDifference = Math.round((startOf(day) - startOf(now)) / 86400000);
+  const dayDifference =
+    (Date.parse(eventDayKey(day)) - Date.parse(eventDayKey(now))) / 86400000;
   if (dayDifference <= 0) return "Today";
   if (dayDifference === 1) return "Tomorrow";
   if (dayDifference < 7)
-    return new Intl.DateTimeFormat(locale, { weekday: "long" }).format(day);
+    return new Intl.DateTimeFormat(locale, {
+      weekday: "long",
+      timeZone: EVENT_DISPLAY_TIME_ZONE,
+    }).format(day);
   return new Intl.DateTimeFormat(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: EVENT_DISPLAY_TIME_ZONE,
   }).format(day);
 }
 
 /**
- * Group events by local day. Events already in progress are grouped under today.
+ * Group events by Pacific day. Events already in progress are grouped under today.
  * Groups are chronological; order within a group is preserved (e.g. distance order).
  * @param {object[]} events
  * @param {{now?: Date, locale?: string}} [options]
@@ -230,7 +248,7 @@ export function groupByDay(events, { now = new Date(), locale } = {}) {
   for (const event of events) {
     const start = new Date(event.startsAt);
     const day = start < now ? now : start;
-    const key = dayKey(day);
+    const key = eventDayKey(day);
     if (!groups.has(key))
       groups.set(key, { key, label: dayLabel(day, now, locale), events: [] });
     groups.get(key).events.push(event);

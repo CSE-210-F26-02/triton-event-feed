@@ -4,6 +4,7 @@ import {
   blueskyProfileUrl,
   displayStatus,
   formatEventWhen,
+  formatTimeWindow,
   statusBadges,
   statusLabel,
 } from "../src/format.js";
@@ -33,13 +34,16 @@ describe("format.formatEventWhen", () => {
     );
   });
 
-  it("uses the viewer's time zone", () => {
-    expect(
-      formatEventWhen("2026-11-11T19:00:00Z", "2026-11-11T21:00:00Z", {
-        locale: "en-US",
-        timeZone: "America/Los_Angeles",
-      }),
-    ).toBe("Wednesday, November 11, 2026 · 11:00 AM – 1:00 PM PST");
+  it("defaults Eastern event times to Pacific time, including the date", () => {
+    const startsAt = "2027-07-15T00:30:00-04:00";
+    const endsAt = "2027-07-15T02:30:00-04:00";
+    const options = { locale: "en-US" };
+    expect(formatEventWhen(startsAt, endsAt, options)).toBe(
+      "Wednesday, July 14, 2027 · 9:30 PM – 11:30 PM PDT",
+    );
+    expect(formatTimeWindow(startsAt, endsAt, options)).toBe(
+      "9:30 PM – 11:30 PM",
+    );
   });
 });
 

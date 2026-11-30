@@ -17,7 +17,7 @@ async function logIn(page, handle) {
   await panel.getByLabel('Bluesky handle').fill(handle);
   await panel.locator('input[type=password]').fill('any-app-password');
   await panel.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('button', { name: 'New event' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create event' })).toBeVisible();
 }
 
 /** Log in on the dialog's Bluesky tab: the mock sign-in reloads the page, logged in. */
@@ -31,7 +31,7 @@ async function logInWithBluesky(page, handle) {
 
 /** Fill and submit the compose dialog, then wait for it to close. */
 async function publishEvent(page, name) {
-  await page.getByRole('button', { name: 'New event' }).click();
+  await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
@@ -97,7 +97,7 @@ test('logging in with Bluesky in ?mock mode survives a reload, and both logins r
   await expect(page.locator('#account')).toContainText('@oauth-student.test');
 
   // Subscribe to a listed event with the Bluesky login ...
-  await page.locator('article.card').first().getByRole('button').first().click();
+  await page.getByRole('button', { name: 'Taco Tuesday at Price Center', exact: true }).click();
   const pane = detailPane(page);
   await pane.getByRole('button', { name: 'Subscribe' }).click();
   await expect(pane.getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();

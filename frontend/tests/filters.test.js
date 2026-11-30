@@ -90,9 +90,9 @@ describe("distance", () => {
 });
 
 describe("groupByDay", () => {
-  const now = new Date(2026, 10, 11, 12, 0); // Wed Nov 11 2026 local
+  const now = new Date("2026-11-11T12:00:00-08:00");
   const localTime = (day, hour) => ({
-    startsAt: new Date(2026, 10, day, hour).toISOString(),
+    startsAt: `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00-08:00`,
     uri: `${day}-${hour}`,
   });
 
