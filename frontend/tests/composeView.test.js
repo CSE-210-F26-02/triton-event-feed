@@ -22,8 +22,8 @@ const valid = {
   endsAt: "2026-11-12T20:00",
   locationName: "Geisel",
   address: "",
-  lat: "",
-  lng: "",
+  lat: "32.88",
+  lng: "-117.23",
   tags: "#Study, quiet, study",
   group: "",
   hashtag: "",
@@ -123,8 +123,13 @@ describe("compose validation", () => {
     ).toBeDefined();
   });
 
-  it("validates coordinates (both or neither, in range)", () => {
-    expect(validateForm({ ...valid, lat: "32.88" }).errors.lat).toMatch(/both/);
+  it("requires both coordinates and validates their ranges", () => {
+    expect(validateForm({ ...valid, lat: "", lng: "" }).errors.lat).toMatch(
+      /required/,
+    );
+    expect(
+      validateForm({ ...valid, lat: "32.88", lng: "" }).errors.lat,
+    ).toMatch(/both/);
     expect(validateForm({ ...valid, lat: "91", lng: "0" }).errors.lat).toMatch(
       /Latitude/,
     );
@@ -208,6 +213,7 @@ describe("compose submit", () => {
 
   it("edits with putRecord rkey and preserves createdAt", async () => {
     const writer = {
+      did: "did:plc:abc",
       updateEvent: vi.fn(async () => ({ uri: "u" })),
       createListener: vi.fn(),
     };
@@ -224,6 +230,37 @@ describe("compose submit", () => {
     expect(writer.createListener).not.toHaveBeenCalled();
   });
 
+  it("does not edit an event after the active writer changes", async () => {
+    const writer = {
+      did: "did:plc:someone-else",
+      updateEvent: vi.fn(),
+    };
+    const view = createComposeView({ getWriter: () => writer });
+    view.open(sampleEvent());
+    view.element
+      .querySelector("form")
+      .dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(writer.updateEvent).not.toHaveBeenCalled();
+    expect(view.element.querySelector(".form-status").textContent).toMatch(
+      /Only the event author/,
+    );
+  });
+
+  it("does not edit when the event author DID differs from its URI", async () => {
+    const writer = {
+      did: "did:plc:abc",
+      updateEvent: vi.fn(),
+    };
+    const view = createComposeView({ getWriter: () => writer });
+    view.open(sampleEvent({ authorDid: "did:plc:someone-else" }));
+    view.element
+      .querySelector("form")
+      .dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(writer.updateEvent).not.toHaveBeenCalled();
+  });
+
   it("does not submit invalid forms", async () => {
     const writer = { createEvent: vi.fn() };
     const view = createComposeView({ getWriter: () => writer });
@@ -235,15 +272,23 @@ describe("compose submit", () => {
     expect(writer.createEvent).not.toHaveBeenCalled();
   });
 
-  it("deletes after confirmation", async () => {
-    const writer = { deleteEvent: vi.fn(async () => ({})) };
+  it("confirms deletion in the page and allows cancellation", async () => {
+    const writer = {
+      did: "did:plc:abc",
+      deleteEvent: vi.fn(async () => ({})),
+    };
     const onDeleted = vi.fn();
-    const view = createComposeView({
-      getWriter: () => writer,
-      onDeleted,
-      confirmImpl: () => true,
-    });
-    await view.remove(sampleEvent());
+    const view = createComposeView({ getWriter: () => writer, onDeleted });
+    view.open(sampleEvent());
+    const form = view.element.querySelector("form");
+    form.querySelector("[data-action=delete]").click();
+    expect(form.querySelector(".delete-confirm").hidden).toBe(false);
+    form.querySelector("[data-action=cancel-delete]").click();
+    expect(form.querySelector(".delete-confirm").hidden).toBe(true);
+    expect(writer.deleteEvent).not.toHaveBeenCalled();
+    form.querySelector("[data-action=delete]").click();
+    form.querySelector("[data-action=confirm-delete]").click();
+    await flush();
     expect(writer.deleteEvent).toHaveBeenCalledWith("3kabc");
     expect(onDeleted).toHaveBeenCalledWith(sampleEvent().uri);
   });

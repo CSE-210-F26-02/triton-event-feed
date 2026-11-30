@@ -167,6 +167,7 @@ class JetstreamClient:
             await self.processor.handle(msg)
         except Exception:
             log.exception("failed to process jetstream message")
+            raise
         saver.seen(msg.get("time_us"))
 
     async def _run_posts(self) -> None:

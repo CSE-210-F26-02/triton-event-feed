@@ -44,6 +44,23 @@ def test_get_event_roundtrip(store, make_event):
     assert store.get_event("at://nope") is None
 
 
+def test_store_lexicon_group_reference_and_location_without_name(store, make_event):
+    ev = make_event()
+    group = {"uri": "at://did:plc:test/app.communitymap.group/g1", "cid": "bafygroup"}
+    record = ev.record.model_copy(
+        update={
+            "location": Location(name=None, lat="32.88", lng="-117.24"),
+            "group": group,
+        }
+    )
+    store.upsert_event(ev.model_copy(update={"record": record}))
+    saved = store.get_event(ev.uri)
+    assert saved is not None
+    assert saved.record.location.name is None
+    assert saved.record.group == group
+    assert store.list_groups(datetime.now(UTC))[0].value == group["uri"]
+
+
 def test_delete_event(store, make_event):
     ev = make_event(tags=["food"])
     store.upsert_event(ev)
@@ -195,6 +212,13 @@ def test_cursors(store):
     store.set_cursor("jetstream", 5)
     store.set_cursor("jetstream", 7)
     assert store.get_cursor("jetstream") == 7
+
+
+def test_propagation_metrics_are_idempotent(store, now):
+    store.record_propagation("at://did:plc:a/event/1", "bafy1", 1250, now)
+    store.record_propagation("at://did:plc:a/event/1", "bafy1", 9999, now)
+    row = store._one("SELECT duration_ms FROM propagation_metrics")
+    assert row["duration_ms"] == 1250
 
 
 def test_file_store_persists(tmp_path, make_event):

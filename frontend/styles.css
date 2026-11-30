@@ -394,6 +394,15 @@ textarea {
 .form-status:empty {
   display: none;
 }
+.delete-confirm {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+}
+.delete-confirm p {
+  margin: 0;
+}
 
 /* Toasts */
 .toasts {

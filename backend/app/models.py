@@ -7,7 +7,6 @@ Lexicon record JSON is camelCase; Python attributes are snake_case. Use
 from __future__ import annotations
 
 import math
-
 from datetime import datetime
 from typing import Literal
 
@@ -24,7 +23,7 @@ class _Camel(BaseModel):
 
 
 class Location(_Camel):
-    name: str = Field(min_length=1, max_length=200)
+    name: str | None = Field(default=None, max_length=200)
     address: str | None = Field(default=None, max_length=300)
     lat: str | None = None
     lng: str | None = None
@@ -46,7 +45,7 @@ class EventRecord(_Camel):
     ends_at: datetime
     location: Location
     tags: list[str] = Field(default_factory=list, max_length=10)
-    group: str | None = Field(default=None, max_length=100)
+    group: str | dict[str, str] | None = None
     source_url: str | None = None
     created_at: datetime
 
