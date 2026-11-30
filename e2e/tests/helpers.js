@@ -20,13 +20,24 @@ export function localInput(hours) {
 }
 
 /** Fill and submit the "New event" dialog in demo mode. */
-export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
+export async function createEvent(
+  page,
+  { name, location, tags = '', hashtag = '', coordinates },
+) {
   await page.getByRole('button', { name: 'New event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
   await dialog.getByLabel('Ends').fill(localInput(3));
   await dialog.getByLabel('Location name').fill(location);
+  if (coordinates) {
+    await dialog
+      .getByLabel('Latitude (optional)')
+      .fill(String(coordinates.lat));
+    await dialog
+      .getByLabel('Longitude (optional)')
+      .fill(String(coordinates.lng));
+  }
   if (tags) await dialog.getByLabel('Tags').fill(tags);
   if (hashtag) await dialog.getByLabel(/Bluesky hashtag/).fill(hashtag);
   await dialog.getByRole('button', { name: 'Create event' }).click();
