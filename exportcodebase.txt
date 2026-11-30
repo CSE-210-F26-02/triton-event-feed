@@ -1,0 +1,6 @@
+git ls-files \
+  | grep -Ev '(uv\.lock|package-lock\.json|\.svg$)' \
+  | while read -r f; do
+      printf '\n===== FILE: %s =====\n' "$f"
+      cat "$f"
+    done > codebase.txt

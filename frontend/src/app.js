@@ -143,6 +143,7 @@ export async function start({
   const detail = createDetailView({
     api,
     canEdit,
+    toast,
     onEdit: (ev) => compose.open(ev),
     onDelete: (ev) => compose.remove(ev),
     onOpenUri: (uri) => setEventUrl(uri),
