@@ -184,13 +184,13 @@ export function buildForm(ev) {
       { class: "field-row" },
       field(
         "lat",
-        "Latitude (optional)",
-        input({ inputmode: "decimal", value: loc.lat ?? "" }),
+        "Latitude",
+        input({ required: true, inputmode: "decimal", value: loc.lat ?? "" }),
       ),
       field(
         "lng",
-        "Longitude (optional)",
-        input({ inputmode: "decimal", value: loc.lng ?? "" }),
+        "Longitude",
+        input({ required: true, inputmode: "decimal", value: loc.lng ?? "" }),
       ),
     ),
     h(
@@ -243,6 +243,43 @@ export function buildForm(ev) {
         "Cancel",
       ),
     ),
+    ev &&
+      h(
+        "div",
+        {
+          class: "delete-confirm",
+          hidden: true,
+          role: "alertdialog",
+          "aria-labelledby": "delete-confirm-title",
+        },
+        h(
+          "p",
+          { id: "delete-confirm-title" },
+          `Delete “${ev.name}”? This cannot be undone.`,
+        ),
+        h(
+          "div",
+          { class: "card__actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn btn--danger",
+              dataset: { action: "confirm-delete" },
+            },
+            "Confirm delete",
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn",
+              dataset: { action: "cancel-delete" },
+            },
+            "Cancel",
+          ),
+        ),
+      ),
   );
 }
 
@@ -250,7 +287,7 @@ export function buildForm(ev) {
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
  *   onSaved?: (r: {uri: string}) => void, onDeleted?: (uri: string) => void,
- *   toast?: (msg: string, o?: object) => void, confirmImpl?: (msg: string) => boolean}} deps
+ *   toast?: (msg: string, o?: object) => void}} deps
  * @returns {{open(ev?: object|null): void, remove(ev: object): Promise<void>, element: HTMLDialogElement}}
  */
 export function createComposeView({
@@ -259,7 +296,6 @@ export function createComposeView({
   onSaved,
   onDeleted,
   toast = () => {},
-  confirmImpl = (m) => globalThis.confirm(m),
 }) {
   const dialog = h("dialog", {
     class: "dialog",
@@ -278,7 +314,22 @@ export function createComposeView({
     form.querySelector("[data-action=locate]").onclick = () =>
       locate(form, status);
     const del = form.querySelector("[data-action=delete]");
-    if (del) del.onclick = () => remove(ev);
+    if (del) {
+      const confirmation = form.querySelector(".delete-confirm");
+      const confirmButton = confirmation.querySelector(
+        "[data-action=confirm-delete]",
+      );
+      del.onclick = () => {
+        confirmation.hidden = false;
+        confirmButton.focus();
+      };
+      confirmation.querySelector("[data-action=cancel-delete]").onclick =
+        () => {
+          confirmation.hidden = true;
+          del.focus();
+        };
+      confirmButton.onclick = () => remove(ev);
+    }
     dialog.replaceChildren(
       h("h2", { id: "compose-title" }, ev ? "Edit event" : "New event"),
       form,
@@ -308,12 +359,23 @@ export function createComposeView({
     if (Object.keys(errors).length) return;
     const writer = getWriter();
     if (!writer) return void (status.textContent = "Log in to post events.");
+    const eventUri = ev && parseAtUri(ev.uri);
+    if (
+      ev &&
+      (ev.source === "ical" ||
+        ev.authorDid !== writer.did ||
+        !eventUri ||
+        eventUri.did !== writer.did)
+    ) {
+      status.textContent = "Only the event author can edit this event.";
+      return;
+    }
     const btn = form.querySelector("[type=submit]");
     btn.disabled = true;
     status.textContent = "Saving…";
     try {
       const res = ev
-        ? await writer.updateEvent(parseAtUri(ev.uri).rkey, record)
+        ? await writer.updateEvent(eventUri.rkey, record)
         : await writer.createEvent(record);
       if (values.hashtag.trim())
         await writer.createListener(res.uri, values.hashtag);
@@ -328,9 +390,19 @@ export function createComposeView({
 
   async function remove(ev) {
     const writer = getWriter();
-    if (!writer || !confirmImpl(`Delete “${ev.name}”?`)) return;
+    const eventUri = parseAtUri(ev.uri);
+    if (
+      !writer ||
+      ev.source === "ical" ||
+      ev.authorDid !== writer.did ||
+      !eventUri ||
+      eventUri.did !== writer.did
+    ) {
+      toast("Only the event author can delete this event.", { kind: "error" });
+      return;
+    }
     try {
-      await writer.deleteEvent(parseAtUri(ev.uri).rkey);
+      await writer.deleteEvent(eventUri.rkey);
       closeDialog(dialog);
       onDeleted?.(ev.uri);
     } catch (err) {

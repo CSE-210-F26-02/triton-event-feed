@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS cursors (
     name TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS propagation_metrics (
+    event_uri TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    indexed_at TEXT NOT NULL,
+    PRIMARY KEY (event_uri, cid)
+);
 """
 
 
@@ -135,7 +142,13 @@ def _norm_tag(tag: str) -> str:
 
 
 def _search_text(rec: EventRecord) -> str:
-    return "\n".join([rec.name, rec.description, rec.location.name]).lower()
+    return "\n".join([rec.name, rec.description, rec.location.name or ""]).lower()
+
+
+def _group_key(group: str | dict[str, str] | None) -> str | None:
+    if isinstance(group, dict):
+        return group["uri"]
+    return group
 
 
 def _record_json(rec: EventRecord) -> str:
@@ -200,7 +213,7 @@ class SqliteStore:
                     to_iso(rec.created_at),
                     lat,
                     lng,
-                    rec.group,
+                    _group_key(rec.group),
                     indexed_at,
                     to_iso(ev.updated_at),
                 ),
@@ -419,6 +432,16 @@ class SqliteStore:
     def set_cursor(self, name: str, value: int) -> None:
         with self._tx() as c:
             c.execute("INSERT OR REPLACE INTO cursors (name, value) VALUES (?, ?)", (name, value))
+
+    def record_propagation(
+        self, uri: str, cid: str | None, duration_ms: int, indexed_at: datetime
+    ) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO propagation_metrics "
+                "(event_uri, cid, duration_ms, indexed_at) VALUES (?, ?, ?, ?)",
+                (uri, cid or "", duration_ms, to_iso(indexed_at)),
+            )
 
 
 def _purge(c: sqlite3.Connection, uris: list[str]) -> None:

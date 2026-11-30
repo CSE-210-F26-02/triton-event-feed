@@ -28,6 +28,7 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 | Student discovers and filters events (desktop + mobile) | `e2e/tests/discover.spec.js` |
 | Last-minute Larry: moves location, attendees notified live | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
+| Event indexing create/update/delete lifecycle (simulated PDS commits) | `e2e/tests/indexer.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
 
@@ -48,6 +49,7 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ## Docs
 
 - [Architecture + infrastructure diagram](docs/ARCHITECTURE.md)
+- [AppView storage and Jetstream ingestion ADR](docs/adr/0002-appview-storage-and-ingestion.md)
 - [How the work was split](docs/TEAM.md)
 - [Design decisions to debate](docs/DECISIONS.md)
 - [API and record contracts](docs/CONTRACTS.md) · [Lexicons](lexicons/)

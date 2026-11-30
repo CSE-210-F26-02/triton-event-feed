@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.notify.base import Notifier
 from app.store.base import EventStore, UpsertResult
+from lexicon import validate_event
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +86,12 @@ def _fmt_list(items: list[str]) -> str:
     return ", ".join(items) or "none"
 
 
+def _group_name(group: str | dict[str, str] | None) -> str:
+    if isinstance(group, dict):
+        return group.get("uri", "none")
+    return group or "none"
+
+
 def diff_events(old: EventRecord, new: EventRecord) -> list[str]:
     """Human-readable list of what changed between two versions of an event."""
     out: list[str] = []
@@ -103,7 +110,7 @@ def diff_events(old: EventRecord, new: EventRecord) -> list[str]:
     if old.tags != new.tags:
         out.append(f"Tags changed: {_fmt_list(old.tags)} → {_fmt_list(new.tags)}")
     if old.group != new.group:
-        out.append(f"Group changed: {old.group or 'none'} → {new.group or 'none'}")
+        out.append(f"Group changed: {_group_name(old.group)} → {_group_name(new.group)}")
     return out
 
 
@@ -175,6 +182,10 @@ class CommitProcessor:
         if c.operation == "delete":
             await self._delete_event(c.uri)
             return
+        errors = validate_event(c.record or {})
+        if errors:
+            log.info("skipping invalid event %s: %s", c.uri, errors[:3])
+            return
         try:
             record = EventRecord.model_validate(c.record or {})
         except ValidationError as e:
@@ -192,7 +203,11 @@ class CommitProcessor:
             indexed_at=now,
             updated_at=now,
         )
-        await index_event(self.store, self.notifier, ev, existing)
+        result = await index_event(self.store, self.notifier, ev, existing)
+        if result == "created":
+            duration_ms = max(int((now - record.created_at).total_seconds() * 1000), 0)
+            self.store.record_propagation(c.uri, c.cid, duration_ms, now)
+            log.info("indexed event %s after %dms", c.uri, duration_ms)
 
     async def _delete_event(self, uri: str) -> None:
         existing = self.store.get_event(uri)

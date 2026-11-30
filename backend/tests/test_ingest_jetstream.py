@@ -18,6 +18,7 @@ from app.ingest.jetstream import (
 )
 from app.ingest.processor import CommitProcessor
 from app.models import EVENT_NSID, LISTENER_NSID, POST_NSID
+from app.store.sqlite import SqliteStore
 from tests.ingest_fakes import FakeNotifier, FakeStore
 
 BASE = "wss://js.example/subscribe"
@@ -74,10 +75,11 @@ def make_client(
 
 def event_msg(rkey: str, time_us: int) -> str:
     record = {
+        "$type": EVENT_NSID,
         "name": "Taco Night",
         "startsAt": "2026-11-12T18:00:00Z",
         "endsAt": "2026-11-12T20:00:00Z",
-        "location": {"name": "Price Center"},
+        "location": {"name": "Price Center", "lat": "32.88", "lng": "-117.24"},
         "createdAt": "2026-11-11T00:00:00Z",
     }
     commit = {"operation": "create", "collection": EVENT_NSID, "rkey": rkey, "record": record}
@@ -161,7 +163,39 @@ async def test_consume_resumes_from_rewound_cursor() -> None:
     assert query(connect.urls[0])["cursor"] == ["15000000"]
 
 
-async def test_processor_errors_do_not_drop_connection() -> None:
+async def test_restart_replays_events_created_while_disconnected(tmp_path) -> None:
+    path = str(tmp_path / "index.sqlite")
+    store = SqliteStore(path)
+    client = JetstreamClient(
+        BASE,
+        CommitProcessor(store, FakeNotifier(store)),
+        store,
+        connect=FakeConnect([[event_msg("before", 20_000_000)]]),
+    )
+    await client.consume_once("js", [EVENT_NSID], [])
+    store.close()
+
+    restarted = SqliteStore(path)
+    reconnect = FakeConnect(
+        [[event_msg("before", 20_000_000), event_msg("during", 21_000_000)]]
+    )
+    client = JetstreamClient(
+        BASE,
+        CommitProcessor(restarted, FakeNotifier(restarted)),
+        restarted,
+        connect=reconnect,
+    )
+    await client.consume_once("js", [EVENT_NSID], [])
+    assert query(reconnect.urls[0])["cursor"] == ["15000000"]
+    assert restarted.get_event(f"at://{DID}/{EVENT_NSID}/before") is not None
+    assert restarted.get_event(f"at://{DID}/{EVENT_NSID}/during") is not None
+    assert restarted.get_cursor("js") == 21_000_000
+    metric = restarted._one("SELECT COUNT(*) AS n FROM propagation_metrics")
+    assert metric["n"] == 2
+    restarted.close()
+
+
+async def test_processor_errors_do_not_advance_cursor() -> None:
     connect = FakeConnect([[event_msg("a", 100), event_msg("b", 200)]])
     client, store = make_client(connect)
 
@@ -169,8 +203,9 @@ async def test_processor_errors_do_not_drop_connection() -> None:
         raise RuntimeError("db down")
 
     client.processor.handle = boom  # type: ignore[method-assign]
-    assert await client.consume_once("js", [EVENT_NSID], []) == 2
-    assert store.get_cursor("js") == 200
+    with pytest.raises(RuntimeError, match="db down"):
+        await client.consume_once("js", [EVENT_NSID], [])
+    assert store.get_cursor("js") is None
 
 
 async def test_run_stream_reconnects_with_backoff() -> None:

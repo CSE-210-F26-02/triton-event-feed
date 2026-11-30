@@ -14,6 +14,7 @@ class FakeStore:
         self.updates: list[EventUpdate] = []
         self.listeners: dict[str, Listener] = {}
         self.cursors: dict[str, int] = {}
+        self.propagation_metrics: dict[tuple[str, str], tuple[int, datetime]] = {}
 
     # events
     def upsert_event(self, ev: IndexedEvent) -> UpsertResult:
@@ -55,6 +56,11 @@ class FakeStore:
 
     def set_cursor(self, name: str, value: int) -> None:
         self.cursors[name] = value
+
+    def record_propagation(
+        self, uri: str, cid: str | None, duration_ms: int, indexed_at: datetime
+    ) -> None:
+        self.propagation_metrics[(uri, cid or "")] = (duration_ms, indexed_at)
 
 
 def _same(a: IndexedEvent, b: IndexedEvent) -> bool:

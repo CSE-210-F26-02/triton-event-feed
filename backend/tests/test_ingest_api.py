@@ -84,10 +84,11 @@ COMMIT = {
         "rkey": "ev1",
         "cid": "bafy",
         "record": {
+            "$type": EVENT_NSID,
             "name": "Taco Night",
             "startsAt": "2099-11-12T18:00:00Z",
             "endsAt": "2099-11-12T20:00:00Z",
-            "location": {"name": "Price Center"},
+            "location": {"name": "Price Center", "lat": "32.88", "lng": "-117.24"},
             "createdAt": "2026-11-11T00:00:00Z",
         },
     },

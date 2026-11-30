@@ -16,6 +16,7 @@ EV_URI = f"at://{DID}/{EVENT_NSID}/ev1"
 
 def event_record(**over: Any) -> dict[str, Any]:
     rec: dict[str, Any] = {
+        "$type": EVENT_NSID,
         "name": "Taco Night",
         "description": "Free tacos",
         "startsAt": "2026-11-12T18:00:00Z",
@@ -72,6 +73,7 @@ async def test_create_event_indexes_it(proc: CommitProcessor, store: FakeStore) 
     assert ev.cid == "bafy1"
     assert ev.record.name == "Taco Night"
     assert ev.indexed_at == NOW and ev.updated_at == NOW
+    assert store.propagation_metrics[(EV_URI, "bafy1")] == (43_200_000, NOW)
 
 
 async def test_non_commit_messages_ignored(proc: CommitProcessor, store: FakeStore) -> None:
@@ -84,7 +86,20 @@ async def test_invalid_event_skipped(proc: CommitProcessor, store: FakeStore) ->
     bad = event_record(endsAt="2026-11-12T10:00:00Z")  # ends before start
     await proc.handle(commit(EVENT_NSID, "create", "ev1", bad))
     await proc.handle(commit(EVENT_NSID, "create", "ev2", {"name": ""}))
+    await proc.handle(commit(EVENT_NSID, "create", "ev3", event_record(**{"$type": "wrong"})))
     assert store.events == {}
+
+
+async def test_valid_lexicon_group_and_location_without_name_are_indexed(
+    proc: CommitProcessor, store: FakeStore
+) -> None:
+    group = {"uri": "at://did:plc:alice/app.communitymap.group/g1", "cid": "bafygroup"}
+    record = event_record(location={"lat": "32.88", "lng": "-117.24"}, group=group)
+    await proc.handle(commit(EVENT_NSID, "create", "ev1", record))
+    ev = store.get_event(EV_URI)
+    assert ev is not None
+    assert ev.record.location.name is None
+    assert ev.record.group == group
 
 
 async def test_update_preserves_indexed_at_and_notifies_diff(
@@ -93,12 +108,15 @@ async def test_update_preserves_indexed_at_and_notifies_diff(
     times = iter([NOW, utc(2026, 11, 11, 13)])
     proc = CommitProcessor(store, notifier, clock=lambda: next(times))
     await proc.handle(commit(EVENT_NSID, "create", "ev1", event_record()))
-    moved = event_record(location={"name": "Sun God Lawn"})
+    moved = event_record(
+        location={"name": "Sun God Lawn", "lat": "32.88", "lng": "-117.24"}
+    )
     await proc.handle(commit(EVENT_NSID, "update", "ev1", moved))
     ev = store.get_event(EV_URI)
     assert ev is not None
     assert ev.indexed_at == NOW
     assert ev.updated_at == utc(2026, 11, 11, 13)
+    assert len(store.propagation_metrics) == 1
     assert notifier.published == [
         (EV_URI, "updated", "Location changed: Price Center → Sun God Lawn")
     ]

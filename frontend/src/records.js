@@ -110,7 +110,7 @@ export function validateEventRecord(r) {
 }
 
 function validateCoords(lat, lng) {
-  if (lat == null && lng == null) return null;
+  if (lat == null && lng == null) return "Latitude and longitude are required.";
   if (lat == null || lng == null)
     return "Enter both latitude and longitude, or neither.";
   const a = Number(lat);
