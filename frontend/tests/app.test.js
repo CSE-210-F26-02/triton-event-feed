@@ -37,13 +37,27 @@ function routes(url) {
 describe("app (smoke)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("boots in demo mode and renders events, tags and the New event button", async () => {
+  it("boots in demo mode and renders events, tags and the Create event button", async () => {
     document.documentElement.innerHTML = html.replace(
       /<script[^>]*><\/script>/,
       "",
     );
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("sessionStorage", memoryStorage());
+    const map = {
+      setView: () => map,
+      invalidateSize: vi.fn(),
+      fitBounds: vi.fn(),
+    };
+    const layer = { addTo: () => layer, clearLayers: vi.fn() };
+    const pin = { bindPopup: () => pin, addTo: vi.fn() };
+    const leaflet = {
+      map: vi.fn(() => map),
+      tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+      layerGroup: vi.fn(() => layer),
+      marker: vi.fn(() => pin),
+    };
+    vi.stubGlobal("L", leaflet);
     const f = vi.fn(async (url) =>
       jsonResponse(routes(url) ?? { error: "nf" }, routes(url) ? 200 : 404),
     );
@@ -57,7 +71,7 @@ describe("app (smoke)", () => {
       "Demo mode",
     );
     expect(document.querySelector("#account").textContent).toContain(
-      "New event",
+      "Create event",
     );
     // Location is never sent to the backend.
     expect(f.mock.calls.every(([u]) => !/lat|lng|near/i.test(u))).toBe(true);
@@ -70,8 +84,13 @@ describe("app (smoke)", () => {
       ),
     ).toBe(true);
 
-    document.querySelector("#tab-map").click();
     expect(document.querySelector("#panel-map").hidden).toBe(false);
-    expect(document.querySelector("#panel-list").hidden).toBe(true);
+    expect(document.querySelector("#panel-list").hidden).toBe(false);
+    expect(document.querySelector("#map .map")).not.toBeNull();
+    expect(leaflet.map).toHaveBeenCalledTimes(1);
+    expect(leaflet.marker).toHaveBeenCalledWith(
+      [32.8797, -117.2362],
+      expect.objectContaining({ title: "Taco Tuesday" }),
+    );
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Secondary map tab. Leaflet is loaded lazily (only when the tab first opens).
+ * Map workspace displayed alongside the event list. Leaflet loads once on first render.
  * The tile provider is configuration so it can be swapped (e.g. Overture/Protomaps).
  * @module views/mapView
  */
@@ -81,31 +81,43 @@ export function createMapView(
   const cfg = { ...MAP_CONFIG, ...config };
   let map = null;
   let layer = null;
+  let leaflet = null;
+  let initializing = null;
+  let renderSequence = 0;
 
   async function ensureMap() {
     if (map) return map;
-    root.replaceChildren(h("p", { role: "status" }, "Loading map…"));
-    const L = await load(cfg);
-    const el = h("div", {
-      class: "map",
-      role: "region",
-      "aria-label": "Event map",
-    });
-    root.replaceChildren(
-      el,
-      h(
-        "p",
-        { class: "muted" },
-        "The list view has every event and is fully keyboard accessible.",
-      ),
-    );
-    map = L.map(el).setView(cfg.center, cfg.zoom);
-    L.tileLayer(cfg.tileUrl, {
-      maxZoom: cfg.maxZoom,
-      attribution: cfg.attribution,
-    }).addTo(map);
-    layer = L.layerGroup().addTo(map);
-    return map;
+    if (!initializing) {
+      root.replaceChildren(h("p", { role: "status" }, "Loading map…"));
+      initializing = (async () => {
+        const L = await load(cfg);
+        leaflet = L;
+        const el = h("div", {
+          class: "map",
+          role: "region",
+          "aria-label": "Event map",
+        });
+        root.replaceChildren(
+          el,
+          h(
+            "p",
+            { class: "visually-hidden" },
+            "All events are also available in the adjacent event list.",
+          ),
+        );
+        map = L.map(el).setView(cfg.center, cfg.zoom);
+        L.tileLayer(cfg.tileUrl, {
+          maxZoom: cfg.maxZoom,
+          attribution: cfg.attribution,
+        }).addTo(map);
+        layer = L.layerGroup().addTo(map);
+        return map;
+      })().catch((err) => {
+        initializing = null;
+        throw err;
+      });
+    }
+    return initializing;
   }
 
   function popup(m) {
@@ -125,9 +137,11 @@ export function createMapView(
   }
 
   async function show(events) {
+    const sequence = ++renderSequence;
     try {
       await ensureMap();
     } catch {
+      if (sequence !== renderSequence) return;
       root.replaceChildren(
         h(
           "p",
@@ -137,7 +151,8 @@ export function createMapView(
       );
       return;
     }
-    const L = globalThis.L;
+    if (sequence !== renderSequence) return;
+    const L = leaflet;
     layer.clearLayers();
     const markers = buildMarkers(events);
     for (const m of markers)

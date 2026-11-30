@@ -3,7 +3,7 @@
  * - GET /api/*: network-first, falling back to the cached copy (marked with x-cm-stale: 1).
  * - Never cached: non-GET requests and the SSE notification stream.
  */
-const VERSION = "v3";
+const VERSION = "v13";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
 const SHELL = [
@@ -12,6 +12,8 @@ const SHELL = [
   "./styles.css",
   "./manifest.webmanifest",
   "./icon.svg",
+  "./assets/triton.jpg",
+  "./assets/page-background.jpg",
   "./src/app.js",
   "./src/api.js",
   "./src/atproto.js",
@@ -27,6 +29,7 @@ const SHELL = [
   "./src/toast.js",
   "./src/util.js",
   "./src/views/composeView.js",
+  "./src/views/dateFilter.js",
   "./src/views/detailView.js",
   "./src/views/filterBar.js",
   "./src/views/listView.js",

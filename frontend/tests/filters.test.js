@@ -75,18 +75,21 @@ describe("distance", () => {
 });
 
 describe("groupByDay", () => {
-  const now = new Date(2026, 10, 11, 12, 0); // Wed Nov 11 2026 local
-  const at = (d, h) => ({
-    startsAt: new Date(2026, 10, d, h).toISOString(),
-    uri: `${d}-${h}`,
+  const now = new Date("2026-11-11T12:00:00-08:00");
+  const localTime = (day, hour) => ({
+    startsAt: `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00-08:00`,
+    uri: `${day}-${hour}`,
   });
 
   it("labels Today, Tomorrow, weekday, then date; chronological groups", () => {
-    const groups = groupByDay([at(20, 9), at(13, 9), at(12, 9), at(11, 18)], {
-      now,
-      locale: "en-US",
-    });
-    expect(groups.map((g) => g.label)).toEqual([
+    const groups = groupByDay(
+      [localTime(20, 9), localTime(13, 9), localTime(12, 9), localTime(11, 18)],
+      {
+        now,
+        locale: "en-US",
+      },
+    );
+    expect(groups.map((group) => group.label)).toEqual([
       "Today",
       "Tomorrow",
       "Friday",
@@ -95,13 +98,16 @@ describe("groupByDay", () => {
   });
 
   it("puts in-progress events (started earlier) under Today, keeps order within a group", () => {
-    const groups = groupByDay([at(11, 15), at(10, 20), at(11, 13)], {
-      now,
-      locale: "en-US",
-    });
+    const groups = groupByDay(
+      [localTime(11, 15), localTime(10, 20), localTime(11, 13)],
+      {
+        now,
+        locale: "en-US",
+      },
+    );
     expect(groups).toHaveLength(1);
     expect(groups[0].label).toBe("Today");
-    expect(groups[0].events.map((e) => e.uri)).toEqual([
+    expect(groups[0].events.map((event) => event.uri)).toEqual([
       "11-15",
       "10-20",
       "11-13",

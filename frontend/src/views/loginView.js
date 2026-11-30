@@ -18,7 +18,7 @@ export function createLoginView({ login, onLoggedIn }) {
     const status = h("p", { class: "form-status", role: "status" });
     const submit = h(
       "button",
-      { type: "submit", class: "btn btn--primary" },
+      { type: "submit", class: "btn btn--gold" },
       "Log in",
     );
     const form = h(

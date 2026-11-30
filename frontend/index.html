@@ -11,16 +11,7 @@
       name="description"
       content="What's happening on campus right now: events from UCSD students and orgs."
     />
-    <meta
-      name="theme-color"
-      content="#0b5cad"
-      media="(prefers-color-scheme: light)"
-    />
-    <meta
-      name="theme-color"
-      content="#10161f"
-      media="(prefers-color-scheme: dark)"
-    />
+    <meta name="theme-color" content="#ffffff" />
     <!-- API origin/prefix; empty = same origin ("/api/..."). -->
     <meta name="cm-api-base" content="" />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -32,7 +23,16 @@
     <a class="skip-link" href="#main">Skip to events</a>
 
     <header class="site-header">
-      <h1 class="site-title">Community Map</h1>
+      <h1 class="site-title">
+        <img
+          class="site-title__icon"
+          src="./assets/triton.jpg"
+          alt=""
+          width="76"
+          height="76"
+        />
+        <span class="site-title__text">Community Map</span>
+      </h1>
       <div id="account" class="account" aria-label="Account"></div>
     </header>
 
@@ -44,37 +44,23 @@
         aria-label="Filter events"
       ></section>
 
-      <div class="tabs" role="tablist" aria-label="View">
-        <button
-          type="button"
-          role="tab"
-          id="tab-list"
-          data-tab="list"
-          aria-controls="panel-list"
-          aria-selected="true"
+      <div class="events-layout">
+        <section
+          id="panel-list"
+          class="events-sidebar"
+          aria-labelledby="events-heading"
         >
-          List
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-map"
-          data-tab="map"
-          aria-controls="panel-map"
-          aria-selected="false"
-          tabindex="-1"
-        >
-          Map
-        </button>
-      </div>
-
-      <div id="panel-list" role="tabpanel" aria-labelledby="tab-list">
-        <div id="list" class="list" aria-live="polite" aria-busy="true">
-          <p class="loading">Loading events…</p>
-        </div>
-      </div>
-      <div id="panel-map" role="tabpanel" aria-labelledby="tab-map" hidden>
-        <div id="map"></div>
+          <div class="events-sidebar__header">
+            <h2 id="events-heading" class="events-sidebar__title">Events</h2>
+            <div id="event-date-filter"></div>
+          </div>
+          <div id="list" class="list" aria-live="polite" aria-busy="true">
+            <p class="loading">Loading events…</p>
+          </div>
+        </section>
+        <section id="panel-map" class="events-map" aria-label="Map">
+          <div id="map"></div>
+        </section>
       </div>
     </main>
 

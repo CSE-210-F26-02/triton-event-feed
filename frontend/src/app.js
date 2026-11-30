@@ -9,6 +9,7 @@ import { h } from "./dom.js";
 import {
   EMPTY_FILTERS,
   buildEventQuery,
+  filterEventsByDate,
   sortByDistance,
   toggleTag,
 } from "./filters.js";
@@ -18,6 +19,7 @@ import { createSubscriptions } from "./subscriptions.js";
 import { createToaster } from "./toast.js";
 import { runInBackground } from "./util.js";
 import { createComposeView } from "./views/composeView.js";
+import { createDateFilter } from "./views/dateFilter.js";
 import { createDetailView } from "./views/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
 import { createListView } from "./views/listView.js";
@@ -62,7 +64,7 @@ export async function start({
     groups: [],
     subscribed: new Set(),
     locating: false,
-    tab: "list",
+    dateFilter: null,
   });
 
   const writer = () => (atproto.loggedIn ? atproto : devWriter);
@@ -73,17 +75,31 @@ export async function start({
   let seq = 0;
   async function loadEvents({ append = false } = {}) {
     const mine = ++seq;
-    const { filters, cursor, events } = store.get();
+    const { filters, cursor, events, dateFilter } = store.get();
     store.set({ loading: true, error: null });
     try {
-      const { data, stale, savedAt } = await api.listEvents(
-        buildEventQuery(filters, { cursor: append ? cursor : null }),
-      );
-      if (mine !== seq) return;
-      const merged = append ? dedupe([...events, ...data.events]) : data.events;
+      let nextCursor = append ? cursor : null;
+      let merged = append ? [...events] : [];
+      let stale = false;
+      let savedAt = null;
+      const seenCursors = new Set();
+      do {
+        const response = await api.listEvents(
+          buildEventQuery(filters, { cursor: nextCursor }),
+        );
+        if (mine !== seq) return;
+        merged.push(...response.data.events);
+        nextCursor = response.data.cursor ?? null;
+        stale ||= response.stale;
+        savedAt = response.savedAt ?? savedAt;
+        if (!dateFilter || !nextCursor) break;
+        if (seenCursors.has(nextCursor))
+          throw new Error("Repeated event cursor");
+        seenCursors.add(nextCursor);
+      } while (nextCursor);
       store.set({
-        events: merged,
-        cursor: data.cursor ?? null,
+        events: dedupe(merged),
+        cursor: nextCursor,
         stale,
         savedAt: savedAt ?? null,
         loading: false,
@@ -127,7 +143,8 @@ export async function start({
   }
 
   const visibleEvents = () => {
-    const { events, filters } = store.get();
+    const { events: allEvents, filters, dateFilter } = store.get();
+    const events = filterEventsByDate(allEvents, dateFilter);
     return filters.nearMe && geo.position
       ? sortByDistance(events, geo.position)
       : events;
@@ -172,10 +189,18 @@ export async function start({
     onChange: changeFilters,
     geoSupported: geo.supported,
   });
+  const datePicker = createDateFilter($("#event-date-filter"), {
+    onChange: (dateFilter) => {
+      store.set({ dateFilter, loading: true });
+      runInBackground(loadEvents(), "Loading events for the selected dates");
+    },
+  });
   const list = createListView($("#list"), {
     onLoadMore: () => loadEvents({ append: true }),
   });
   const map = createMapView($("#map"), { onOpen: (uri) => detail.open(uri) });
+  let lastMappedEvents;
+  let lastMappedDates;
 
   async function toggleSubscribe(uri) {
     try {
@@ -210,6 +235,7 @@ export async function start({
 
   function render() {
     const s = store.get();
+    datePicker.render(s.dateFilter);
     filterBar.render(s.filters, {
       tags: s.tags,
       groups: s.groups,
@@ -231,7 +257,11 @@ export async function start({
       onToggleSubscribe: toggleSubscribe,
       sort: s.filters.sort,
     });
-    if (s.tab === "map") runInBackground(map.show(shown), "Showing the map");
+    if (lastMappedEvents !== s.events || lastMappedDates !== s.dateFilter) {
+      lastMappedEvents = s.events;
+      lastMappedDates = s.dateFilter;
+      runInBackground(map.show(shown), "Showing the map");
+    }
   }
 
   function renderAccount() {
@@ -266,7 +296,11 @@ export async function start({
       items.push(
         h(
           "button",
-          { type: "button", class: "btn", onclick: () => login.open() },
+          {
+            type: "button",
+            class: "btn btn--gold",
+            onclick: () => login.open(),
+          },
           "Log in",
         ),
       );
@@ -280,18 +314,14 @@ export async function start({
             class: "btn btn--primary",
             onclick: () => compose.open(),
           },
-          "New event",
+          "Create event",
         ),
       );
     root.replaceChildren(...items);
     render(); // edit rights may have changed
   }
 
-  setupTabs(store);
-  store.subscribe((s, prev) => {
-    if (s.tab !== prev.tab) showTab(s.tab);
-    render();
-  });
+  store.subscribe(render);
   window.addEventListener("online", () => {
     if (store.get().stale || store.get().error)
       runInBackground(loadEvents(), "Reloading events");
@@ -318,29 +348,6 @@ export async function start({
 function dedupe(events) {
   const seen = new Set();
   return events.filter((e) => !seen.has(e.uri) && seen.add(e.uri));
-}
-
-function setupTabs(store) {
-  const tabs = [...document.querySelectorAll("[role=tab]")];
-  tabs.forEach((tab, i) => {
-    tab.addEventListener("click", () => store.set({ tab: tab.dataset.tab }));
-    tab.addEventListener("keydown", (e) => {
-      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (!d) return;
-      const next = tabs[(i + d + tabs.length) % tabs.length];
-      next.focus();
-      store.set({ tab: next.dataset.tab });
-    });
-  });
-}
-
-function showTab(name) {
-  for (const tab of document.querySelectorAll("[role=tab]")) {
-    const on = tab.dataset.tab === name;
-    tab.setAttribute("aria-selected", String(on));
-    tab.tabIndex = on ? 0 : -1;
-    document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
-  }
 }
 
 function registerServiceWorker() {

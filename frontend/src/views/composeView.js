@@ -3,40 +3,92 @@
  * @module views/composeView
  */
 import { closeDialog, h, openDialog } from "../dom.js";
+import { EVENT_DISPLAY_TIME_ZONE } from "../filters.js";
 import {
   buildEventRecord,
+  countCharacters,
+  EVENT_TEXT_LIMITS,
   parseAtUri,
   validateEventRecord,
   validateHashtag,
 } from "../records.js";
 import { runInBackground } from "../util.js";
 
-/**
- * ISO timestamp → value for <input type="datetime-local"> in local time.
- * @param {string} iso
- * @returns {string}
- */
-export function isoToLocalInput(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+const timeZones = new Map([
+  ["America/Los_Angeles", "Pacific Time (US)"],
+  ["America/Chicago", "Central Time (US)"],
+  ["America/New_York", "Eastern Time (US)"],
+]);
+const defaultTimeZone = EVENT_DISPLAY_TIME_ZONE;
+const zoneFormatters = new Map();
+
+function wallTime(instant, timeZone) {
+  if (!zoneFormatters.has(timeZone)) {
+    zoneFormatters.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        calendar: "iso8601",
+        numberingSystem: "latn",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }),
+    );
+  }
+  const parts = Object.fromEntries(
+    zoneFormatters
+      .get(timeZone)
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 /**
- * datetime-local value (local time) → ISO string, or "" if empty/invalid.
- * @param {string} value
+ * ISO timestamp → datetime-local value in the supplied zone.
+ * @param {string|Date} isoDateTime
+ * @param {string} [timeZone]
  * @returns {string}
  */
-export function localInputToIso(value) {
+export function isoToLocalInput(isoDateTime, timeZone = defaultTimeZone) {
+  if (!isoDateTime) return "";
+  const instant = new Date(isoDateTime).getTime();
+  return Number.isFinite(instant)
+    ? wallTime(instant, timeZone).slice(0, 16)
+    : "";
+}
+
+/**
+ * Resolve a wall time in an IANA zone. Skip times in a clock-change gap and
+ * choose the earlier instant when a clock change repeats a time.
+ * @param {string} value
+ * @param {string} [timeZone]
+ * @returns {string}
+ */
+export function localInputToIso(value, timeZone = defaultTimeZone) {
   if (!value) return "";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  const naive = Date.parse(`${value}Z`);
+  if (!Number.isFinite(naive)) return "";
+  const expected = new Date(naive).toISOString().slice(0, 19);
+  const dayMs = 86_400_000;
+  const matches = [naive - dayMs, naive, naive + dayMs]
+    .map((sample) => Math.floor(sample / 1000) * 1000)
+    .map(
+      (sample) => naive + sample - Date.parse(`${wallTime(sample, timeZone)}Z`),
+    )
+    .filter((instant) => wallTime(instant, timeZone) === expected);
+  return matches.length ? new Date(Math.min(...matches)).toISOString() : "";
 }
 
 const FIELDS = [
   "name",
   "description",
+  "timeZone",
   "startsAt",
   "endsAt",
   "locationName",
@@ -55,7 +107,10 @@ const FIELDS = [
  */
 export function readForm(form) {
   return Object.fromEntries(
-    FIELDS.map((f) => [f, form.elements[f]?.value ?? ""]),
+    FIELDS.map((fieldName) => [
+      fieldName,
+      form.elements[fieldName]?.value ?? "",
+    ]),
   );
 }
 
@@ -63,18 +118,41 @@ export function readForm(form) {
  * Turn form values into a record and validate it.
  * Error keys are form field names (coords errors are reported on "lat").
  * @param {Record<string, string>} values
- * @param {{createdAt?: string, sourceUrl?: string}} [base] preserved fields when editing
+ * @param {{createdAt?: string, sourceUrl?: string, startsAt?: string, endsAt?: string}} [base] preserved fields when editing
  * @returns {{record: object, errors: Record<string, string>}}
  */
 export function validateForm(values, base = {}) {
+  const timeZone = values.timeZone || defaultTimeZone;
+  const validTimeZone = timeZones.has(timeZone);
+  const resolveTime = (field) => {
+    if (!validTimeZone || !values[field]) return "";
+    const existing = base[field];
+    return existing && values[field] === isoToLocalInput(existing, timeZone)
+      ? existing
+      : localInputToIso(values[field], timeZone);
+  };
   const record = buildEventRecord({
     ...values,
-    startsAt: localInputToIso(values.startsAt),
-    endsAt: localInputToIso(values.endsAt),
+    startsAt: resolveTime("startsAt"),
+    endsAt: resolveTime("endsAt"),
     createdAt: base.createdAt,
     sourceUrl: base.sourceUrl,
   });
   const errors = validateEventRecord(record);
+  if (!validTimeZone) errors.timeZone = "Choose a valid time zone.";
+  for (const name of ["startsAt", "endsAt"]) {
+    if (validTimeZone && values[name] && !record[name]) {
+      errors[name] =
+        "This time does not exist in the selected time zone. Choose another time.";
+    }
+  }
+  if (
+    record.startsAt &&
+    Date.parse(record.startsAt) < Date.now() &&
+    record.startsAt !== base.startsAt
+  ) {
+    errors.startsAt = "Start cannot be in the past.";
+  }
   const partialCoords =
     Boolean(values.lat?.trim()) !== Boolean(values.lng?.trim());
   if (partialCoords)
@@ -83,14 +161,18 @@ export function validateForm(values, base = {}) {
     errors.lat = errors.coords;
     delete errors.coords;
   }
-  const tagErr = validateHashtag(values.hashtag);
-  if (tagErr) errors.hashtag = tagErr;
+  const tagError = validateHashtag(values.hashtag);
+  if (tagError) errors.hashtag = tagError;
   return { record, errors };
 }
 
 function field(name, label, input, hint) {
   input.id = `c-${name}`;
   input.name = name;
+  input.setAttribute(
+    "aria-describedby",
+    hint ? `c-${name}-hint c-${name}-err` : `c-${name}-err`,
+  );
   return h(
     "div",
     { class: "field" },
@@ -105,53 +187,82 @@ function field(name, label, input, hint) {
  * Show errors next to fields (aria-invalid + aria-describedby) and focus the first one.
  * @param {HTMLFormElement} form
  * @param {Record<string, string>} errors
+ * @param {boolean} [focusFirst] move focus after a failed submission
  */
-export function showErrors(form, errors) {
-  for (const f of FIELDS) {
-    const input = form.elements[f];
-    const err = form.querySelector(`#c-${f}-err`);
-    if (!input || !err) continue;
-    const msg = errors[f] || "";
-    err.textContent = msg;
-    input.setAttribute("aria-invalid", String(Boolean(msg)));
-    const hint = form.querySelector(`#c-${f}-hint`) ? `c-${f}-hint ` : "";
-    input.setAttribute("aria-describedby", `${hint}c-${f}-err`.trim());
+export function showErrors(form, errors, focusFirst = true) {
+  for (const fieldName of FIELDS) {
+    const input = form.elements[fieldName];
+    const error = form.querySelector(`#c-${fieldName}-err`);
+    if (!input || !error) continue;
+    const message = errors[fieldName] || "";
+    if (error.textContent !== message) error.textContent = message;
+    input.setAttribute("aria-invalid", String(Boolean(message)));
   }
-  const first = FIELDS.find((f) => errors[f]);
-  if (first) form.elements[first].focus();
+  const firstInvalidField = FIELDS.find((fieldName) => errors[fieldName]);
+  const announcement = form.querySelector("[data-validation-status]");
+  const summary = Object.values(errors).join(" ");
+  if (announcement.textContent !== summary) announcement.textContent = summary;
+  if (focusFirst && firstInvalidField) form.elements[firstInvalidField].focus();
 }
 
 /**
  * Build the compose form element (pre-filled when editing).
- * @param {object|null} ev EventView being edited, or null for a new event
+ * @param {object|null} event EventView being edited, or null for a new event
  * @returns {HTMLFormElement}
  */
-export function buildForm(ev) {
-  const loc = ev?.location || {};
-  const input = (attrs) => h("input", attrs);
+export function buildForm(event) {
+  const eventLocation = event?.location || {};
+  const input = (attributes) => h("input", attributes);
   return h(
     "form",
     { class: "compose", novalidate: true },
     field(
       "name",
       "Event name",
-      input({ required: true, maxlength: 200, value: ev?.name ?? "" }),
+      input({ required: true, value: event?.name ?? "" }),
     ),
     field(
       "description",
       "Description",
-      h("textarea", { rows: 4, maxlength: 3000, value: ev?.description ?? "" }),
+      h("textarea", {
+        rows: 4,
+        value: event?.description ?? "",
+      }),
+      descriptionCounter(event?.description ?? ""),
+    ),
+    field(
+      "timeZone",
+      "Event time zone",
+      h(
+        "select",
+        { required: true },
+        [...timeZones].map(([zone, label]) =>
+          h(
+            "option",
+            {
+              value: zone,
+              selected: zone === defaultTimeZone,
+            },
+            label,
+          ),
+        ),
+      ),
+      "Start and end use this time zone. All event times are displayed on the website in U.S. Pacific Time.",
     ),
     h(
       "div",
-      { class: "field-row" },
+      {
+        class: "field-row",
+        role: "group",
+        "aria-describedby": "c-timeZone-hint",
+      },
       field(
         "startsAt",
         "Starts",
         input({
           type: "datetime-local",
           required: true,
-          value: isoToLocalInput(ev?.startsAt),
+          value: isoToLocalInput(event?.startsAt),
         }),
       ),
       field(
@@ -160,7 +271,7 @@ export function buildForm(ev) {
         input({
           type: "datetime-local",
           required: true,
-          value: isoToLocalInput(ev?.endsAt),
+          value: isoToLocalInput(event?.endsAt),
         }),
       ),
     ),
@@ -170,14 +281,14 @@ export function buildForm(ev) {
       input({
         required: true,
         maxlength: 200,
-        value: loc.name ?? "",
+        value: eventLocation.name ?? "",
         placeholder: "Price Center East",
       }),
     ),
     field(
       "address",
       "Address (optional)",
-      input({ maxlength: 300, value: loc.address ?? "" }),
+      input({ maxlength: 300, value: eventLocation.address ?? "" }),
     ),
     h(
       "div",
@@ -185,12 +296,12 @@ export function buildForm(ev) {
       field(
         "lat",
         "Latitude (optional)",
-        input({ inputmode: "decimal", value: loc.lat ?? "" }),
+        input({ inputmode: "decimal", value: eventLocation.lat ?? "" }),
       ),
       field(
         "lng",
         "Longitude (optional)",
-        input({ inputmode: "decimal", value: loc.lng ?? "" }),
+        input({ inputmode: "decimal", value: eventLocation.lng ?? "" }),
       ),
     ),
     h(
@@ -202,7 +313,7 @@ export function buildForm(ev) {
       "tags",
       "Tags",
       input({
-        value: (ev?.tags || []).join(", "),
+        value: (event?.tags || []).join(", "),
         placeholder: "free food, music",
       }),
       "Comma-separated, up to 10.",
@@ -210,7 +321,7 @@ export function buildForm(ev) {
     field(
       "group",
       "Group / org (optional)",
-      input({ maxlength: 100, value: ev?.group ?? "" }),
+      input({ maxlength: 100, value: event?.group ?? "" }),
     ),
     field(
       "hashtag",
@@ -218,6 +329,11 @@ export function buildForm(ev) {
       input({ maxlength: 64, placeholder: "ucsdhackathon" }),
       "Your Bluesky posts with this hashtag appear as updates on the event.",
     ),
+    h("p", {
+      class: "visually-hidden",
+      role: "status",
+      dataset: { validationStatus: "" },
+    }),
     h("p", { class: "form-status", role: "status" }),
     h(
       "div",
@@ -225,9 +341,9 @@ export function buildForm(ev) {
       h(
         "button",
         { type: "submit", class: "btn btn--primary" },
-        ev ? "Save changes" : "Create event",
+        event ? "Save changes" : "Create event",
       ),
-      ev &&
+      event &&
         h(
           "button",
           {
@@ -244,6 +360,10 @@ export function buildForm(ev) {
       ),
     ),
   );
+}
+
+function descriptionCounter(value) {
+  return `${countCharacters(value.trim())} / ${EVENT_TEXT_LIMITS.description.maxGraphemes} characters`;
 }
 
 /**
@@ -266,21 +386,113 @@ export function createComposeView({
     "aria-labelledby": "compose-title",
   });
 
-  function open(ev = null) {
-    const form = buildForm(ev);
+  function open(event = null) {
+    if (dialog.open) return;
+    const form = buildForm(event);
     const status = form.querySelector(".form-status");
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      runInBackground(submit(form, ev, status), "Saving the event");
-    });
-    form.querySelector("[data-action=cancel]").onclick = () =>
+    const writeState = { saving: false };
+    const initial = JSON.stringify(readForm(form));
+    const dirty = () => initial !== JSON.stringify(readForm(form));
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const discard = () => !dirty() || confirmImpl("Discard unsaved changes?");
+    const dismiss = () => {
+      listeners.abort();
       closeDialog(dialog);
+    };
+    const cancel = () => {
+      if (!writeState.saving && discard()) dismiss();
+    };
+    dialog.addEventListener(
+      "cancel",
+      (cancelEvent) => {
+        cancelEvent.preventDefault();
+        cancel();
+      },
+      { signal },
+    );
+    dialog.addEventListener(
+      "close",
+      () => {
+        if (!dialog.open) listeners.abort();
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "beforeunload",
+      (unloadEvent) => {
+        if (!dialog.isConnected || !dialog.open || !dirty()) return;
+        unloadEvent.preventDefault();
+        unloadEvent.returnValue = true;
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "hashchange",
+      (navigation) => {
+        if (!dialog.isConnected || !dialog.open || !navigation.oldURL) return;
+        if (!writeState.saving && discard()) {
+          dismiss();
+        } else {
+          navigation.stopImmediatePropagation();
+          history.replaceState(history.state, "", navigation.oldURL);
+        }
+      },
+      { capture: true, signal },
+    );
+
+    const touched = new Set();
+    const refreshValidation = () => {
+      const values = readForm(form);
+      const { errors } = validateForm(values, event ?? {});
+      const timeErrors = Boolean(
+        (values.startsAt && errors.startsAt) ||
+        (values.startsAt && values.endsAt && errors.endsAt),
+      );
+      form.querySelector("[type=submit]").disabled =
+        writeState.saving || timeErrors;
+      const visible = Object.fromEntries(
+        Object.entries(errors).filter(
+          ([name]) =>
+            touched.has(name) ||
+            (name === "startsAt" && values.startsAt) ||
+            (name === "endsAt" && values.startsAt && values.endsAt),
+        ),
+      );
+      showErrors(form, visible, false);
+    };
+    const description = form.elements.description;
+    const counter = description.parentElement.querySelector(".hint");
+    form.addEventListener("input", ({ target }) => {
+      if (target === description) {
+        counter.textContent = descriptionCounter(description.value);
+      }
+      refreshValidation();
+    });
+    form.elements.timeZone.addEventListener("change", refreshValidation);
+    form.addEventListener("focusout", ({ target }) => {
+      if (!FIELDS.includes(target.name)) return;
+      touched.add(target.name);
+      refreshValidation();
+    });
+    form.addEventListener("submit", (submitEvent) => {
+      submitEvent.preventDefault();
+      if (writeState.saving) return;
+      for (const name of FIELDS) touched.add(name);
+      writeState.saving = true;
+      const saving = submit(form, event, status, dismiss).finally(() => {
+        writeState.saving = false;
+        if (dialog.open) refreshValidation();
+      });
+      runInBackground(saving, "Saving the event");
+    });
+    form.querySelector("[data-action=cancel]").onclick = cancel;
     form.querySelector("[data-action=locate]").onclick = () =>
-      locate(form, status);
-    const del = form.querySelector("[data-action=delete]");
-    if (del) del.onclick = () => remove(ev);
+      locate(form, status).then(refreshValidation);
+    const deleteButton = form.querySelector("[data-action=delete]");
+    if (deleteButton) deleteButton.onclick = () => remove(event);
     dialog.replaceChildren(
-      h("h2", { id: "compose-title" }, ev ? "Edit event" : "New event"),
+      h("h2", { id: "compose-title" }, event ? "Edit event" : "Create event"),
       form,
     );
     openDialog(dialog);
@@ -296,12 +508,17 @@ export function createComposeView({
     }
   }
 
-  async function submit(form, ev, status) {
+  async function submit(form, ev, status, dismiss) {
     const values = readForm(form);
     const { record, errors } = validateForm(
       values,
       ev
-        ? { createdAt: ev.createdAt ?? ev.indexedAt, sourceUrl: ev.sourceUrl }
+        ? {
+            createdAt: ev.createdAt ?? ev.indexedAt,
+            sourceUrl: ev.sourceUrl,
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt,
+          }
         : {},
     );
     showErrors(form, errors);
@@ -317,7 +534,7 @@ export function createComposeView({
         : await writer.createEvent(record);
       if (values.hashtag.trim())
         await writer.createListener(res.uri, values.hashtag);
-      closeDialog(dialog);
+      dismiss();
       onSaved?.(res);
     } catch (err) {
       status.textContent = `Could not save: ${err.message}`;

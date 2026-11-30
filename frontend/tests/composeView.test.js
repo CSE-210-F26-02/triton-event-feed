@@ -1,6 +1,8 @@
+import eventLexicon from "../../lexicons/app/communitymap/event.json";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildEventRecord,
+  EVENT_TEXT_LIMITS,
   parseTags,
   validateEventRecord,
 } from "../src/records.js";
@@ -15,11 +17,12 @@ import {
 } from "../src/views/composeView.js";
 import { sampleEvent } from "./helpers.js";
 
+const futureStart = Date.now() + 86_400_000;
 const valid = {
   name: "Study jam",
   description: "",
-  startsAt: "2026-11-12T18:00",
-  endsAt: "2026-11-12T20:00",
+  startsAt: isoToLocalInput(new Date(futureStart)),
+  endsAt: isoToLocalInput(new Date(futureStart + 7_200_000)),
   locationName: "Geisel",
   address: "",
   lat: "",
@@ -30,12 +33,17 @@ const valid = {
 };
 
 describe("records", () => {
+  it("keeps the form limits aligned with the lexicon", () => {
+    const { name, description } = eventLexicon.defs.main.record.properties;
+    expect(name).toMatchObject(EVENT_TEXT_LIMITS.name);
+    expect(description).toMatchObject(EVENT_TEXT_LIMITS.description);
+  });
   it("normalizes tags like the backend", () => {
     expect(parseTags(" #Food, music ,food,, ")).toEqual(["food", "music"]);
   });
 
   it("builds a lexicon-shaped record: strings for lat/lng, omits empties, ISO createdAt", () => {
-    const r = buildEventRecord({
+    const record = buildEventRecord({
       name: " X ",
       startsAt: "s",
       endsAt: "e",
@@ -45,15 +53,15 @@ describe("records", () => {
       tags: "",
       group: "",
     });
-    expect(r).toEqual({
+    expect(record).toEqual({
       $type: "app.communitymap.event",
       name: "X",
       startsAt: "s",
       endsAt: "e",
       location: { name: "L", lat: "32.5", lng: "-117" },
-      createdAt: r.createdAt,
+      createdAt: record.createdAt,
     });
-    expect(new Date(r.createdAt).toISOString()).toBe(r.createdAt);
+    expect(new Date(record.createdAt).toISOString()).toBe(record.createdAt);
   });
 });
 
@@ -61,7 +69,9 @@ describe("compose validation", () => {
   it("accepts a valid form and converts datetime-local to ISO", () => {
     const { record, errors } = validateForm(valid);
     expect(errors).toEqual({});
-    expect(record.startsAt).toBe(new Date("2026-11-12T18:00").toISOString());
+    expect(record.startsAt).toBe(
+      new Date(Math.floor(futureStart / 60_000) * 60_000).toISOString(),
+    );
     expect(record.tags).toEqual(["study", "quiet"]);
   });
 
@@ -81,20 +91,33 @@ describe("compose validation", () => {
     ]);
   });
 
-  it("rejects endsAt before startsAt (equal is allowed)", () => {
+  it("requires the end to be strictly after the start", () => {
     expect(
-      validateForm({ ...valid, endsAt: "2026-11-12T17:59" }).errors.endsAt,
+      validateForm({
+        ...valid,
+        endsAt: isoToLocalInput(new Date(futureStart - 3_600_000)),
+      }).errors.endsAt,
     ).toMatch(/after start/);
-    expect(validateForm({ ...valid, endsAt: valid.startsAt }).errors).toEqual(
-      {},
-    );
+    expect(
+      validateForm({ ...valid, endsAt: valid.startsAt }).errors.endsAt,
+    ).toBe("End must be after start.");
+  });
+
+  it("rejects a past start for new events and allows editing an existing start", () => {
+    const startsAt = new Date(Date.now() - 3_600_000).toISOString();
+    const values = { ...valid, startsAt: isoToLocalInput(startsAt) };
+    expect(validateForm(values).errors.startsAt).toMatch(/past/);
+    expect(validateForm(values, { startsAt }).errors.startsAt).toBeUndefined();
   });
 
   it("enforces lexicon lengths and the 10-tag limit", () => {
-    const tags = Array.from({ length: 11 }, (_, i) => `t${i}`).join(",");
+    const tags = Array.from(
+      { length: 11 },
+      (_unusedValue, index) => `t${index}`,
+    ).join(",");
     const { errors } = validateForm({
       ...valid,
-      name: "x".repeat(201),
+      name: "x".repeat(101),
       description: "d".repeat(3001),
       tags,
       group: "g".repeat(101),
@@ -110,17 +133,17 @@ describe("compose validation", () => {
     expect(
       validateForm({ ...valid, tags: "x".repeat(33) }).errors.tags,
     ).toMatch(/32/);
-    // byte length, not code units: 67 x 3-byte chars > 200 bytes
+    // 100 three-byte characters fit the current lexicon.
     expect(
       validateEventRecord(
         buildEventRecord({
           ...valid,
-          name: "€".repeat(67),
+          name: "€".repeat(100),
           startsAt: "x",
           endsAt: "x",
         }),
       ).name,
-    ).toBeDefined();
+    ).toBeUndefined();
   });
 
   it("validates coordinates (both or neither, in range)", () => {
@@ -144,9 +167,50 @@ describe("compose validation", () => {
   });
 
   it("round-trips ISO <-> datetime-local", () => {
-    const iso = new Date(2026, 10, 12, 18, 30).toISOString();
-    expect(localInputToIso(isoToLocalInput(iso))).toBe(iso);
+    const isoDateTime = new Date(2026, 10, 12, 18, 30).toISOString();
+    expect(localInputToIso(isoToLocalInput(isoDateTime))).toBe(isoDateTime);
     expect(localInputToIso("")).toBe("");
+  });
+
+  it("offers three US time zones with Pacific Time selected by default", () => {
+    const select = buildForm(null).elements.timeZone;
+    expect([...select.options].map(({ value }) => value)).toEqual([
+      "America/Los_Angeles",
+      "America/Chicago",
+      "America/New_York",
+    ]);
+    expect(select.value).toBe("America/Los_Angeles");
+  });
+
+  it("interprets the same clock time differently by zone and season", () => {
+    expect(localInputToIso("2027-01-15T18:00", "America/New_York")).toBe(
+      "2027-01-15T23:00:00.000Z",
+    );
+    expect(localInputToIso("2027-07-15T18:00", "America/New_York")).toBe(
+      "2027-07-15T22:00:00.000Z",
+    );
+    expect(localInputToIso("2027-07-15T18:00", "America/Los_Angeles")).toBe(
+      "2027-07-16T01:00:00.000Z",
+    );
+  });
+
+  it("validates skipped times and preserves an existing event's repeated hour", () => {
+    const timeZone = "America/New_York";
+    expect(
+      validateForm({ ...valid, timeZone, startsAt: "2027-03-14T02:30" }).errors
+        .startsAt,
+    ).toMatch(/does not exist/);
+    const values = {
+      ...valid,
+      timeZone,
+      startsAt: "2027-11-07T01:30",
+      endsAt: "2027-11-07T03:30",
+    };
+    expect(validateForm(values).record.startsAt).toBe(
+      "2027-11-07T05:30:00.000Z",
+    );
+    const startsAt = "2027-11-07T06:30:00.000Z";
+    expect(validateForm(values, { startsAt }).record.startsAt).toBe(startsAt);
   });
 
   it("marks invalid fields accessibly and focuses the first", () => {
@@ -180,6 +244,51 @@ describe("compose submit", () => {
       form.elements[k].value = v;
     });
   const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("updates the counter, announces the time error and blocks invalid times", () => {
+    const view = createComposeView({ getWriter: () => null });
+    view.open();
+    const form = view.element.querySelector("form");
+    fill(form, { ...valid, description: "🎉", endsAt: valid.startsAt });
+    form.elements.description.dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    form.elements.endsAt.dispatchEvent(new Event("input", { bubbles: true }));
+    const button = form.querySelector("[type=submit]");
+    expect(button.disabled).toBe(true);
+    expect(
+      form.elements.description.parentElement.querySelector(".hint")
+        .textContent,
+    ).toBe("1 / 3000 characters");
+    expect(form.querySelector("[data-validation-status]").textContent).toBe(
+      "End must be after start.",
+    );
+    form.elements.endsAt.value = valid.endsAt;
+    form.elements.endsAt.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(button.disabled).toBe(false);
+    view.element.remove();
+  });
+
+  it("keeps an unsaved draft when the user cancels the discard warning", () => {
+    const confirmImpl = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const view = createComposeView({ getWriter: () => null, confirmImpl });
+    view.open();
+    const form = view.element.querySelector("form");
+    form.elements.name.value = "My draft";
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    const cancel = form.querySelector("[data-action=cancel]");
+    cancel.click();
+    expect(confirmImpl).toHaveBeenCalledWith("Discard unsaved changes?");
+    expect(view.element.open).toBe(true);
+    expect(form.elements.name.value).toBe("My draft");
+    cancel.click();
+    expect(view.element.open).toBe(false);
+  });
 
   it("creates the event, then a listener for the hashtag", async () => {
     const writer = {
