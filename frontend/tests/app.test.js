@@ -44,6 +44,20 @@ describe("app (smoke)", () => {
     );
     vi.stubGlobal("localStorage", memoryStorage());
     vi.stubGlobal("sessionStorage", memoryStorage());
+    const map = {
+      setView: () => map,
+      invalidateSize: vi.fn(),
+      fitBounds: vi.fn(),
+    };
+    const layer = { addTo: () => layer, clearLayers: vi.fn() };
+    const pin = { bindPopup: () => pin, addTo: vi.fn() };
+    const leaflet = {
+      map: vi.fn(() => map),
+      tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+      layerGroup: vi.fn(() => layer),
+      marker: vi.fn(() => pin),
+    };
+    vi.stubGlobal("L", leaflet);
     const f = vi.fn(async (url) =>
       jsonResponse(routes(url) ?? { error: "nf" }, routes(url) ? 200 : 404),
     );
@@ -70,8 +84,13 @@ describe("app (smoke)", () => {
       ),
     ).toBe(true);
 
-    document.querySelector("#tab-map").click();
     expect(document.querySelector("#panel-map").hidden).toBe(false);
-    expect(document.querySelector("#panel-list").hidden).toBe(true);
+    expect(document.querySelector("#panel-list").hidden).toBe(false);
+    expect(document.querySelector("#map .map")).not.toBeNull();
+    expect(leaflet.map).toHaveBeenCalledTimes(1);
+    expect(leaflet.marker).toHaveBeenCalledWith(
+      [32.8797, -117.2362],
+      expect.objectContaining({ title: "Taco Tuesday" }),
+    );
   });
 });

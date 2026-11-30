@@ -49,7 +49,7 @@ export function createFilterBar(
     "button",
     {
       type: "button",
-      class: "btn",
+      class: "btn btn--gold",
       "aria-pressed": "false",
       hidden: !geoSupported,
       onclick: () => onChange({ nearMe: !state.nearMe }),
@@ -62,15 +62,19 @@ export function createFilterBar(
     h(
       "div",
       { class: "filters__row" },
-      h("label", { for: "f-q", class: "visually-hidden" }, "Search events"),
-      search,
       h("label", { for: "f-group", class: "visually-hidden" }, "Group"),
       group,
-      h("label", { for: "f-sort", class: "visually-hidden" }, "Sort events"),
-      sort,
+      h("label", { for: "f-q", class: "visually-hidden" }, "Search events"),
+      search,
       nearMe,
     ),
-    chips,
+    h(
+      "div",
+      { class: "filters__extras" },
+      chips,
+      h("label", { for: "f-sort", class: "visually-hidden" }, "Sort events"),
+      sort,
+    ),
   );
 
   function render(next, { tags = [], groups = [], nearMeBusy = false } = {}) {

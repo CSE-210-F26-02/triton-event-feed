@@ -140,6 +140,26 @@ export function eventDayKey(instant) {
   return `${year}-${month}-${day}`;
 }
 
+/** Match any event overlapping a selected Pacific calendar day (end is exclusive). */
+export function filterEventsByDate(events, selection) {
+  if (!selection) return events;
+  const windows =
+    selection.mode === "range"
+      ? [[selection.start, selection.end]]
+      : selection.dates.map((day) => [day, day]);
+  return events.filter((event) => {
+    const start = Date.parse(event.startsAt);
+    const end = event.endsAt ? Date.parse(event.endsAt) : start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+      return false;
+    const firstDay = eventDayKey(start);
+    const lastDay = eventDayKey(end > start ? end - 1 : end);
+    return windows.some(
+      ([from, through]) => firstDay <= through && lastDay >= from,
+    );
+  });
+}
+
 /**
  * Human label for a day relative to `now`: Today, Tomorrow, weekday (within a week), or date.
  * @param {Date} day
