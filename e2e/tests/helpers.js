@@ -47,6 +47,28 @@ export function localInput(hours) {
 /** A spot on campus (Geisel Library), for events that need a map position. */
 export const CAMPUS_POSITION = Object.freeze({ lat: '32.8812', lng: '-117.2375' });
 
+/** The event record type (NSID), as simulated commits name their collection. */
+export const EVENT_COLLECTION = 'app.communitymap.event';
+
+/**
+ * A lexicon-valid event record (lexicons/app/communitymap/event.json), for simulated
+ * PDS commits sent with commit(). It starts in two hours and lasts an hour.
+ * @param {string} name - the event's name (make it unique per test run)
+ * @returns {object} - the record, ready to commit
+ */
+export function eventRecord(name) {
+  return {
+    $type: EVENT_COLLECTION,
+    name,
+    description: 'Indexer lifecycle test',
+    startsAt: inHours(2),
+    endsAt: inHours(3),
+    location: { name: 'Price Center', ...CAMPUS_POSITION },
+    tags: ['indexer-test'],
+    createdAt: new Date().toISOString(),
+  };
+}
+
 /**
  * Fill in an event's map position on the compose form: every event needs one
  * (lexicons/app/communitymap/event.json requires location.lat and .lng).

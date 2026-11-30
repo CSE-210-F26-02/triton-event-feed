@@ -12,8 +12,8 @@ import pytest
 from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.diff import diff_events
 from ingest.hashtags import extract_hashtags
-from ingest.processor import CommitProcessor
-from models import EventRecord
+from ingest.processor import CommitProcessor, propagation_milliseconds
+from models import EventRecord, StrongRef
 from tests.ingest_fakes import (
     FakeNotifier,
     FakeResolver,
@@ -25,6 +25,8 @@ AUTHOR_DID = "did:plc:alice"
 OTHER = "did:plc:mallory"
 FIXED_NOW = utc_datetime(2026, 11, 11, 12)
 EVENT_URI = f"at://{AUTHOR_DID}/{EVENT_NSID}/ev1"
+# event_record()'s createdAt is 12 hours before FIXED_NOW.
+TWELVE_HOURS_MS = 12 * 60 * 60 * 1000
 
 
 def event_record(**overrides: Any) -> dict[str, Any]:
@@ -141,6 +143,26 @@ async def test_create_event_indexes_it(
     assert event.cid == "bafy1"
     assert event.record.name == "Taco Night"
     assert event.indexed_at == FIXED_NOW and event.updated_at == FIXED_NOW
+    assert store.propagation_metrics == {
+        (EVENT_URI, "bafy1"): (TWELVE_HOURS_MS, FIXED_NOW)
+    }
+
+
+async def test_propagation_never_negative_when_publisher_clock_is_ahead(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    from_the_future = event_record(createdAt="2026-11-11T13:00:00Z")
+    await processor.handle(
+        commit(EVENT_NSID, "create", "ev1", from_the_future)
+    )
+    assert store.propagation_metrics[(EVENT_URI, "bafy1")] == (0, FIXED_NOW)
+
+
+def test_propagation_milliseconds() -> None:
+    created_at = utc_datetime(2026, 11, 11, 11)
+    assert propagation_milliseconds(created_at, FIXED_NOW) == 3_600_000
+    assert propagation_milliseconds(FIXED_NOW, FIXED_NOW) == 0
+    assert propagation_milliseconds(FIXED_NOW, created_at) == 0
 
 
 async def test_non_commit_messages_ignored(
@@ -163,7 +185,27 @@ async def test_invalid_event_skipped(
     )  # ends before start
     await processor.handle(commit(EVENT_NSID, "create", "ev1", invalid_record))
     await processor.handle(commit(EVENT_NSID, "create", "ev2", {"name": ""}))
+    wrong_type = event_record(**{"$type": "app.example.notAnEvent"})
+    await processor.handle(commit(EVENT_NSID, "create", "ev3", wrong_type))
     assert store.events == {}
+    assert store.propagation_metrics == {}
+
+
+async def test_nameless_location_and_group_reference_are_indexed(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    group = {
+        "uri": f"at://{AUTHOR_DID}/app.communitymap.group/g1",
+        "cid": "bafygroup",
+    }
+    record = event_record(
+        location={"lat": "32.88", "lng": "-117.24"}, group=group
+    )
+    await processor.handle(commit(EVENT_NSID, "create", "ev1", record))
+    event = store.get_event(EVENT_URI)
+    assert event is not None
+    assert event.record.location.name is None
+    assert event.record.group == StrongRef.model_validate(group)
 
 
 async def test_update_preserves_indexed_at_and_notifies_diff(
@@ -180,6 +222,7 @@ async def test_update_preserves_indexed_at_and_notifies_diff(
     assert event is not None
     assert event.indexed_at == FIXED_NOW
     assert event.updated_at == utc_datetime(2026, 11, 11, 13)
+    assert len(store.propagation_metrics) == 1  # only the first version
     assert notifier.published == [
         (EVENT_URI, "updated", "Location changed: Price Center → Sun God Lawn")
     ]

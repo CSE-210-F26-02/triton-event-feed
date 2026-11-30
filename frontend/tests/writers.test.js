@@ -36,19 +36,33 @@ describe("writers", () => {
 
   it("lets only the author edit, and never iCal imports", () => {
     const writers = createWriters({ getAccount: () => HOST });
-    expect(writers.canEdit({ authorDid: HOST.did, source: "atproto" })).toBe(
-      true,
-    );
-    expect(writers.canEdit({ authorDid: "did:plc:other" })).toBe(false);
-    expect(writers.canEdit({ authorDid: HOST.did, source: "ical" })).toBe(
+    const hostEvent = (overrides = {}) => ({
+      uri: `at://${HOST.did}/app.communitymap.event/3kabc`,
+      authorDid: HOST.did,
+      source: "atproto",
+      ...overrides,
+    });
+    expect(writers.canEdit(hostEvent())).toBe(true);
+    expect(writers.canEdit(hostEvent({ authorDid: "did:plc:other" }))).toBe(
       false,
     );
+    expect(writers.canEdit(hostEvent({ source: "ical" }))).toBe(false);
+    expect(
+      writers.canEdit(
+        hostEvent({ uri: "at://did:plc:other/app.communitymap.event/3kabc" }),
+      ),
+    ).toBe(false);
     expect(writers.canEdit(null)).toBe(false);
   });
 
   it("nobody can edit while logged out outside demo mode", () => {
     const writers = createWriters({ getAccount: () => null });
-    expect(writers.canEdit({ authorDid: HOST.did })).toBe(false);
+    expect(
+      writers.canEdit({
+        uri: `at://${HOST.did}/app.communitymap.event/3kabc`,
+        authorDid: HOST.did,
+      }),
+    ).toBe(false);
   });
 
   it("refuses a missing getAccount", () => {

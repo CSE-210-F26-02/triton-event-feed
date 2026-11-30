@@ -24,6 +24,12 @@ We open two filtered connections:
 Each message carries a timestamp in microseconds ("time_us"). We save the
 latest one as a "cursor", so after a restart Jetstream replays what we
 missed instead of starting from now.
+
+When processing a message fails (e.g. the database is briefly unavailable),
+the connection is dropped without moving the cursor past that message, so
+the reconnect replays it rather than losing the event. A message that fails
+MAX_PROCESSING_ATTEMPTS times in a row is logged and skipped, so one message
+that can never be processed cannot stall the stream forever.
 """
 
 from __future__ import annotations
@@ -56,6 +62,9 @@ BACKOFF_INITIAL_SECONDS = 1.0
 BACKOFF_CAP_SECONDS = 60.0
 CURSOR_SAVE_EVERY_MESSAGES = 100
 CURSOR_SAVE_INTERVAL_SECONDS = 5.0
+# How many times one message may fail before it is skipped. With the backoff
+# above (1s, 2s, 4s, 8s) that rides out roughly 15s of a failing dependency.
+MAX_PROCESSING_ATTEMPTS = 5
 
 # A connection yields raw frames; websockets.connect() opens one.
 MessageStream = AbstractAsyncContextManager[AsyncIterable[str | bytes]]
@@ -190,6 +199,57 @@ class CursorSaver:
         self._last_save = self.clock()
 
 
+class ProcessingFailures:
+    """
+    Counts how often the same message has failed to process in a row.
+
+    A failed message is retried by reconnecting (the cursor stays before
+    it). This decides when to stop retrying: once one message has failed
+    max_attempts times, it is skipped. Messages are identified by their
+    time_us; messages without one share the key None.
+    """
+
+    def __init__(self, max_attempts: int = MAX_PROCESSING_ATTEMPTS) -> None:
+        """
+        Start with no failures recorded.
+
+        :param max_attempts: failures of one message before it is skipped
+            (at least 1).
+        :raises ValueError: when max_attempts is less than 1.
+        """
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        self.max_attempts = max_attempts
+        self.failing_time_us: Any = None
+        self.failure_count = 0
+
+    def should_retry(self, time_us: Any) -> bool:
+        """
+        Record one failure of a message and decide whether to retry it.
+
+        :param time_us: the failed message's Jetstream timestamp (untrusted).
+        :returns: True to retry it (reconnect without passing it), False to
+            give up and skip it (the count is then reset).
+        """
+        if self.failure_count and time_us == self.failing_time_us:
+            self.failure_count += 1
+        else:
+            self.failing_time_us, self.failure_count = time_us, 1
+        if self.failure_count < self.max_attempts:
+            return True
+        self.succeeded(time_us)
+        return False
+
+    def succeeded(self, time_us: Any) -> None:
+        """
+        Forget the failures of a message once it has been processed.
+
+        :param time_us: the processed message's Jetstream timestamp.
+        """
+        if time_us == self.failing_time_us:
+            self.failing_time_us, self.failure_count = None, 0
+
+
 class ListenerChangeSignal:
     """
     Tells the posts connection that the set of hosts with a listener changed.
@@ -248,6 +308,7 @@ class JetstreamClient:
         cursor_name: str = DEFAULT_CURSOR_NAME,
         connect: Connect = websockets.connect,
         sleep: Sleep = asyncio.sleep,
+        max_processing_attempts: int = MAX_PROCESSING_ATTEMPTS,
     ) -> None:
         """
         Create a client (it connects only when run_forever is awaited).
@@ -262,6 +323,8 @@ class JetstreamClient:
         :param cursor_name: name of the saved cursor for the events stream.
         :param connect: opens a WebSocket (injected for tests).
         :param sleep: waits between reconnects (injected for tests).
+        :param max_processing_attempts: how often one message may fail to
+            process before it is skipped (see ProcessingFailures).
         """
         self.url = url
         self.processor = processor
@@ -270,6 +333,10 @@ class JetstreamClient:
         self.connect = connect
         self.sleep = sleep
         self.listener_changes = listener_changes or ListenerChangeSignal()
+        self.max_processing_attempts = max_processing_attempts
+        # One failure count per stream (keyed by cursor name): the events
+        # and posts streams fail and retry independently.
+        self.processing_failures: dict[str, ProcessingFailures] = {}
 
     def build_url(
         self, collections: list[str], dids: list[str], cursor: int | None
@@ -338,8 +405,14 @@ class JetstreamClient:
         :param collections: record types (NSIDs) to receive.
         :param dids: accounts to receive changes from (empty means all).
         :returns: the number of messages received.
+        :raises Exception: whatever processing a message raised, unless that
+            message has now failed max_processing_attempts times (the cursor
+            is saved only up to the message before it).
         """
         saver = CursorSaver(self.store, name)
+        failures = self.processing_failures.setdefault(
+            name, ProcessingFailures(self.max_processing_attempts)
+        )
         cursor = resume_cursor(self.store.get_cursor(name))
         url = self.build_url(collections, dids, cursor)
         count = 0
@@ -348,28 +421,45 @@ class JetstreamClient:
                 logger.info("jetstream %s connected", name)
                 async for raw_frame in websocket:
                     count += 1
-                    await self._process(raw_frame, saver)
+                    await self._process(raw_frame, saver, failures)
         finally:
             saver.flush()
         return count
 
     async def _process(
-        self, raw_frame: str | bytes, saver: CursorSaver
+        self,
+        raw_frame: str | bytes,
+        saver: CursorSaver,
+        failures: ProcessingFailures,
     ) -> None:
         """
-        Handle one frame; a failure is logged, not fatal.
+        Handle one frame. A processing failure is re-raised (dropping the
+        connection before the cursor passes the message) until the same
+        message has failed too often; then it is logged and skipped.
 
         :param raw_frame: the frame as received.
         :param saver: notes the message's time_us once it is processed.
+        :param failures: this stream's count of repeated failures.
+        :raises Exception: what the processor raised, while retrying.
         """
         message = parse_message(raw_frame)
         if message is None:
             return
+        time_us = message.get("time_us")
         try:
             await self.processor.handle(message)
         except Exception:
-            logger.exception("failed to process jetstream message")
-        saver.seen(message.get("time_us"))
+            if failures.should_retry(time_us):
+                logger.exception("failed to process jetstream message")
+                raise
+            logger.exception(
+                "skipping jetstream message %s after %d failed attempts",
+                time_us,
+                failures.max_attempts,
+            )
+        else:
+            failures.succeeded(time_us)
+        saver.seen(time_us)
 
     async def _run_posts(self) -> None:
         """

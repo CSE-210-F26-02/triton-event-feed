@@ -186,17 +186,34 @@ describe("detailView.renderActions", () => {
   });
 
   it("shows Edit / Delete only to the host", () => {
-    expect(labels(renderActions(sampleEvent()))).not.toContain("Edit");
+    const visitorActions = labels(renderActions(sampleEvent()));
+    expect(visitorActions).not.toContain("Edit");
+    expect(visitorActions).not.toContain("Delete");
     const onEdit = vi.fn();
-    const onDelete = vi.fn();
-    const buttons = renderActions(sampleEvent(), {
-      canEdit: true,
-      onEdit,
-      onDelete,
-    });
+    const buttons = renderActions(sampleEvent(), { canEdit: true, onEdit });
     buttons.find((button) => button.dataset.action === "edit").click();
-    buttons.find((button) => button.dataset.action === "delete").click();
     expect(onEdit).toHaveBeenCalledWith(sampleEvent());
+  });
+
+  it("asks in the page before deleting, and Cancel deletes nothing", () => {
+    const onDelete = vi.fn();
+    const root = document.createElement("div");
+    root.append(...renderActions(sampleEvent(), { canEdit: true, onDelete }));
+    const deleteButton = root.querySelector("[data-action=delete]");
+    const panel = root.querySelector(".delete-confirm");
+    expect(panel.hidden).toBe(true);
+
+    deleteButton.click();
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(panel.hidden).toBe(false);
+    expect(panel.getAttribute("role")).toBe("alertdialog");
+    expect(panel.textContent).toContain(`Delete “${sampleEvent().name}”?`);
+    root.querySelector("[data-action=cancel-delete]").click();
+    expect(panel.hidden).toBe(true);
+    expect(onDelete).not.toHaveBeenCalled();
+
+    deleteButton.click();
+    root.querySelector("[data-action=confirm-delete]").click();
     expect(onDelete).toHaveBeenCalledWith(sampleEvent());
   });
 });

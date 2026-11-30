@@ -82,6 +82,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 | Student discovers and filters events (desktop + mobile) | `e2e/tests/discover.spec.js` |
 | Last-minute Larry: moves location, attendees notified live | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
+| Event indexing create/update/delete lifecycle (simulated PDS commits) | `e2e/tests/indexer.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
@@ -110,4 +111,5 @@ cd e2e && npm ci && npm run install-browsers && npm test
 - [Architecture + infrastructure diagram](docs/projects/triton-event-feed/ARCHITECTURE.md)
 - [How the work was split](docs/projects/triton-event-feed/TEAM.md)
 - [Design decisions to debate](docs/projects/triton-event-feed/DECISIONS.md)
+- [AppView storage and Jetstream ingestion ADR](docs/projects/triton-event-feed/ADR/AppView-Storage-And-Ingestion.md)
 - [API and record contracts](docs/projects/triton-event-feed/CONTRACTS.md) · [Lexicons](lexicons/)

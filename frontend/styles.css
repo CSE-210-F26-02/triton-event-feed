@@ -962,6 +962,18 @@ textarea {
 .form-status:empty {
   display: none;
 }
+/* In-page "Delete this event?" panel (src/views/deleteConfirmation.js). In the
+   detail view's wrapping action row it takes a line of its own. */
+.delete-confirm {
+  flex-basis: 100%;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+}
+.delete-confirm p {
+  margin: 0;
+}
 
 /* Toasts */
 .toasts {

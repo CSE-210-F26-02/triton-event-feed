@@ -24,6 +24,10 @@ import {
   toDisplayEvent,
 } from "../lexicon/eventView.js";
 import { createLazyLoader, runInBackground } from "../util.js";
+import {
+  buildDeleteConfirmation,
+  wireDeleteConfirmation,
+} from "./deleteConfirmation.js";
 import { createPinMap } from "./mapView.js";
 import { renderStatusBadges } from "./statusBadges.js";
 import {
@@ -378,37 +382,44 @@ const renderStretchActions = () => [
   ),
 ];
 
+/** Id of the delete confirmation's question (labels its alertdialog). */
+const DETAIL_DELETE_TITLE_ID = "detail-delete-title";
+
 /**
- * Host-only Edit / Delete slot (#9). Edit opens the existing compose modal in edit mode.
- * @param {object} event
- * @param {ActionOpts} options
- * @returns {HTMLElement[]}
+ * Host-only Edit / Delete slot (#9). Edit opens the existing compose modal in edit mode;
+ * Delete first shows an in-page confirmation, and only "Confirm delete" calls onDelete.
+ * @param {object} event - the event shown
+ * @param {ActionOpts} options - edit rights and the Edit / Delete callbacks
+ * @returns {HTMLElement[]} - Edit, Delete and the (hidden) confirmation, or none
  */
-const renderHostActions = (event, options) =>
-  options.canEdit
-    ? [
-        createElementTree(
-          "button",
-          {
-            type: "button",
-            class: "btn",
-            dataset: { action: "edit" },
-            onclick: () => options.onEdit?.(event),
-          },
-          "Edit",
-        ),
-        createElementTree(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--danger",
-            dataset: { action: "delete" },
-            onclick: () => options.onDelete?.(event),
-          },
-          "Delete",
-        ),
-      ]
-    : [];
+function renderHostActions(event, options) {
+  if (!options.canEdit) return [];
+  const editButton = createElementTree(
+    "button",
+    {
+      type: "button",
+      class: "btn",
+      dataset: { action: "edit" },
+      onclick: () => options.onEdit?.(event),
+    },
+    "Edit",
+  );
+  const deleteButton = createElementTree(
+    "button",
+    { type: "button", class: "btn btn--danger", dataset: { action: "delete" } },
+    "Delete",
+  );
+  const confirmation = buildDeleteConfirmation({
+    eventName: event.name,
+    titleId: DETAIL_DELETE_TITLE_ID,
+  });
+  wireDeleteConfirmation({
+    deleteButton,
+    panel: confirmation,
+    onConfirm: () => options.onDelete?.(event),
+  });
+  return [editButton, deleteButton, confirmation];
+}
 
 /**
  * All action buttons for an event, in slot order.

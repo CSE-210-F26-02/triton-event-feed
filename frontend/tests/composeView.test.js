@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NOT_EVENT_AUTHOR_MESSAGES } from "../src/eventOwnership.js";
 import { saveErrorMessage } from "../src/eventPublisher.js";
 import { validateEventRecord } from "../src/eventRecordValidation.js";
 import { validateEvent } from "../src/lexicon/validateEvent.js";
@@ -45,6 +46,19 @@ const valid = {
   tags: "#Study, quiet, study",
   hashtag: "",
 };
+
+/** The account that wrote sampleEvent() (its authorDid and the DID in its URI). */
+const AUTHOR_DID = "did:plc:abc";
+
+/**
+ * Submit the open compose form as a click on its submit button would.
+ * @param {{element: HTMLDialogElement}} view - the compose view
+ * @returns {void}
+ */
+const submitOpenForm = (view) =>
+  view.element
+    .querySelector("form")
+    .dispatchEvent(new Event("submit", { cancelable: true }));
 
 /** A group link, as an edited event already has one. */
 const GROUP = Object.freeze({
@@ -467,6 +481,7 @@ describe("compose submit", () => {
 
   it("edits with putRecord rkey and preserves createdAt", async () => {
     const writer = {
+      did: AUTHOR_DID,
       updateEvent: vi.fn(async () => ({ uri: "u" })),
       createListener: vi.fn(),
     };
@@ -482,6 +497,28 @@ describe("compose submit", () => {
     expect(record.createdAt).toBe("2026-11-01T00:00:00.000Z");
     expect(record.group).toEqual(event.group); // the group link survives the edit
     expect(writer.createListener).not.toHaveBeenCalled();
+  });
+
+  it("does not edit an event after the logged-in account changed", async () => {
+    const writer = { did: "did:plc:someone-else", updateEvent: vi.fn() };
+    const view = createComposeView({ getWriter: () => writer });
+    view.open(sampleEvent());
+    submitOpenForm(view);
+    await flush();
+    expect(writer.updateEvent).not.toHaveBeenCalled();
+    const status = view.element.querySelector(".form-status");
+    expect(status.textContent).toBe(NOT_EVENT_AUTHOR_MESSAGES.edit);
+    expect(status.getAttribute("role")).toBe("alert");
+    expect(view.element.querySelector("[data-action=retry]")).toBeNull();
+  });
+
+  it("does not edit when the event's author differs from its URI", async () => {
+    const writer = { did: AUTHOR_DID, updateEvent: vi.fn() };
+    const view = createComposeView({ getWriter: () => writer });
+    view.open(sampleEvent({ authorDid: "did:plc:someone-else" }));
+    submitOpenForm(view);
+    await flush();
+    expect(writer.updateEvent).not.toHaveBeenCalled();
   });
 
   it("does not submit invalid forms", async () => {
@@ -600,16 +637,75 @@ describe("compose submit", () => {
     );
   });
 
-  it("deletes after confirmation", async () => {
-    const writer = { deleteEvent: vi.fn(async () => ({})) };
+  it("confirms deletion in the page and allows cancelling", async () => {
+    const writer = { did: AUTHOR_DID, deleteEvent: vi.fn(async () => ({})) };
     const onDeleted = vi.fn();
+    const confirmImpl = vi.fn();
     const view = createComposeView({
       getWriter: () => writer,
       onDeleted,
-      confirmImpl: () => true,
+      confirmImpl,
     });
+    view.open(sampleEvent());
+    const form = view.element.querySelector("form");
+    const deleteButton = form.querySelector("[data-action=delete]");
+    const panel = form.querySelector(".delete-confirm");
+    expect(panel.hidden).toBe(true);
+
+    deleteButton.click();
+    expect(panel.hidden).toBe(false);
+    expect(panel.textContent).toContain("This cannot be undone.");
+    form.querySelector("[data-action=cancel-delete]").click();
+    expect(panel.hidden).toBe(true);
+    expect(writer.deleteEvent).not.toHaveBeenCalled();
+
+    deleteButton.click();
+    form.querySelector("[data-action=confirm-delete]").click();
+    await flush();
+    expect(writer.deleteEvent).toHaveBeenCalledWith("3kabc");
+    expect(onDeleted).toHaveBeenCalledWith(sampleEvent().uri);
+    expect(confirmImpl).not.toHaveBeenCalled(); // no browser confirm() box
+  });
+
+  it("remove() deletes the author's event (the detail view confirms first)", async () => {
+    const writer = { did: AUTHOR_DID, deleteEvent: vi.fn(async () => ({})) };
+    const onDeleted = vi.fn();
+    const view = createComposeView({ getWriter: () => writer, onDeleted });
     await view.remove(sampleEvent());
     expect(writer.deleteEvent).toHaveBeenCalledWith("3kabc");
     expect(onDeleted).toHaveBeenCalledWith(sampleEvent().uri);
+  });
+
+  it("remove() refuses someone else's event with a toast", async () => {
+    const writer = { did: "did:plc:someone-else", deleteEvent: vi.fn() };
+    const toast = vi.fn();
+    const view = createComposeView({ getWriter: () => writer, toast });
+    await view.remove(sampleEvent());
+    expect(writer.deleteEvent).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(NOT_EVENT_AUTHOR_MESSAGES.delete, {
+      kind: "error",
+    });
+  });
+
+  it("remove() does nothing while logged out", async () => {
+    const toast = vi.fn();
+    const view = createComposeView({ getWriter: () => null, toast });
+    await view.remove(sampleEvent());
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("toasts a failed delete", async () => {
+    const writer = {
+      did: AUTHOR_DID,
+      deleteEvent: vi.fn(async () => {
+        throw new Error("PDS unavailable");
+      }),
+    };
+    const toast = vi.fn();
+    const view = createComposeView({ getWriter: () => writer, toast });
+    await view.remove(sampleEvent());
+    expect(toast).toHaveBeenCalledWith("Could not delete: PDS unavailable", {
+      kind: "error",
+    });
   });
 });

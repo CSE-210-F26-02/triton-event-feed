@@ -63,6 +63,18 @@ def test_get_event_roundtrip(store, make_event):
     assert store.get_event("at://nope") is None
 
 
+def test_location_without_a_name_round_trips(store, make_event, now):
+    event = make_event(group="ACM")
+    nameless_location = Location(lat="32.88", lng="-117.24")
+    record = event.record.model_copy(update={"location": nameless_location})
+    store.upsert_event(event.model_copy(update={"record": record}))
+    saved = store.get_event(event.uri)
+    assert saved is not None
+    assert saved.record.location.name is None
+    assert saved.record.group == group_ref("ACM")
+    assert store.list_groups(now)[0].value == group_ref("ACM").uri
+
+
 def test_delete_event(store, make_event):
     event = make_event(tags=["food"])
     store.upsert_event(event)
@@ -330,6 +342,49 @@ def test_cursors(store):
     store.set_cursor("jetstream", 5)
     store.set_cursor("jetstream", 7)
     assert store.get_cursor("jetstream") == 7
+
+
+def propagation_rows(store):
+    """
+    Every saved propagation sample, in insertion order.
+
+    :param store: the SQLite store under test.
+    :returns: (event_uri, cid, duration_ms) tuples.
+    """
+    rows = store._fetch_all(
+        "SELECT event_uri, cid, duration_ms FROM propagation_metrics"
+        " ORDER BY rowid"
+    )
+    return [tuple(row) for row in rows]
+
+
+def test_propagation_metrics_are_idempotent(store, now):
+    event_uri = "at://did:plc:a/app.communitymap.event/1"
+    store.record_propagation(event_uri, "bafy1", 1250, now)
+    store.record_propagation(event_uri, "bafy1", 9999, now)  # a replay
+    store.record_propagation(event_uri, "bafy2", 40, now)  # a new version
+    assert propagation_rows(store) == [
+        (event_uri, "bafy1", 1250),
+        (event_uri, "bafy2", 40),
+    ]
+
+
+def test_propagation_metrics_handle_missing_cid_and_negative_time(store, now):
+    event_uri = "at://did:plc:a/app.communitymap.event/1"
+    store.record_propagation(event_uri, None, -500, now)
+    store.record_propagation(event_uri, None, 700, now)
+    assert propagation_rows(store) == [(event_uri, "", 0)]
+
+
+def test_propagation_table_added_to_an_existing_database(tmp_path, now):
+    database_path = str(tmp_path / "db.sqlite")
+    first_store = SqliteStore(database_path)
+    first_store._connection.execute("DROP TABLE propagation_metrics")
+    first_store.close()
+    reopened_store = SqliteStore(database_path)
+    reopened_store.record_propagation("at://x", "bafy", 1, now)
+    assert propagation_rows(reopened_store) == [("at://x", "bafy", 1)]
+    reopened_store.close()
 
 
 def test_file_store_persists(tmp_path, make_event):

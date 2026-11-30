@@ -5,11 +5,18 @@
  * optional "listener" record ("show my Bluesky posts with this hashtag on my event").
  * Saving them is two writes, and the second can fail after the first succeeded; the
  * WriteState remembers what is already saved, so a retry never creates a duplicate.
- * The compose form (views/composeView.js) only collects and checks the input.
+ * The compose form (views/composeView.js) only collects and checks the input. Editing
+ * or deleting an existing event is refused unless the writer is its author
+ * (eventOwnership.js), whatever the caller already checked.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module eventPublisher
  */
 import { parseAtUri } from "./atUri.js";
+import {
+  NOT_EVENT_AUTHOR_MESSAGES,
+  NotEventAuthorError,
+  assertEventAuthor,
+} from "./eventOwnership.js";
 import { NOT_LOGGED_IN_MESSAGE } from "./repoRecords.js";
 
 /**
@@ -54,6 +61,7 @@ export const createWriteState = () => ({
  * @returns {string} - the reason, phrased for the user
  */
 export function saveErrorMessage(error) {
+  if (error instanceof NotEventAuthorError) return error.message;
   if (
     error?.message === NOT_LOGGED_IN_MESSAGE ||
     SESSION_ERROR_NAMES.has(error?.error)
@@ -87,6 +95,8 @@ function recordKeyOf(event) {
  *   form has saved so far (updated in place)
  * @returns {Promise<{uri: string, cid?: string, record: object, isNew: boolean}>} -
  *   the saved event's address and fingerprint, its record, and whether it is new
+ * @throws {import('./eventOwnership.js').NotEventAuthorError} when editing an event
+ *   the writer did not author
  */
 export async function publishEvent({
   writer,
@@ -95,6 +105,7 @@ export async function publishEvent({
   hashtag,
   writeState,
 }) {
+  if (event) assertEventAuthor(writer, event, NOT_EVENT_AUTHOR_MESSAGES.edit);
   writeState.savedEvent ??= event
     ? await writer.updateEvent(recordKeyOf(event), record)
     : await writer.createEvent(record);
@@ -110,7 +121,10 @@ export async function publishEvent({
  * @param {{deleteEvent(recordKey: string): Promise<object>}} writer - the account writer
  * @param {{uri: string}} event - the event to delete
  * @returns {Promise<void>} - resolves once the record is deleted
+ * @throws {import('./eventOwnership.js').NotEventAuthorError} when the writer did not
+ *   author the event
  */
 export async function unpublishEvent(writer, event) {
+  assertEventAuthor(writer, event, NOT_EVENT_AUTHOR_MESSAGES.delete);
   await writer.deleteEvent(recordKeyOf(event));
 }

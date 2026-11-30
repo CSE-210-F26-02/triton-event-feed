@@ -31,6 +31,11 @@ import { EVENT_LIMITS, countGraphemes } from "../lexicon/eventSchema.js";
 import { LISTENER_LIMITS } from "../lexicon/listenerSchema.js";
 import { buildEventRecord, validateHashtag } from "../records.js";
 import { runInBackground } from "../util.js";
+import { NOT_EVENT_AUTHOR_MESSAGES, isEventAuthor } from "../eventOwnership.js";
+import {
+  buildDeleteConfirmation,
+  wireDeleteConfirmation,
+} from "./deleteConfirmation.js";
 import { guardUnsavedChanges } from "./unsavedChangesGuard.js";
 
 // Re-exported so existing callers and tests can keep importing them from the form.
@@ -59,6 +64,9 @@ const TIME_FIELDS = Object.freeze(["startsAt", "endsAt"]);
  * only stops typing well past the limit; validateHashtag reports the exact byte limit.
  */
 const HASHTAG_INPUT_MAX_LENGTH = LISTENER_LIMITS.hashtagMaxBytes;
+
+/** Id of the delete confirmation's question (labels its alertdialog). */
+const COMPOSE_DELETE_TITLE_ID = "compose-delete-title";
 
 /** Form-only rule: the lexicon makes the place name optional, the form asks for it. */
 const LOCATION_NAME_REQUIRED = "Location name is required.";
@@ -469,6 +477,11 @@ function buildFormFooter(event) {
         ),
       button({ class: "btn", dataset: { action: "cancel" } }, "Cancel"),
     ),
+    event &&
+      buildDeleteConfirmation({
+        eventName: event.name,
+        titleId: COMPOSE_DELETE_TITLE_ID,
+      }),
   ];
 }
 
@@ -650,7 +663,7 @@ function wireLiveValidation(form, liveValidation) {
  *   toast?: (message: string, o?: object) => void, confirmImpl?: (message: string) => boolean}} deps
  *   `onSaved` gets the written record's address (uri) and fingerprint (cid), the record
  *   itself and whether it is a new event, so the app can show it before it is indexed.
- *   `confirmImpl` asks before deleting an event or discarding unsaved changes.
+ *   `confirmImpl` asks before discarding unsaved changes (deleting asks in the page).
  * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>, element: HTMLDialogElement}}
  */
 export function createComposeView({
@@ -727,7 +740,12 @@ export function createComposeView({
     form.querySelector("[data-action=locate]").onclick = () =>
       locate(form, status).then(liveValidation.refresh);
     const deleteButton = form.querySelector("[data-action=delete]");
-    if (deleteButton) deleteButton.onclick = () => remove(event);
+    if (deleteButton)
+      wireDeleteConfirmation({
+        deleteButton,
+        panel: form.querySelector(".delete-confirm"),
+        onConfirm: () => runInBackground(remove(event), "Deleting the event"),
+      });
   }
 
   /**
@@ -767,6 +785,9 @@ export function createComposeView({
     if (Object.keys(errors).length) return;
     const writer = getWriter();
     if (!writer) return setStatus(status, COMPOSE_MESSAGES.loginRequired, true);
+    // The logged-in account may have changed since the form was opened.
+    if (event && !isEventAuthor(writer, event))
+      return setStatus(status, NOT_EVENT_AUTHOR_MESSAGES.edit, true);
     const restoreForm = showBusyState(form, status, Boolean(event));
     try {
       const savedEvent = await publishEvent({
@@ -787,13 +808,18 @@ export function createComposeView({
   }
 
   /**
-   * Delete an event from the host's account, after they confirm.
+   * Delete an event from the host's account. Callers ask first: the compose form and
+   * the detail view each show an in-page confirmation (deleteConfirmation.js).
    * @param {object} event - the event to delete
    * @returns {Promise<void>} - resolves once it is deleted (or the delete failed)
    */
   async function remove(event) {
     const writer = getWriter();
-    if (!writer || !confirmImpl(`Delete “${event.name}”?`)) return;
+    if (!writer) return;
+    if (!isEventAuthor(writer, event)) {
+      toast(NOT_EVENT_AUTHOR_MESSAGES.delete, { kind: "error" });
+      return;
+    }
     try {
       await unpublishEvent(writer, event);
       closeDialog(dialog);

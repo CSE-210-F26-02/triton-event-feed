@@ -21,14 +21,19 @@ from ingest.jetstream import (
     CursorSaver,
     JetstreamClient,
     ListenerChangeSignal,
+    ProcessingFailures,
     parse_message,
     resume_cursor,
 )
 from ingest.processor import CommitProcessor
+from store.sqlite import SqliteStore
 from tests.ingest_fakes import FakeNotifier, FakeStore
 
 JETSTREAM_BASE_URL = "wss://js.example/subscribe"
 AUTHOR_DID = "did:plc:alice"
+# A saved cursor, and where the client resumes from it (5s earlier).
+SAVED_CURSOR_US = 20_000_000
+RESUMED_CURSOR_US = 15_000_000
 
 
 class FakeConnect:
@@ -115,13 +120,17 @@ class StopAfter:
 
 
 def make_client(
-    connect: FakeConnect, sleep: StopAfter | None = None
+    connect: FakeConnect,
+    sleep: StopAfter | None = None,
+    max_processing_attempts: int = 5,
 ) -> tuple[JetstreamClient, FakeStore]:
     """
     Build a JetstreamClient wired to fakes.
 
     :param connect: the fake WebSocket connector.
     :param sleep: the fake sleep (default: stop after one sleep).
+    :param max_processing_attempts: failures of one message before the
+        client skips it.
     :returns: (the client, the fake store it reads and writes).
     """
     store = FakeStore()
@@ -138,8 +147,48 @@ def make_client(
         listener_changes,
         connect=connect,
         sleep=sleep or StopAfter(1),
+        max_processing_attempts=max_processing_attempts,
     )
     return client, store
+
+
+def sqlite_client(store: SqliteStore, connect: FakeConnect) -> JetstreamClient:
+    """
+    Build a JetstreamClient over a real SQLite store (as after a restart).
+
+    :param store: the SQLite index the client and processor share.
+    :param connect: the fake WebSocket connector.
+    :returns: the client.
+    """
+    # FakeNotifier only reads a FakeStore; without one it just records.
+    processor = CommitProcessor(store, FakeNotifier())
+    return JetstreamClient(
+        JETSTREAM_BASE_URL, processor, store, connect=connect
+    )
+
+
+def failing_first(attempts_to_fail: int) -> Any:
+    """
+    Build a processor handle() that fails a number of times, then works.
+
+    :param attempts_to_fail: how many calls raise before calls succeed.
+    :returns: the async handle function; its .calls lists every message.
+    """
+    calls: list[dict[str, Any]] = []
+
+    async def flaky_handle(message: dict[str, Any]) -> None:
+        """
+        Stand in for a processor whose database is briefly down.
+
+        :param message: the message it was asked to handle.
+        :raises RuntimeError: for the first attempts_to_fail calls.
+        """
+        calls.append(message)
+        if len(calls) <= attempts_to_fail:
+            raise RuntimeError("db down")
+
+    flaky_handle.calls = calls  # type: ignore[attr-defined]
+    return flaky_handle
 
 
 def event_message(rkey: str, time_us: int) -> str:
@@ -264,22 +313,121 @@ async def test_consume_resumes_from_rewound_cursor() -> None:
     assert query(connect.urls[0])["cursor"] == ["15000000"]
 
 
-async def test_processor_errors_do_not_drop_connection() -> None:
+async def test_processor_errors_do_not_advance_cursor() -> None:
     connect = FakeConnect([[event_message("a", 100), event_message("b", 200)]])
     client, store = make_client(connect)
+    client.processor.handle = failing_first(1)  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="db down"):
+        await client.consume_once("js", [EVENT_NSID], [])
+    assert store.get_cursor("js") is None
 
-    async def failing_handle(message: dict[str, Any]) -> None:
-        """
-        Stand in for a processor whose database is down.
 
-        :param message: the message it was asked to handle.
-        :raises RuntimeError: always.
-        """
-        raise RuntimeError("db down")
+async def test_failed_message_is_replayed_after_reconnect() -> None:
+    first_message = event_message("a", 100)
+    connect = FakeConnect(
+        [[first_message, event_message("b", 200)], [first_message]]
+    )
+    client, store = make_client(connect)
+    handle = failing_first(1)
+    client.processor.handle = handle  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        await client.consume_once("js", [EVENT_NSID], [])
+    assert await client.consume_once("js", [EVENT_NSID], []) == 1
+    assert len(handle.calls) == 2
+    assert store.get_cursor("js") == 100
 
-    client.processor.handle = failing_handle  # type: ignore[method-assign]
+
+async def test_message_that_keeps_failing_is_skipped() -> None:
+    poison = event_message("poison", 100)
+    connect = FakeConnect([[poison], [poison, event_message("b", 200)]])
+    client, store = make_client(connect, max_processing_attempts=2)
+    handle = failing_first(2)
+    client.processor.handle = handle  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        await client.consume_once("js", [EVENT_NSID], [])
     assert await client.consume_once("js", [EVENT_NSID], []) == 2
+    assert len(handle.calls) == 3
     assert store.get_cursor("js") == 200
+
+
+async def test_run_stream_retries_a_failing_message_with_backoff() -> None:
+    message = event_message("a", 100)
+    connect = FakeConnect([[message], [message]])
+    sleep = StopAfter(2)
+    client, store = make_client(connect, sleep)
+    client.processor.handle = failing_first(1)  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await client.run_stream("js", [EVENT_NSID], [])
+    # the failed connection does not reset the backoff; the retry does
+    assert sleep.delays == [1, 1]
+    assert store.get_cursor("js") == 100
+
+
+async def test_restart_replays_events_created_while_disconnected(
+    tmp_path: Any,
+) -> None:
+    database_path = str(tmp_path / "index.sqlite")
+    store = SqliteStore(database_path)
+    before = event_message("before", SAVED_CURSOR_US)
+    await sqlite_client(store, FakeConnect([[before]])).consume_once(
+        "js", [EVENT_NSID], []
+    )
+    store.close()
+
+    restarted_store = SqliteStore(database_path)
+    during = event_message("during", SAVED_CURSOR_US + 1_000_000)
+    reconnect = FakeConnect([[before, during]])
+    await sqlite_client(restarted_store, reconnect).consume_once(
+        "js", [EVENT_NSID], []
+    )
+    assert query(reconnect.urls[0])["cursor"] == [str(RESUMED_CURSOR_US)]
+    for record_key in ("before", "during"):
+        uri = f"at://{AUTHOR_DID}/{EVENT_NSID}/{record_key}"
+        assert restarted_store.get_event(uri) is not None
+    assert restarted_store.get_cursor("js") == SAVED_CURSOR_US + 1_000_000
+    sample_count = restarted_store._fetch_one(
+        "SELECT COUNT(*) AS n FROM propagation_metrics"
+    )
+    assert sample_count is not None and sample_count["n"] == 2
+    restarted_store.close()
+
+
+def test_processing_failures_counts_repeats_of_one_message() -> None:
+    failures = ProcessingFailures(max_attempts=3)
+    assert failures.should_retry(100)
+    assert failures.should_retry(100)
+    assert not failures.should_retry(100)  # third failure: give up
+    assert failures.should_retry(100)  # the count starts over
+
+
+def test_processing_failures_resets_for_another_message() -> None:
+    failures = ProcessingFailures(max_attempts=2)
+    assert failures.should_retry(100)
+    assert failures.should_retry(200)  # a different message: count is 1
+    assert not failures.should_retry(200)
+
+
+def test_processing_failures_forgets_a_message_that_succeeds() -> None:
+    failures = ProcessingFailures(max_attempts=2)
+    assert failures.should_retry(100)
+    failures.succeeded(999)  # another message: no effect
+    assert failures.failure_count == 1
+    failures.succeeded(100)
+    assert failures.should_retry(100)  # back to a first failure
+
+
+def test_processing_failures_tracks_messages_without_time_us() -> None:
+    failures = ProcessingFailures(max_attempts=2)
+    assert failures.should_retry(None)
+    assert not failures.should_retry(None)
+
+
+@pytest.mark.parametrize("max_attempts", [0, -1])
+def test_processing_failures_rejects_invalid_max_attempts(
+    max_attempts: int,
+) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        ProcessingFailures(max_attempts=max_attempts)
 
 
 async def test_run_stream_reconnects_with_backoff() -> None:

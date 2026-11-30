@@ -23,6 +23,9 @@ injected, so tests can drive it with plain dictionaries. The pieces it builds
 on live in their own modules: ingest/commit.py (parsing a commit),
 ingest/indexing.py (saving an event and announcing its changes) and
 ingest/hashtags.py (reading a post's hashtags).
+
+Each newly indexed event also leaves a propagation sample (createdAt to
+indexing time) in the store: the propagation-time metric of PRD 3.1.2.
 """
 
 from __future__ import annotations
@@ -58,8 +61,24 @@ from utils.clock import utcnow
 logger = logging.getLogger(__name__)
 
 _MAX_LOGGED_ERRORS = 3
+MILLISECONDS_PER_SECOND = 1000
 
 ListenersChanged = Callable[[list[str]], None | Awaitable[None]]
+
+
+def propagation_milliseconds(
+    created_at: datetime, indexed_at: datetime
+) -> int:
+    """
+    Time an event took from its creation to our index, in milliseconds.
+
+    :param created_at: the record's createdAt, as written by the host's app.
+    :param indexed_at: when we indexed it.
+    :returns: the whole milliseconds between the two, or 0 when createdAt is
+        later than indexed_at (the publisher's clock is ahead of ours).
+    """
+    elapsed_seconds = (indexed_at - created_at).total_seconds()
+    return max(int(elapsed_seconds * MILLISECONDS_PER_SECOND), 0)
 
 
 class HandleLookup(Protocol):
@@ -167,7 +186,28 @@ class CommitProcessor:
             indexed_at=now,
             updated_at=now,
         )
-        await index_event(self.store, self.notifier, event, existing)
+        result = await index_event(self.store, self.notifier, event, existing)
+        if result == "created":
+            self._record_propagation(event)
+
+    def _record_propagation(self, event: IndexedEvent) -> None:
+        """
+        Save how long a newly indexed event took to reach the index.
+
+        Measured from the record's own createdAt (set by the host's app) to
+        the moment we indexed it, so it includes the publisher's clock skew.
+
+        :param event: the event that was just indexed for the first time.
+        """
+        duration_milliseconds = propagation_milliseconds(
+            event.record.created_at, event.indexed_at
+        )
+        self.store.record_propagation(
+            event.uri, event.cid, duration_milliseconds, event.indexed_at
+        )
+        logger.info(
+            "indexed event %s after %dms", event.uri, duration_milliseconds
+        )
 
     async def _author_handle(
         self, did: str, existing: IndexedEvent | None

@@ -12,6 +12,7 @@ The interface is split by role, so a consumer can ask for only what it uses
   * SubscriptionIndex: who follows which event.
   * NotificationLog: saved notifications.
   * CursorStore: how far through a live feed we have read.
+  * PropagationMetrics: how long events took to reach the index.
 
 EventStore combines them all; SqliteStore implements it, and main.py hands
 that one object to every consumer.
@@ -321,6 +322,37 @@ class CursorStore(Protocol):
         pass
 
 
+class PropagationMetrics(Protocol):
+    """
+    Propagation samples: how long an event took to travel from its host's
+    account to our index (PRD 3.1.2: "average time for a new post to
+    propagate").
+    """
+
+    @abstractmethod
+    def record_propagation(
+        self,
+        event_uri: str,
+        event_cid: str | None,
+        propagation_milliseconds: int,
+        indexed_at: datetime,
+    ) -> None:
+        """
+        Save one propagation sample, once per event version.
+
+        Saving the same (event_uri, event_cid) again keeps the first sample,
+        so a Jetstream replay of the same commit does not add a duplicate.
+
+        :param event_uri: the event's AT URI.
+        :param event_cid: the record version's fingerprint (CID), or None
+            when the commit did not carry one.
+        :param propagation_milliseconds: time from the record's createdAt to
+            indexing, never negative.
+        :param indexed_at: when the event was indexed.
+        """
+        pass
+
+
 class SubscriberNotificationStore(
     SubscriptionIndex, NotificationLog, Protocol
 ):
@@ -343,6 +375,7 @@ class EventStore(
     SubscriptionIndex,
     NotificationLog,
     CursorStore,
+    PropagationMetrics,
     Protocol,
 ):
     """

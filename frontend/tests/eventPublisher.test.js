@@ -6,9 +6,16 @@ import {
   saveErrorMessage,
   unpublishEvent,
 } from "../src/eventPublisher.js";
+import {
+  NOT_EVENT_AUTHOR_MESSAGES,
+  NotEventAuthorError,
+} from "../src/eventOwnership.js";
 import { NOT_LOGGED_IN_MESSAGE } from "../src/repoRecords.js";
 
-const EVENT_URI = "at://did:plc:host/app.communitymap.event/3kabc";
+const HOST_DID = "did:plc:host";
+const EVENT_URI = `at://${HOST_DID}/app.communitymap.event/3kabc`;
+/** The host's own event, as the API returns it. */
+const HOST_EVENT = Object.freeze({ uri: EVENT_URI, authorDid: HOST_DID });
 const RECORD = { name: "Taco Night" };
 
 /**
@@ -16,6 +23,7 @@ const RECORD = { name: "Taco Night" };
  * @returns {object} - the fake writer
  */
 const fakeWriter = () => ({
+  did: HOST_DID,
   createEvent: vi.fn(async () => ({ uri: EVENT_URI, cid: "bafy-new" })),
   updateEvent: vi.fn(async () => ({ uri: EVENT_URI, cid: "bafy-edit" })),
   createListener: vi.fn(async () => ({ uri: "at://listener", cid: "c" })),
@@ -45,7 +53,7 @@ describe("publishEvent", () => {
     const writer = fakeWriter();
     const saved = await publishEvent({
       writer,
-      event: { uri: EVENT_URI },
+      event: HOST_EVENT,
       record: RECORD,
       hashtag: "  ",
       writeState: createWriteState(),
@@ -74,24 +82,56 @@ describe("publishEvent", () => {
     await expect(
       publishEvent({
         writer: fakeWriter(),
-        event: { uri: "not-an-at-uri" },
+        event: { uri: "not-an-at-uri", authorDid: HOST_DID },
         record: RECORD,
         hashtag: "",
         writeState: createWriteState(),
       }),
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(NotEventAuthorError);
+  });
+
+  it("refuses to edit someone else's event, without writing", async () => {
+    const writer = fakeWriter();
+    const otherHostsEvent = {
+      uri: "at://did:plc:other/app.communitymap.event/3kabc",
+      authorDid: "did:plc:other",
+    };
+    await expect(
+      publishEvent({
+        writer,
+        event: otherHostsEvent,
+        record: RECORD,
+        hashtag: "",
+        writeState: createWriteState(),
+      }),
+    ).rejects.toThrow(NOT_EVENT_AUTHOR_MESSAGES.edit);
+    expect(writer.updateEvent).not.toHaveBeenCalled();
   });
 });
 
 describe("unpublishEvent", () => {
   it("deletes the record by its key", async () => {
     const writer = fakeWriter();
-    await unpublishEvent(writer, { uri: EVENT_URI });
+    await unpublishEvent(writer, HOST_EVENT);
     expect(writer.deleteEvent).toHaveBeenCalledWith("3kabc");
   });
 
   it("refuses an event without a valid address", async () => {
-    await expect(unpublishEvent(fakeWriter(), {})).rejects.toThrow(TypeError);
+    await expect(unpublishEvent(fakeWriter(), {})).rejects.toThrow(
+      NotEventAuthorError,
+    );
+  });
+
+  it("refuses to delete an event whose URI names another account", async () => {
+    const writer = fakeWriter();
+    const spoofedEvent = {
+      uri: "at://did:plc:other/app.communitymap.event/3kabc",
+      authorDid: HOST_DID,
+    };
+    await expect(unpublishEvent(writer, spoofedEvent)).rejects.toThrow(
+      NOT_EVENT_AUTHOR_MESSAGES.delete,
+    );
+    expect(writer.deleteEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -102,6 +142,12 @@ describe("saveErrorMessage", () => {
     );
     expect(saveErrorMessage({ error: "AuthenticationRequired" })).toBe(
       SAVE_ERROR_MESSAGES.sessionExpired,
+    );
+  });
+
+  it("shows the authorship message as is", () => {
+    expect(saveErrorMessage(new NotEventAuthorError())).toBe(
+      NOT_EVENT_AUTHOR_MESSAGES.edit,
     );
   });
 

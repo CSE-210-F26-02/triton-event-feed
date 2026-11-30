@@ -34,7 +34,8 @@ class FakeStore:
 
     def __init__(self) -> None:
         """
-        Start with no events, listeners, subscriptions or cursors.
+        Start with no events, listeners, subscriptions, cursors or
+        propagation samples.
         """
         self.events: dict[str, IndexedEvent] = {}
         self.updates: list[EventUpdate] = []
@@ -43,6 +44,10 @@ class FakeStore:
         # subscription record URI -> (subscriber DID, event URI)
         self.subscriptions: dict[str, tuple[str, str]] = {}
         self.notifications: list[Notification] = []
+        # (event URI, CID) -> (propagation milliseconds, indexed at)
+        self.propagation_metrics: dict[
+            tuple[str, str], tuple[int, datetime]
+        ] = {}
 
     # events
     def upsert_event(self, event: IndexedEvent) -> UpsertResult:
@@ -306,6 +311,27 @@ class FakeStore:
         :param value: the position, e.g. a Jetstream time_us.
         """
         self.cursors[name] = value
+
+    # propagation metrics
+    def record_propagation(
+        self,
+        event_uri: str,
+        event_cid: str | None,
+        propagation_milliseconds: int,
+        indexed_at: datetime,
+    ) -> None:
+        """
+        Save one propagation sample; the first one per version is kept.
+
+        :param event_uri: the event's AT URI.
+        :param event_cid: the record version's fingerprint, or None.
+        :param propagation_milliseconds: time from createdAt to indexing.
+        :param indexed_at: when the event was indexed.
+        """
+        self.propagation_metrics.setdefault(
+            (event_uri, event_cid or ""),
+            (propagation_milliseconds, indexed_at),
+        )
 
 
 def _same_content(

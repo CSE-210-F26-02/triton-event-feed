@@ -9,10 +9,8 @@
  * @module writers
  */
 
+import { isEventAuthor } from "./eventOwnership.js";
 import { recordWriterFor } from "./repoRecords.js";
-
-/** `source` of events imported from iCal feeds: nobody can edit those in the app. */
-const ICAL_EVENT_SOURCE = "ical";
 
 /**
  * @typedef {object} Writer
@@ -41,17 +39,12 @@ export function createWriters({ getAccount }) {
     accountWriter,
     /**
      * Whether the current writer may edit or delete an event: only its own author
-     * can, and never for imported iCal events.
+     * can, and never for imported iCal events (see eventOwnership.js).
      * @param {object} event - an EventView
      * @returns {boolean} - true when the edit and delete buttons should show
      */
     canEdit(event) {
-      const writer = current();
-      return (
-        Boolean(writer) &&
-        event?.authorDid === writer.did &&
-        event?.source !== ICAL_EVENT_SOURCE
-      );
+      return isEventAuthor(current(), event);
     },
     enableDemoMode(writer) {
       devWriter = writer ?? null;
