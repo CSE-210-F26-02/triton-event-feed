@@ -3,213 +3,126 @@
  * + IntersectionObserver infinite scroll, and empty / loading / offline states.
  * @module views/listView
  */
-import { createElementTree } from "../dom.js";
+import { h } from "../dom.js";
+import { groupByDay, isUpdated } from "../filters.js";
 import {
-  SORT_ORDERS,
-  groupByDay,
-  isEnded,
-  isUpdated,
-  normalizeSortOrder,
-} from "../filters.js";
-import { describeGroup } from "../lexicon/eventView.js";
-import { renderStatusBadges } from "./statusBadges.js";
-import { renderSubscribeButton } from "./subscribeButton.js";
-import {
-  displayStatus,
   formatDistance,
   formatTimeWindow,
   osmUrl,
+  statusBadges,
 } from "../format.js";
-
-/** Heading (and its element id) of the single section used by the "newest" order. */
-export const NEWEST_SECTION_TITLE = "Newest";
-const NEWEST_SECTION_ID = "sort-newest";
-
-/** Shown when there are no events to list. */
-export const EMPTY_LIST_MESSAGE =
-  "No events match your filters. Try clearing a tag or search.";
 
 /**
  * @typedef {{onOpen?: (uri: string) => void, onTagClick?: (tag: string) => void,
- *   onToggleSubscribe?: (event: object) => void, activeTags?: string[],
- *   subscribed?: Set<string>, locale?: string, timeZone?: string, now?: Date,
- *   idPrefix?: string}} CardOpts
- * `idPrefix` keeps element ids unique when the same event is shown in two places at once
- * (e.g. the feed and My subscriptions); it defaults to CARD_ID_PREFIX.
+ *   onToggleSubscribe?: (uri: string) => void, activeTags?: string[],
+ *   subscribed?: Set<string>, locale?: string, timeZone?: string}} CardOpts
  */
-
-/** Default prefix of card title ids. */
-export const CARD_ID_PREFIX = "ev";
-
-/**
- * Group line on a card. Lexicon strongRef groups keep their record URI on the element
- * (data-group-uri) so #17 can replace the placeholder label with the group's name.
- * @param {import('../lexicon/eventView.js').DisplayGroup} group
- * @returns {HTMLElement}
- */
-const renderCardGroup = (group) =>
-  createElementTree(
-    "p",
-    {
-      class: "card__group",
-      dataset: group.uri ? { groupUri: group.uri } : null,
-    },
-    group.label,
-  );
 
 /**
  * Render one event card.
- * @param {object} event EventView
- * @param {CardOpts} [options]
+ * @param {object} ev EventView
+ * @param {CardOpts} [opts]
  * @returns {HTMLElement}
  */
-export function renderCard(event, options = {}) {
+export function renderCard(ev, opts = {}) {
   const {
     onOpen,
     onTagClick,
     onToggleSubscribe,
     activeTags = [],
     subscribed = new Set(),
-    idPrefix = CARD_ID_PREFIX,
-  } = options;
-  const titleId = `${idPrefix}-${hashId(event.uri)}`;
-  const ended = isEnded(event, options.now);
-  const href = osmUrl(event);
-  const isSubscribed = subscribed.has(event.uri);
-  const distance = formatDistance(event.distanceKm);
-  const group = describeGroup(event.group); // lexicon strongRef or legacy string
+  } = opts;
+  const titleId = `ev-${hashId(ev.uri)}`;
+  const badges = statusBadges(ev.status);
+  const href = osmUrl(ev);
+  const isSub = subscribed.has(ev.uri);
+  const distance = formatDistance(ev.distanceKm);
 
-  return createElementTree(
+  return h(
     "article",
-    { class: "card", "aria-labelledby": titleId, dataset: { uri: event.uri } },
-    createElementTree(
+    { class: "card", "aria-labelledby": titleId, dataset: { uri: ev.uri } },
+    h(
       "div",
       { class: "card__badges" },
-      ...renderStatusBadges(displayStatus(event, ended)),
-      isUpdated(event) &&
-        createElementTree("span", { class: "badge badge--updated" }, "Updated"),
+      ...badges.map((b) =>
+        h("span", { class: `badge badge--${b.mod}` }, b.label),
+      ),
+      isUpdated(ev) && h("span", { class: "badge badge--updated" }, "Updated"),
     ),
-    createElementTree(
+    h(
       "h3",
       { class: "card__title", id: titleId },
-      createElementTree(
+      h(
         "button",
         {
           type: "button",
           class: "linklike",
-          dataset: { focusKey: `open:${event.uri}` },
-          onclick: () => onOpen?.(event.uri),
+          dataset: { focusKey: `open:${ev.uri}` },
+          onclick: () => onOpen?.(ev.uri),
         },
-        event.name,
+        ev.name,
       ),
     ),
-    createElementTree(
+    h(
       "p",
       { class: "card__time" },
-      createElementTree(
+      h(
         "time",
-        { datetime: event.startsAt },
-        formatTimeWindow(event.startsAt, event.endsAt, options),
+        { datetime: ev.startsAt },
+        formatTimeWindow(ev.startsAt, ev.endsAt, opts),
       ),
     ),
-    createElementTree(
+    h(
       "p",
       { class: "card__loc" },
       href
-        ? createElementTree(
+        ? h(
             "a",
             { href, target: "_blank", rel: "noopener noreferrer" },
-            event.location?.name || "Map",
+            ev.location?.name || "Map",
           )
-        : event.location?.name,
-      distance &&
-        createElementTree("span", { class: "card__dist" }, ` · ${distance}`),
+        : ev.location?.name,
+      distance && h("span", { class: "card__dist" }, ` · ${distance}`),
     ),
-    group && renderCardGroup(group),
-    event.tags?.length &&
-      createElementTree(
+    ev.group && h("p", { class: "card__group" }, ev.group),
+    ev.tags?.length &&
+      h(
         "ul",
         { class: "chips", "aria-label": "Tags" },
-        event.tags.map((tag) =>
-          createElementTree(
+        ev.tags.map((t) =>
+          h(
             "li",
             null,
-            createElementTree(
+            h(
               "button",
               {
                 type: "button",
                 class: "chip",
-                "aria-pressed": String(activeTags.includes(tag)),
-                "aria-label": `Filter by tag ${tag}`,
-                dataset: { focusKey: `tag:${event.uri}:${tag}` },
-                onclick: () => onTagClick?.(tag),
+                "aria-pressed": String(activeTags.includes(t)),
+                "aria-label": `Filter by tag ${t}`,
+                dataset: { focusKey: `tag:${ev.uri}:${t}` },
+                onclick: () => onTagClick?.(t),
               },
-              `#${tag}`,
+              `#${t}`,
             ),
           ),
         ),
       ),
-    createElementTree(
+    h(
       "div",
       { class: "card__actions" },
-      renderSubscribeButton(event, {
-        subscribed: isSubscribed,
-        ended,
-        variant: "plain",
-        dataset: { focusKey: `sub:${event.uri}` },
-        onToggle: onToggleSubscribe,
-      }),
-    ),
-  );
-}
-
-/**
- * One titled section of event cards.
- * @param {string} sectionId id of the section heading
- * @param {string} title heading text
- * @param {object[]} events EventViews
- * @param {CardOpts} options
- * @returns {HTMLElement}
- */
-function renderEventSection(sectionId, title, events, options) {
-  return createElementTree(
-    "section",
-    { class: "day", "aria-labelledby": sectionId },
-    createElementTree("h2", { class: "day__title", id: sectionId }, title),
-    createElementTree(
-      "div",
-      { class: "grid" },
-      events.map((event) => renderCard(event, options)),
-    ),
-  );
-}
-
-/**
- * Sections for the list. "newest" keeps the AppView's order in a single section (day
- * headings would repeat out of order); every other order groups cards by day.
- * @param {object[]} events EventViews, in the order to show them
- * @param {ListState} state
- * @returns {HTMLElement[]}
- */
-export function renderEventSections(events, state) {
-  if (normalizeSortOrder(state.sort) === SORT_ORDERS.NEWEST) {
-    return [
-      renderEventSection(
-        NEWEST_SECTION_ID,
-        NEWEST_SECTION_TITLE,
-        events,
-        state,
+      h(
+        "button",
+        {
+          type: "button",
+          class: `btn ${isSub ? "btn--on" : ""}`,
+          "aria-pressed": String(isSub),
+          dataset: { focusKey: `sub:${ev.uri}` },
+          onclick: () => onToggleSubscribe?.(ev.uri),
+        },
+        isSub ? "Subscribed" : "Subscribe",
       ),
-    ];
-  }
-  return groupByDay(events, { now: state.now, locale: state.locale }).map(
-    (dayGroup) =>
-      renderEventSection(
-        `day-${dayGroup.key}`,
-        dayGroup.label,
-        dayGroup.events,
-        state,
-      ),
+    ),
   );
 }
 
@@ -220,29 +133,26 @@ const HASH_ID_RADIX = 36;
 
 /**
  * Short, stable id for a string (used to build unique element ids from event URIs).
- * Math.imul keeps the multiply in 32-bit space and `>>> 0` wraps the running hash to
- * an unsigned 32-bit integer, so long inputs never lose precision.
- * @param {unknown} value text to hash, typically an event URI
- * @returns {string} base-36 digits; "0" for an empty or non-string input
+ * Math.imul keeps the running hash a 32-bit integer, so it never loses precision.
+ * @param {string} text
+ * @returns {string} unsigned base-36 hash of `text`
  */
-export function hashId(value) {
-  const text = typeof value === "string" ? value : "";
+function hashId(text) {
   let hash = 0;
   for (let index = 0; index < text.length; index++)
-    hash = (Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index)) >>> 0;
-  return hash.toString(HASH_ID_RADIX);
+    hash = Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index);
+  return (hash >>> 0).toString(HASH_ID_RADIX);
 }
 
 /**
  * @typedef {{events: object[], hasMore?: boolean, loading?: boolean, stale?: boolean,
- *   savedAt?: number, error?: string|null, now?: Date, sort?: string} & CardOpts} ListState
- * `sort` is a filters.SORT_ORDERS value (missing / unknown means the default order).
+ *   savedAt?: number, error?: string|null, now?: Date} & CardOpts} ListState
  */
 
 /**
  * Create the list view.
  * @param {HTMLElement} root
- * @param {{onLoadMore?: () => void, IntersectionObserverImpl?: typeof IntersectionObserver|null}} [options]
+ * @param {{onLoadMore?: () => void, IntersectionObserverImpl?: typeof IntersectionObserver|null}} [opts]
  * @returns {{render(state: ListState): void, destroy(): void}}
  */
 export function createListView(
@@ -259,7 +169,7 @@ export function createListView(
   };
   const observer = IntersectionObserverImpl
     ? new IntersectionObserverImpl(
-        (entries) => entries.some((entry) => entry.isIntersecting) && more(),
+        (entries) => entries.some((e) => e.isIntersecting) && more(),
         { rootMargin: "400px" },
       )
     : null;
@@ -270,44 +180,75 @@ export function createListView(
     const focusKey = document.activeElement?.dataset?.focusKey;
     observer?.disconnect();
     root.setAttribute("aria-busy", String(loading));
-    root.replaceChildren(...listContent(state));
+    root.replaceChildren(...content(state));
     if (focusKey)
       [...root.querySelectorAll("[data-focus-key]")]
-        .find((focusable) => focusable.dataset.focusKey === focusKey)
+        .find((el) => el.dataset.focusKey === focusKey)
         ?.focus();
     const sentinel = root.querySelector(".load-more");
     if (sentinel && observer) observer.observe(sentinel);
   }
 
-  function listContent(state) {
+  function content(state) {
     const nodes = [];
     if (state.stale) nodes.push(staleBanner(state.savedAt));
     if (state.error)
       nodes.push(
-        createElementTree(
-          "p",
-          { class: "notice notice--error", role: "alert" },
-          state.error,
+        h("p", { class: "notice notice--error", role: "alert" }, state.error),
+      );
+
+    const events = state.events || [];
+    if (!events.length) {
+      if (!state.loading && !state.error) {
+        nodes.push(
+          h(
+            "p",
+            { class: "empty" },
+            "No events match your filters. Try clearing a tag or search.",
+          ),
+        );
+      }
+    } else if (state.sort === "newest") {
+      nodes.push(
+        h(
+          "section",
+          { class: "day", "aria-labelledby": "sort-newest" },
+          h("h2", { class: "day__title", id: "sort-newest" }, "Newest"),
+          h(
+            "div",
+            { class: "grid" },
+            events.map((ev) => renderCard(ev, state)),
+          ),
         ),
       );
-    const events = state.events || [];
-    if (!events.length && !state.loading && !state.error) {
-      nodes.push(
-        createElementTree("p", { class: "empty" }, EMPTY_LIST_MESSAGE),
-      );
+    } else {
+      for (const g of groupByDay(events, {
+        now: state.now,
+        locale: state.locale,
+      })) {
+        const id = `day-${g.key}`;
+        nodes.push(
+          h(
+            "section",
+            { class: "day", "aria-labelledby": id },
+            h("h2", { class: "day__title", id }, g.label),
+            h(
+              "div",
+              { class: "grid" },
+              g.events.map((ev) => renderCard(ev, state)),
+            ),
+          ),
+        );
+      }
     }
-    if (events.length) nodes.push(...renderEventSections(events, state));
+
     if (state.loading)
       nodes.push(
-        createElementTree(
-          "p",
-          { class: "loading", role: "status" },
-          "Loading events…",
-        ),
+        h("p", { class: "loading", role: "status" }, "Loading events…"),
       );
     if (state.hasMore) {
       nodes.push(
-        createElementTree(
+        h(
           "button",
           {
             type: "button",
@@ -327,7 +268,7 @@ export function createListView(
     const when = savedAt
       ? ` from ${new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
       : "";
-    return createElementTree(
+    return h(
       "p",
       { class: "notice notice--stale", role: "status" },
       `You're offline or the connection is poor — showing saved events${when}.`,

@@ -1,6 +1,6 @@
 // Story: a new/transfer student browses what's happening on campus and filters by interest.
 import { test, expect } from '@playwright/test';
-import { card, detailPane, openFeed } from './helpers.js';
+import { card, openFeed } from './helpers.js';
 
 test.describe('Student discovers events', () => {
   test('feed is grouped by day, soonest first', async ({ page }) => {
@@ -29,10 +29,9 @@ test.describe('Student discovers events', () => {
   test('opening an event shows its details', async ({ page }) => {
     await openFeed(page);
     await page.getByRole('button', { name: 'Engineering Career Fair' }).click();
-    const pane = detailPane(page);
-    await expect(pane.getByRole('heading', { name: 'Engineering Career Fair' })).toBeVisible();
-    await expect(pane.getByRole('heading', { name: 'Updates' })).toBeVisible();
-    await expect(page).toHaveURL(/#\/event\//);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Engineering Career Fair' })).toBeVisible();
+    await expect(dialog.getByText('Updates')).toBeVisible();
   });
 
   test('layout fits the screen without horizontal scrolling', async ({ page }) => {

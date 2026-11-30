@@ -1,23 +1,14 @@
 /**
- * Create / edit event form in a <dialog>, validated client-side against the event
- * record's schema (its lexicon, lexicons/app/communitymap/event.json). Saving and
- * deleting the records is done by src/eventPublisher.js; this view only collects the
- * input, checks it and shows the outcome.
+ * Create / edit event form in a <dialog>, validated client-side against the lexicon.
  * @module views/composeView
  */
-import { closeDialog, createElementTree, openDialog } from "../dom.js";
+import { closeDialog, h, openDialog } from "../dom.js";
 import { EVENT_DISPLAY_TIME_ZONE } from "../filters.js";
-import { EVENT_LIMITS } from "../lexicon/validateEvent.js";
-import {
-  SAVE_ERROR_MESSAGES,
-  createWriteState,
-  publishEvent,
-  saveErrorMessage,
-  unpublishEvent,
-} from "../eventPublisher.js";
 import {
   buildEventRecord,
   countCharacters,
+  EVENT_TEXT_LIMITS,
+  parseAtUri,
   validateEventRecord,
   validateHashtag,
 } from "../records.js";
@@ -182,14 +173,13 @@ function field(name, label, input, hint) {
     "aria-describedby",
     hint ? `c-${name}-hint c-${name}-err` : `c-${name}-err`,
   );
-  return createElementTree(
+  return h(
     "div",
     { class: "field" },
-    createElementTree("label", { for: input.id }, label),
-    hint &&
-      createElementTree("p", { class: "hint", id: `c-${name}-hint` }, hint),
+    h("label", { for: input.id }, label),
+    hint && h("p", { class: "hint", id: `c-${name}-hint` }, hint),
     input,
-    createElementTree("p", { class: "field__error", id: `c-${name}-err` }),
+    h("p", { class: "field__error", id: `c-${name}-err` }),
   );
 }
 
@@ -222,8 +212,8 @@ export function showErrors(form, errors, focusFirst = true) {
  */
 export function buildForm(event) {
   const eventLocation = event?.location || {};
-  const input = (attributes) => createElementTree("input", attributes);
-  return createElementTree(
+  const input = (attributes) => h("input", attributes);
+  return h(
     "form",
     { class: "compose", novalidate: true },
     field(
@@ -234,7 +224,7 @@ export function buildForm(event) {
     field(
       "description",
       "Description",
-      createElementTree("textarea", {
+      h("textarea", {
         rows: 4,
         value: event?.description ?? "",
       }),
@@ -243,11 +233,11 @@ export function buildForm(event) {
     field(
       "timeZone",
       "Event time zone",
-      createElementTree(
+      h(
         "select",
         { required: true },
         [...timeZones].map(([zone, label]) =>
-          createElementTree(
+          h(
             "option",
             {
               value: zone,
@@ -259,7 +249,7 @@ export function buildForm(event) {
       ),
       "Start and end use this time zone. All event times are displayed on the website in U.S. Pacific Time.",
     ),
-    createElementTree(
+    h(
       "div",
       {
         class: "field-row",
@@ -300,7 +290,7 @@ export function buildForm(event) {
       "Address (optional)",
       input({ maxlength: 300, value: eventLocation.address ?? "" }),
     ),
-    createElementTree(
+    h(
       "div",
       { class: "field-row" },
       field(
@@ -314,7 +304,7 @@ export function buildForm(event) {
         input({ inputmode: "decimal", value: eventLocation.lng ?? "" }),
       ),
     ),
-    createElementTree(
+    h(
       "button",
       { type: "button", class: "btn", dataset: { action: "locate" } },
       "Use my location",
@@ -339,22 +329,22 @@ export function buildForm(event) {
       input({ maxlength: 64, placeholder: "ucsdhackathon" }),
       "Your Bluesky posts with this hashtag appear as updates on the event.",
     ),
-    createElementTree("p", {
+    h("p", {
       class: "visually-hidden",
       role: "status",
       dataset: { validationStatus: "" },
     }),
-    createElementTree("p", { class: "form-status", role: "status" }),
-    createElementTree(
+    h("p", { class: "form-status", role: "status" }),
+    h(
       "div",
       { class: "card__actions" },
-      createElementTree(
+      h(
         "button",
         { type: "submit", class: "btn btn--primary" },
         event ? "Save changes" : "Create event",
       ),
       event &&
-        createElementTree(
+        h(
           "button",
           {
             type: "button",
@@ -363,7 +353,7 @@ export function buildForm(event) {
           },
           "Delete",
         ),
-      createElementTree(
+      h(
         "button",
         { type: "button", class: "btn", dataset: { action: "cancel" } },
         "Cancel",
@@ -373,85 +363,15 @@ export function buildForm(event) {
 }
 
 function descriptionCounter(value) {
-  return `${countCharacters(value.trim())} / ${EVENT_LIMITS.descriptionMaxGraphemes} characters`;
-}
-
-/** Status-line texts of the compose form. */
-export const COMPOSE_MESSAGES = Object.freeze({
-  loginRequired: "Log in to post events.",
-  ...SAVE_ERROR_MESSAGES,
-  posting: "Posting to your Bluesky repository…",
-  saving: "Saving…",
-});
-
-/** Submit-button labels while a write is in flight. */
-const POSTING_BUTTON_LABEL = "Posting…";
-const SAVING_BUTTON_LABEL = "Saving…";
-const RETRY_BUTTON_LABEL = "Retry";
-
-/**
- * Show a status message; errors are announced immediately (role="alert").
- * @param {HTMLElement} status the form's status line
- * @param {string} message the text to show
- * @param {boolean} [isError] true for a failure
- * @returns {void}
- */
-function setStatus(status, message, isError = false) {
-  status.setAttribute("role", isError ? "alert" : "status");
-  status.textContent = message;
-}
-
-/**
- * Put the form in its "saving" state: disabled submit button, busy label and status.
- * @param {HTMLFormElement} form
- * @param {HTMLElement} status the form's status line
- * @param {boolean} isEdit true when an existing event is being edited
- * @returns {() => void} restores the form once the write has finished
- */
-function showBusyState(form, status, isEdit) {
-  const button = form.querySelector("[type=submit]");
-  const idleLabel = button.textContent;
-  button.disabled = true;
-  button.textContent = isEdit ? SAVING_BUTTON_LABEL : POSTING_BUTTON_LABEL;
-  form.setAttribute("aria-busy", "true");
-  setStatus(
-    status,
-    isEdit ? COMPOSE_MESSAGES.saving : COMPOSE_MESSAGES.posting,
-  );
-  return () => {
-    button.disabled = false;
-    button.textContent = idleLabel;
-    form.removeAttribute("aria-busy");
-  };
-}
-
-/**
- * A Retry button that submits the form again (shown after a failed write).
- * @param {HTMLFormElement} form
- * @returns {HTMLButtonElement}
- */
-function createRetryButton(form) {
-  return createElementTree(
-    "button",
-    {
-      type: "button",
-      class: "btn",
-      dataset: { action: "retry" },
-      onclick: () => form.requestSubmit(),
-    },
-    RETRY_BUTTON_LABEL,
-  );
+  return `${countCharacters(value.trim())} / ${EVENT_TEXT_LIMITS.description.maxGraphemes} characters`;
 }
 
 /**
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
- *   onSaved?: (saved: {uri: string, cid?: string, record: object, isNew: boolean}) => void,
- *   onDeleted?: (uri: string) => void,
- *   toast?: (message: string, o?: object) => void, confirmImpl?: (message: string) => boolean}} deps
- *   `onSaved` gets the written record's address (uri) and fingerprint (cid), the record
- *   itself and whether it is a new event, so the app can show it before it is indexed
- * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>, element: HTMLDialogElement}}
+ *   onSaved?: (r: {uri: string}) => void, onDeleted?: (uri: string) => void,
+ *   toast?: (msg: string, o?: object) => void, confirmImpl?: (msg: string) => boolean}} deps
+ * @returns {{open(ev?: object|null): void, remove(ev: object): Promise<void>, element: HTMLDialogElement}}
  */
 export function createComposeView({
   getWriter,
@@ -459,9 +379,9 @@ export function createComposeView({
   onSaved,
   onDeleted,
   toast = () => {},
-  confirmImpl = (message) => globalThis.confirm(message),
+  confirmImpl = (m) => globalThis.confirm(m),
 }) {
-  const dialog = createElementTree("dialog", {
+  const dialog = h("dialog", {
     class: "dialog",
     "aria-labelledby": "compose-title",
   });
@@ -470,7 +390,7 @@ export function createComposeView({
     if (dialog.open) return;
     const form = buildForm(event);
     const status = form.querySelector(".form-status");
-    const writeState = createWriteState();
+    const writeState = { saving: false };
     const initial = JSON.stringify(readForm(form));
     const dirty = () => initial !== JSON.stringify(readForm(form));
     const listeners = new AbortController();
@@ -560,12 +480,10 @@ export function createComposeView({
       if (writeState.saving) return;
       for (const name of FIELDS) touched.add(name);
       writeState.saving = true;
-      const saving = submit(form, event, status, writeState, dismiss).finally(
-        () => {
-          writeState.saving = false;
-          if (dialog.open) refreshValidation();
-        },
-      );
+      const saving = submit(form, event, status, dismiss).finally(() => {
+        writeState.saving = false;
+        if (dialog.open) refreshValidation();
+      });
       runInBackground(saving, "Saving the event");
     });
     form.querySelector("[data-action=cancel]").onclick = cancel;
@@ -574,11 +492,7 @@ export function createComposeView({
     const deleteButton = form.querySelector("[data-action=delete]");
     if (deleteButton) deleteButton.onclick = () => remove(event);
     dialog.replaceChildren(
-      createElementTree(
-        "h2",
-        { id: "compose-title" },
-        event ? "Edit event" : "Create event",
-      ),
+      h("h2", { id: "compose-title" }, event ? "Edit event" : "Create event"),
       form,
     );
     openDialog(dialog);
@@ -586,71 +500,58 @@ export function createComposeView({
 
   async function locate(form, status) {
     try {
-      const position = await geo.request();
-      form.elements.lat.value = position.lat.toFixed(6);
-      form.elements.lng.value = position.lng.toFixed(6);
-    } catch (error) {
-      status.textContent = error.message;
+      const p = await geo.request();
+      form.elements.lat.value = p.lat.toFixed(6);
+      form.elements.lng.value = p.lng.toFixed(6);
+    } catch (err) {
+      status.textContent = err.message;
     }
   }
 
-  /**
-   * Validate the form and save the event (and its listener) in the host's account.
-   * A failure is shown in the form with a Retry button; the typed input is kept.
-   * @param {HTMLFormElement} form
-   * @param {object|null} event the event being edited, or null for a new one
-   * @param {HTMLElement} status the form's status line
-   * @param {import('../eventPublisher.js').WriteState} writeState what this dialog
-   *   has already written
-   * @param {() => void} dismiss closes the saved form
-   * @returns {Promise<void>}
-   */
-  async function submit(form, event, status, writeState, dismiss) {
-    form.querySelector("[data-action=retry]")?.remove();
+  async function submit(form, ev, status, dismiss) {
     const values = readForm(form);
     const { record, errors } = validateForm(
       values,
-      event
+      ev
         ? {
-            createdAt: event.createdAt ?? event.indexedAt,
-            sourceUrl: event.sourceUrl,
-            startsAt: event.startsAt,
-            endsAt: event.endsAt,
+            createdAt: ev.createdAt ?? ev.indexedAt,
+            sourceUrl: ev.sourceUrl,
+            startsAt: ev.startsAt,
+            endsAt: ev.endsAt,
           }
         : {},
     );
     showErrors(form, errors);
     if (Object.keys(errors).length) return;
     const writer = getWriter();
-    if (!writer) return setStatus(status, COMPOSE_MESSAGES.loginRequired, true);
-    const restoreForm = showBusyState(form, status, Boolean(event));
+    if (!writer) return void (status.textContent = "Log in to post events.");
+    const btn = form.querySelector("[type=submit]");
+    btn.disabled = true;
+    status.textContent = "Saving…";
     try {
-      const savedEvent = await publishEvent({
-        writer,
-        event,
-        record,
-        hashtag: values.hashtag,
-        writeState,
-      });
+      const res = ev
+        ? await writer.updateEvent(parseAtUri(ev.uri).rkey, record)
+        : await writer.createEvent(record);
+      if (values.hashtag.trim())
+        await writer.createListener(res.uri, values.hashtag);
       dismiss();
-      onSaved?.(savedEvent);
-    } catch (error) {
-      setStatus(status, saveErrorMessage(error), true);
-      status.after(createRetryButton(form));
+      onSaved?.(res);
+    } catch (err) {
+      status.textContent = `Could not save: ${err.message}`;
     } finally {
-      restoreForm();
+      btn.disabled = false;
     }
   }
 
-  async function remove(event) {
+  async function remove(ev) {
     const writer = getWriter();
-    if (!writer || !confirmImpl(`Delete “${event.name}”?`)) return;
+    if (!writer || !confirmImpl(`Delete “${ev.name}”?`)) return;
     try {
-      await unpublishEvent(writer, event);
+      await writer.deleteEvent(parseAtUri(ev.uri).rkey);
       closeDialog(dialog);
-      onDeleted?.(event.uri);
-    } catch (error) {
-      toast(`Could not delete: ${error.message}`, { kind: "error" });
+      onDeleted?.(ev.uri);
+    } catch (err) {
+      toast(`Could not delete: ${err.message}`, { kind: "error" });
     }
   }
 

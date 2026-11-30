@@ -1,15 +1,9 @@
 /**
  * Validator for app.communitymap.event records.
  *
- * An event "record" is the JSON a host saves in their own AT Protocol account when
- * they create an event. The servers that store accounts (PDSes) do not know our schema
- * and store whatever they are sent, so every record we read must be checked here.
- * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
- *
- * The schema itself, the "lexicon", lives in lexicons/app/communitymap/event.json at
- * the repo root. This file reads that JSON directly, so the validator can never drift
- * from the schema. The reasoning is in
- * docs/projects/triton-event-feed/ADR/Event-Lexicon.md.
+ * The schema itself lives in lexicons/app/communitymap/event.json at the repo
+ * root. This file reads that JSON directly, so the validator can never drift
+ * from the schema. See docs/adr/0001-event-lexicon.md for the reasoning.
  *
  * Validation happens in two stages:
  *   1. Lexicon rules (required fields, types, lengths, datetime format) are
@@ -21,9 +15,33 @@
  * create-event form rule (issue #6); otherwise every event that has already
  * happened would become invalid.
  */
-import { eventLexicon, lexiconIssues } from "./registry.js";
+import { Lexicons } from "@atproto/lexicon";
+import eventLexicon from "../../../lexicons/app/communitymap/event.json";
 
 export const EVENT_NSID = "app.communitymap.event";
+
+/**
+ * The standard AT Protocol strongRef lexicon (a record's uri + cid).
+ * Our event's `group` field points to it, so the validator needs to know it.
+ * Copied from the official definition in the atproto repo.
+ */
+const strongRefLexicon = {
+  lexicon: 1,
+  id: "com.atproto.repo.strongRef",
+  description: "A URI with a content-hash fingerprint.",
+  defs: {
+    main: {
+      type: "object",
+      required: ["uri", "cid"],
+      properties: {
+        uri: { type: "string", format: "at-uri" },
+        cid: { type: "string", format: "cid" },
+      },
+    },
+  },
+};
+
+const lexicons = new Lexicons([eventLexicon, strongRefLexicon]);
 
 /**
  * @typedef {object} Location
@@ -34,9 +52,8 @@ export const EVENT_NSID = "app.communitymap.event";
  */
 
 /**
- * A pointer to one exact version of another record (AT Protocol "strongRef").
  * @typedef {object} StrongRef
- * @property {string} uri at:// address of the record (its AT URI).
+ * @property {string} uri at:// address of the record.
  * @property {string} cid Fingerprint of one exact version of the record.
  */
 
@@ -54,7 +71,9 @@ export const EVENT_NSID = "app.communitymap.event";
  */
 
 /**
- * @typedef {import('./registry.js').ValidationIssue} ValidationIssue
+ * @typedef {object} ValidationIssue
+ * @property {string} path Where the problem is, e.g. "location.lat" ("" if unknown).
+ * @property {string} message Human-readable description of the problem.
  */
 
 /**
@@ -83,6 +102,22 @@ export const EVENT_LIMITS = Object.freeze({
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
 
 /**
+ * Turns a @atproto/lexicon error message into { path, message }.
+ * Its messages look like 'Record/location must have the property "lat"'.
+ *
+ * @param {string} message
+ * @returns {ValidationIssue}
+ */
+function toIssue(message) {
+  const match = /^Record((?:\/[^\s/]+)*)(?:\s|$)/.exec(message);
+  const parts = match ? match[1].split("/").filter(Boolean) : [];
+  // For a missing field, point at the field itself, e.g. "location.lat".
+  const missing = /must have the property "([^"]+)"/.exec(message);
+  if (missing) parts.push(missing[1]);
+  return { path: parts.join("."), message };
+}
+
+/**
  * Checks that a lat/lng string is a decimal number within [min, max].
  *
  * @param {unknown} value
@@ -96,8 +131,8 @@ function checkCoordinate(value, field, min, max) {
   if (typeof value !== "string" || !DECIMAL_RE.test(value)) {
     return { path, message: `${field} must be a decimal number` };
   }
-  const degrees = Number(value);
-  if (degrees < min || degrees > max) {
+  const n = Number(value);
+  if (n < min || n > max) {
     return { path, message: `${field} must be between ${min} and ${max}` };
   }
   return null;
@@ -107,7 +142,7 @@ function checkCoordinate(value, field, min, max) {
  * Validates an app.communitymap.event record.
  *
  * @param {unknown} record The record to check (for example, a form's output
- *   before publishing, or a record read back from a host's account).
+ *   before publishing, or a record read from a PDS).
  * @returns {ValidationResult} { ok: true } if valid; otherwise
  *   { ok: false, errors } where each error has a path and a message.
  *
@@ -119,8 +154,12 @@ export function validateEvent(record) {
   /** @type {ValidationIssue[]} */
   const errors = [];
 
-  // Stage 1: lexicon rules (stops at the first problem).
-  errors.push(...lexiconIssues(EVENT_NSID, record));
+  // Stage 1: lexicon rules. assertValidRecord throws on the first problem.
+  try {
+    lexicons.assertValidRecord(EVENT_NSID, record);
+  } catch (err) {
+    errors.push(toIssue(err instanceof Error ? err.message : String(err)));
+  }
 
   // Stage 2: rules the lexicon can't express. These check their own inputs,
   // so they're safe to run even when stage 1 found a problem.

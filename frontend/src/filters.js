@@ -4,41 +4,22 @@
  */
 
 /**
- * Event list orders the AppView supports (GET /api/events?sort=).
- * "soonest" (by start time) is the server default, so it is never sent.
- */
-export const SORT_ORDERS = Object.freeze({
-  SOONEST: "soonest",
-  NEWEST: "newest",
-});
-
-/** Sort order used when the filter state has none (or an unknown one). */
-export const DEFAULT_SORT_ORDER = SORT_ORDERS.SOONEST;
-
-/**
- * @typedef {{tags: string[], group: string, searchText: string, nearMe: boolean,
- *   sort: string}} FilterState
- */
-
-/**
- * Map bounds for GET /api/events?bbox=. A preformatted "west,south,east,north" string is
- * also accepted.
- * @typedef {{west: number, south: number, east: number, north: number}} BoundingBox
+ * @typedef {{tags: string[], group: string, q: string, nearMe: boolean}} FilterState
  */
 
 /** @type {FilterState} */
 export const EMPTY_FILTERS = Object.freeze({
   tags: [],
   group: "",
-  searchText: "",
+  q: "",
   nearMe: false,
-  sort: DEFAULT_SORT_ORDER,
+  sort: "soonest",
 });
 
 /**
  * Build GET /api/events params from filter state. `nearMe` is never sent (privacy).
  * @param {FilterState} filters
- * @param {{cursor?: string|null, limit?: number, bbox?: BoundingBox|string|null}} [page]
+ * @param {{cursor?: string|null, limit?: number}} [page]
  * @returns {Record<string, any>}
  */
 export function buildEventQuery(
@@ -48,41 +29,17 @@ export function buildEventQuery(
   const params = { limit };
   if (filters.tags?.length) params.tag = [...filters.tags];
   if (filters.group) params.group = filters.group;
-  const searchText = (filters.searchText || "").trim();
-  // "q" is the AppView's name for the search query parameter (GET /api/events?q=).
-  if (searchText) params.q = searchText;
-  const sortOrder = normalizeSortOrder(filters.sort);
-  if (sortOrder !== DEFAULT_SORT_ORDER) params.sort = sortOrder;
-  const boundingBox = formatBoundingBox(bbox);
-  if (boundingBox) params.bbox = boundingBox;
+  const q = (filters.q || "").trim();
+  if (q) params.q = q;
+  if (filters.sort && filters.sort !== "soonest") params.sort = filters.sort;
+  if (bbox) {
+    params.bbox =
+      typeof bbox === "string"
+        ? bbox
+        : `${bbox.west},${bbox.south},${bbox.east},${bbox.north}`;
+  }
   if (cursor) params.cursor = cursor;
   return params;
-}
-
-/**
- * Return `sortOrder` when it is one of SORT_ORDERS, else the default order.
- * @param {unknown} sortOrder
- * @returns {string}
- */
-export function normalizeSortOrder(sortOrder) {
-  return Object.values(SORT_ORDERS).includes(sortOrder)
-    ? sortOrder
-    : DEFAULT_SORT_ORDER;
-}
-
-/**
- * Format map bounds as the AppView's "west,south,east,north" bbox parameter.
- * @param {BoundingBox|string|null|undefined} bbox
- * @returns {string|null} null when bbox is absent or any edge is not a finite number
- */
-export function formatBoundingBox(bbox) {
-  if (bbox == null) return null;
-  if (typeof bbox === "string") return bbox.trim() || null;
-  const edges = [bbox.west, bbox.south, bbox.east, bbox.north];
-  const allFinite = edges.every(
-    (edge) => typeof edge === "number" && Number.isFinite(edge),
-  );
-  return allFinite ? edges.join(",") : null;
 }
 
 /**
@@ -92,9 +49,7 @@ export function formatBoundingBox(bbox) {
  * @returns {string[]}
  */
 export function toggleTag(tags, tag) {
-  return tags.includes(tag)
-    ? tags.filter((existingTag) => existingTag !== tag)
-    : [...tags, tag];
+  return tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag];
 }
 
 /**
@@ -103,17 +58,17 @@ export function toggleTag(tags, tag) {
  * @returns {{lat: number, lng: number}|null}
  */
 export function coordsOf(event) {
-  const eventLocation = event?.location;
+  const loc = event?.location;
   if (
-    !eventLocation ||
-    eventLocation.lat == null ||
-    eventLocation.lng == null ||
-    eventLocation.lat === "" ||
-    eventLocation.lng === ""
+    !loc ||
+    loc.lat == null ||
+    loc.lng == null ||
+    loc.lat === "" ||
+    loc.lng === ""
   )
     return null;
-  const lat = Number(eventLocation.lat);
-  const lng = Number(eventLocation.lng);
+  const lat = Number(loc.lat);
+  const lng = Number(loc.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { lat, lng };
@@ -121,21 +76,19 @@ export function coordsOf(event) {
 
 /**
  * Great-circle distance in km (haversine).
- * @param {{lat: number, lng: number}} pointA
- * @param {{lat: number, lng: number}} pointB
+ * @param {{lat: number, lng: number}} a
+ * @param {{lat: number, lng: number}} b
  * @returns {number}
  */
-export function haversineKm(pointA, pointB) {
-  const earthRadiusKm = 6371;
-  const toRadians = (degrees) => (degrees * Math.PI) / 180;
-  const latitudeDelta = toRadians(pointB.lat - pointA.lat);
-  const longitudeDelta = toRadians(pointB.lng - pointA.lng);
-  const haversineTerm =
-    Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(toRadians(pointA.lat)) *
-      Math.cos(toRadians(pointB.lat)) *
-      Math.sin(longitudeDelta / 2) ** 2;
-  return 2 * earthRadiusKm * Math.asin(Math.min(1, Math.sqrt(haversineTerm)));
+export function haversineKm(a, b) {
+  const R = 6371;
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 
 /**
@@ -147,30 +100,26 @@ export function haversineKm(pointA, pointB) {
  */
 export function sortByDistance(events, origin) {
   return events
-    .map((event, originalIndex) => {
-      const coordinates = coordsOf(event);
-      const distanceKm = coordinates ? haversineKm(origin, coordinates) : null;
-      return { event: { ...event, distanceKm }, originalIndex };
+    .map((e, i) => {
+      const c = coordsOf(e);
+      return { e: { ...e, distanceKm: c ? haversineKm(origin, c) : null }, i };
     })
-    .sort((first, second) => {
-      const firstDistance = first.event.distanceKm ?? Infinity;
-      const secondDistance = second.event.distanceKm ?? Infinity;
-      // Equal distances (including "unknown") keep their original order.
-      return firstDistance === secondDistance
-        ? first.originalIndex - second.originalIndex
-        : firstDistance - secondDistance;
+    .sort((x, y) => {
+      const dx = x.e.distanceKm ?? Infinity;
+      const dy = y.e.distanceKm ?? Infinity;
+      return dx === dy ? x.i - y.i : dx - dy;
     })
-    .map((entry) => entry.event);
+    .map((x) => x.e);
 }
 
 /**
  * Local-date key "YYYY-MM-DD".
- * @param {Date} date
+ * @param {Date} d
  * @returns {string}
  */
-export function dayKey(date) {
-  const padToTwoDigits = (number) => String(number).padStart(2, "0");
-  return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}`;
+export function dayKey(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 export const EVENT_DISPLAY_TIME_ZONE = "America/Los_Angeles";
@@ -270,17 +219,4 @@ export function groupByDay(events, { now = new Date(), locale } = {}) {
 export function isUpdated(event) {
   if (!event?.updatedAt || !event?.indexedAt) return false;
   return new Date(event.updatedAt) > new Date(event.indexedAt);
-}
-
-/**
- * True when the event is over: the backend marked it "ended" (#10), or its end time passed.
- * STUB(#10): until the backend expires events, the client-side end-time check does the work.
- * @param {{status?: string, endsAt?: string}} event
- * @param {Date} [now]
- * @returns {boolean}
- */
-export function isEnded(event, now = new Date()) {
-  if (event?.status === "ended") return true;
-  const endTime = Date.parse(event?.endsAt);
-  return Number.isFinite(endTime) && endTime <= now.getTime();
 }

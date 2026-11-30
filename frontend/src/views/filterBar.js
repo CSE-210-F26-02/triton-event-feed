@@ -1,46 +1,11 @@
 /**
- * Filter bar: debounced text search, group select, sort order, tag chips, "Near me" toggle.
+ * Filter bar: debounced text search, group select, tag chips, "Near me" toggle.
  * Stateless UI: it renders a FilterState and reports changes via onChange(patch).
  * @module views/filterBar
  */
-import { createElementTree } from "../dom.js";
-import {
-  DEFAULT_SORT_ORDER,
-  SORT_ORDERS,
-  normalizeSortOrder,
-  toggleTag,
-} from "../filters.js";
+import { h } from "../dom.js";
+import { toggleTag } from "../filters.js";
 import { debounce } from "../util.js";
-
-/** Sort select options, in display order. */
-export const SORT_OPTIONS = Object.freeze([
-  Object.freeze({ value: SORT_ORDERS.SOONEST, label: "Soonest" }),
-  Object.freeze({ value: SORT_ORDERS.NEWEST, label: "Newest" }),
-]);
-
-/**
- * Sort order `<select>`; reports a change as onChange({sort}).
- * @param {(patch: {sort: string}) => void} onChange
- * @returns {HTMLSelectElement}
- */
-function createSortSelect(onChange) {
-  return createElementTree(
-    "select",
-    {
-      id: "f-sort",
-      name: "sort",
-      onchange: (changeEvent) =>
-        onChange({ sort: normalizeSortOrder(changeEvent.target.value) }),
-    },
-    SORT_OPTIONS.map((sortOption) =>
-      createElementTree(
-        "option",
-        { value: sortOption.value },
-        sortOption.label,
-      ),
-    ),
-  );
-}
 
 /**
  * @param {HTMLElement} root
@@ -54,30 +19,33 @@ export function createFilterBar(
   root,
   { onChange, debounceMs = 300, geoSupported = true },
 ) {
-  let state = {
-    tags: [],
-    group: "",
-    searchText: "",
-    nearMe: false,
-    sort: DEFAULT_SORT_ORDER,
-  };
-  const emitQ = debounce((searchText) => onChange({ searchText }), debounceMs);
+  let state = { tags: [], group: "", q: "", nearMe: false, sort: "soonest" };
+  const emitQ = debounce((q) => onChange({ q }), debounceMs);
 
-  const search = createElementTree("input", {
+  const search = h("input", {
     type: "search",
     id: "f-q",
     name: "q",
     autocomplete: "off",
     placeholder: "Search events",
-    oninput: (inputEvent) => emitQ(inputEvent.target.value),
+    oninput: (e) => emitQ(e.target.value),
   });
-  const group = createElementTree("select", {
+  const group = h("select", {
     id: "f-group",
     name: "group",
-    onchange: (changeEvent) => onChange({ group: changeEvent.target.value }),
+    onchange: (e) => onChange({ group: e.target.value }),
   });
-  const sort = createSortSelect(onChange);
-  const nearMe = createElementTree(
+  const sort = h(
+    "select",
+    {
+      id: "f-sort",
+      name: "sort",
+      onchange: (e) => onChange({ sort: e.target.value }),
+    },
+    h("option", { value: "soonest" }, "Soonest"),
+    h("option", { value: "newest" }, "Newest"),
+  );
+  const nearMe = h(
     "button",
     {
       type: "button",
@@ -88,100 +56,76 @@ export function createFilterBar(
     },
     "Near me",
   );
-  const chips = createElementTree("ul", {
-    class: "chips",
-    "aria-label": "Filter by tag",
-  });
+  const chips = h("ul", { class: "chips", "aria-label": "Filter by tag" });
 
   root.replaceChildren(
-    createElementTree(
+    h(
       "div",
       { class: "filters__row" },
-      createElementTree(
-        "label",
-        { for: "f-group", class: "visually-hidden" },
-        "Group",
-      ),
+      h("label", { for: "f-group", class: "visually-hidden" }, "Group"),
       group,
-      createElementTree(
-        "label",
-        { for: "f-q", class: "visually-hidden" },
-        "Search events",
-      ),
+      h("label", { for: "f-q", class: "visually-hidden" }, "Search events"),
       search,
-      createElementTree(
-        "label",
-        { for: "f-sort", class: "visually-hidden" },
-        "Sort events",
-      ),
-      sort,
       nearMe,
     ),
-    chips,
+    h(
+      "div",
+      { class: "filters__extras" },
+      chips,
+      h("label", { for: "f-sort", class: "visually-hidden" }, "Sort events"),
+      sort,
+    ),
   );
 
-  function render(
-    filterState,
-    { tags = [], groups = [], nearMeBusy = false } = {},
-  ) {
-    state = filterState;
-    if (
-      document.activeElement !== search &&
-      search.value !== filterState.searchText
-    )
-      search.value = filterState.searchText;
-    renderGroups(groups, filterState.group);
-    sort.value = normalizeSortOrder(filterState.sort);
-    nearMe.setAttribute("aria-pressed", String(filterState.nearMe));
+  function render(next, { tags = [], groups = [], nearMeBusy = false } = {}) {
+    state = next;
+    if (document.activeElement !== search && search.value !== next.q)
+      search.value = next.q;
+    renderGroups(groups, next.group);
+    sort.value = next.sort || "soonest";
+    nearMe.setAttribute("aria-pressed", String(next.nearMe));
     nearMe.textContent = nearMeBusy ? "Locating…" : "Near me";
-    renderChips(tags, filterState.tags);
+    renderChips(tags, next.tags);
   }
 
   function renderGroups(groups, selected) {
-    const options = [
-      createElementTree("option", { value: "" }, "All groups"),
-      ...groups.map((groupFacet) =>
-        createElementTree(
-          "option",
-          { value: groupFacet.value },
-          `${groupFacet.value} (${groupFacet.count})`,
-        ),
+    const opts = [
+      h("option", { value: "" }, "All groups"),
+      ...groups.map((g) =>
+        h("option", { value: g.value }, `${g.value} (${g.count})`),
       ),
     ];
-    if (selected && !groups.some((groupFacet) => groupFacet.value === selected))
-      options.push(createElementTree("option", { value: selected }, selected));
-    group.replaceChildren(...options);
+    if (selected && !groups.some((g) => g.value === selected))
+      opts.push(h("option", { value: selected }, selected));
+    group.replaceChildren(...opts);
     group.value = selected || "";
   }
 
   function renderChips(tags, active) {
     const focused = document.activeElement?.dataset?.tag;
-    const values = [
-      ...new Set([...active, ...tags.map((tagFacet) => tagFacet.value)]),
-    ];
+    const values = [...new Set([...active, ...tags.map((t) => t.value)])];
     chips.replaceChildren(
-      ...values.map((tagValue) =>
-        createElementTree(
+      ...values.map((v) =>
+        h(
           "li",
           null,
-          createElementTree(
+          h(
             "button",
             {
               type: "button",
               class: "chip",
-              "aria-pressed": String(active.includes(tagValue)),
-              dataset: { tag: tagValue },
-              onclick: () =>
-                onChange({ tags: toggleTag(state.tags, tagValue) }),
+              "aria-pressed": String(active.includes(v)),
+              dataset: { tag: v },
+              onclick: () => onChange({ tags: toggleTag(state.tags, v) }),
             },
-            `#${tagValue}`,
+            `#${v}`,
           ),
         ),
       ),
     );
     if (focused)
       [...chips.querySelectorAll("button")]
-        .find((chipButton) => chipButton.dataset.tag === focused)
+        .find((b) => b.dataset.tag === focused)
         ?.focus();
   }
 

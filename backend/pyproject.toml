@@ -3,71 +3,41 @@ name = "triton-event-feed-backend"
 version = "0.1.0"
 description = "Backend for the Triton Event Feed application."
 readme = "README.md"
-# ci.yml, backend.yml and the Dockerfile all run Python 3.12.
 requires-python = ">=3.12"
 dependencies = [
-  "atproto==0.0.75",
-  "dotenv>=0.9.9",
-  "fastapi==0.163.1",
-  "httpx==0.28.1",
-  "icalendar==7.3.0",
-  "pydantic==2.14.3",
-  "pydantic-settings==2.16.2",
-  "regex>=2026.11.25",
-  "uvicorn[standard]==0.54.0",
-  "websockets==17.4",
+    "dotenv>=0.9.9",
+    "fastapi>=0.163.1",
+    "httpx==0.28.1",
+    "icalendar==7.3.0",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.2",
+    "regex>=2026.11.25",
+    "uvicorn[standard]==0.54.0",
+    "websockets==17.4",
 ]
 
-# Dev tools for `uv sync`. CI installs them from requirements-dev.lock, which is
-# exported from uv.lock (see the comment in .github/workflows/ci.yml).
 [dependency-groups]
-dev = [
-  "pyright[nodejs]==1.1.414",
-  "pytest==9.2.0",
-  "pytest-asyncio==1.4.1.post1",
-  "ruff==0.17.4",
-]
+dev = ["pytest>=9.2.0", "pytest-asyncio==1.4.1.post1", "ruff==0.17.4"]
 
 [tool.pytest.ini_options]
-# Backend modules import each other by their top-level names
-# ("from store.base import ...", "from config import ..."), exactly as they do
-# when the server runs from inside backend/, so backend/ itself must be
-# importable when pytest runs.
-pythonpath = ["."]
 asyncio_mode = "auto"
+pythonpath = [".."]
 testpaths = ["tests"]
 
-[tool.black]
-# Match flake8's 79-character limit (backend/.flake8; CI runs both). With the
-# same limit, black wraps long lines in parentheses itself, so names never have
-# to be shortened to fit.
-line-length = 79
-target-version = ["py312"]
-
 [tool.ruff]
-# Same 79-character limit as black and flake8 so all three agree.
-line-length = 79
-target-version = "py312"
+line-length = 100
+target-version = "py311"
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
 
 [tool.ruff.lint]
-# Docstring layout (black and `ruff format` never move docstring text, so
-# these lint rules do it; `ruff check --fix .` rewrites old-style docstrings):
-#   D213: a multi-line docstring's summary starts on the line after """.
-#   D209: its closing """ goes on a line of its own.
-# One-sentence docstrings use the same three-line layout; ruff has no rule for
-# that, so tests/test_docstring_style.py checks it.
-select = ["E", "F", "I", "B", "UP", "D209", "D213"]
+select = ["E", "F", "I", "B", "UP"]
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-# Layout: api/ (endpoints), store/ (database), ingest/ (Jetstream, iCal),
-# notify/ (subscriber notifications), identity/ (DID documents and service
-# auth), utils/ (helpers), lexicon/ (record validators); main.py, config.py, models.py, expiry.py and seed.py sit in
-# backend/ itself.
-[tool.setuptools]
-py-modules = ["main", "config", "models", "expiry", "seed"]
-
 [tool.setuptools.packages.find]
-include = ["api*", "store*", "ingest*", "notify*", "utils*", "lexicon*", "identity*"]
+include = ["app*", "lexicon*"]

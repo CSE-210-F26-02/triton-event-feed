@@ -12,9 +12,10 @@
       content="What's happening on campus right now: events from UCSD students and orgs."
     />
     <meta name="theme-color" content="#ffffff" />
-    <!-- Files in public/ keep their names in the build (the manifest names the icon). -->
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- API origin/prefix; empty = same origin ("/api/..."). -->
+    <meta name="cm-api-base" content="" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
     <script type="module" src="./src/app.js"></script>
   </head>
@@ -60,20 +61,6 @@
         <section id="panel-map" class="events-map" aria-label="Map">
           <div id="map"></div>
         </section>
-        <!-- Event detail pane (#14): replaces the map pane while an event is open. -->
-        <section
-          id="panel-detail"
-          class="events-detail"
-          aria-label="Event details"
-          hidden
-        ></section>
-        <!-- My subscriptions (#19): also replaces the map pane while open. -->
-        <section
-          id="panel-subscriptions"
-          class="events-detail"
-          aria-label="My subscriptions"
-          hidden
-        ></section>
       </div>
     </main>
 

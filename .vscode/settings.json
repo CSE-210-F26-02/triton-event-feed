@@ -1,23 +1,7 @@
 {
     "cSpell.words": [
-        "atproto",
-        "bsky",
-        "communitymap",
-        "Dids",
         "dotenv",
         "fastapi",
-        "ical",
-        "IPPROTO",
-        "itertools",
-        "Jetstream",
-        "NSID",
-        "pyproject",
-        "pytest",
-        "rkey",
-        "seedtritonfood",
-        "SOCKADDR",
-        "tritonfood",
-        "uvicorn",
-        "Vitest"
+        "uvicorn"
     ]
 }

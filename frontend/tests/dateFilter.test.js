@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { filterEventsByDate } from "../src/filters.js";
-import { compareDayKeys } from "../src/dateSelection.js";
 import { createDateFilter } from "../src/views/dateFilter.js";
 
 const selection = (dates) => ({ mode: "multiple", dates });
@@ -77,22 +76,21 @@ describe("date picker", () => {
     root.querySelector(".date-filter__trigger").click();
     return { root, onChange, view };
   };
-  const clickDay = (root, key) =>
-    root.querySelector(`[data-date="${key}"]`).click();
-  const clickApplyButton = (root) =>
+  const day = (root, key) => root.querySelector(`[data-date="${key}"]`).click();
+  const apply = (root) =>
     [...root.querySelectorAll("button")]
-      .find((button) => button.textContent === "Apply")
+      .find((b) => b.textContent === "Apply")
       .click();
 
   it("keeps a cross-month multi-selection as a draft until Apply", () => {
     const { root, onChange } = setup();
-    clickDay(root, "2026-11-21");
-    clickDay(root, "2026-11-22");
-    clickDay(root, "2026-11-22");
+    day(root, "2026-11-21");
+    day(root, "2026-11-22");
+    day(root, "2026-11-22");
     root.querySelector('[aria-label="Next month"]').click();
-    clickDay(root, "2026-12-02");
+    day(root, "2026-12-02");
     expect(onChange).not.toHaveBeenCalled();
-    clickApplyButton(root);
+    apply(root);
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: "multiple",
@@ -105,14 +103,14 @@ describe("date picker", () => {
   it("supports reverse-order range clicks and requires a completed range", () => {
     const { root, onChange } = setup();
     root.querySelector('[data-mode="range"]').click();
-    clickDay(root, "2026-11-25");
+    day(root, "2026-11-25");
     expect(
       [...root.querySelectorAll("button")].find(
-        (button) => button.textContent === "Apply",
+        (b) => b.textContent === "Apply",
       ).disabled,
     ).toBe(true);
-    clickDay(root, "2026-11-21");
-    clickApplyButton(root);
+    day(root, "2026-11-21");
+    apply(root);
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: "range",
@@ -137,18 +135,18 @@ describe("date picker", () => {
     );
     expect(
       [...root.querySelectorAll("button")].find(
-        (button) => button.textContent === "Apply",
+        (b) => b.textContent === "Apply",
       ).disabled,
     ).toBe(true);
     [...root.querySelectorAll("button")]
-      .find((button) => button.textContent === "Clear")
+      .find((b) => b.textContent === "Clear")
       .click();
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
   it("Escape closes without applying draft changes", () => {
     const { root, onChange } = setup();
-    clickDay(root, "2026-11-21");
+    day(root, "2026-11-21");
     root
       .querySelector("#event-date-picker")
       .dispatchEvent(
@@ -158,23 +156,5 @@ describe("date picker", () => {
     expect(
       root.querySelector(".date-filter__trigger").getAttribute("aria-expanded"),
     ).toBe("false");
-  });
-});
-
-describe("compareDayKeys", () => {
-  it("orders day keys chronologically across months and years", () => {
-    const keys = ["2027-01-02", "2026-11-21", "2026-12-01", "2026-11-03"];
-    expect([...keys].sort(compareDayKeys)).toEqual([
-      "2026-11-03",
-      "2026-11-21",
-      "2026-12-01",
-      "2027-01-02",
-    ]);
-  });
-
-  it("returns 0 for equal keys and a signed result otherwise", () => {
-    expect(compareDayKeys("2026-11-21", "2026-11-21")).toBe(0);
-    expect(compareDayKeys("2026-11-20", "2026-11-21")).toBeLessThan(0);
-    expect(compareDayKeys("2026-11-22", "2026-11-21")).toBeGreaterThan(0);
   });
 });

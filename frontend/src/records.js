@@ -1,20 +1,18 @@
 /**
- * Building and validating the records this app saves, shared by both writers.
- *
- * A "record" is one JSON document saved in a user's AT Protocol account (an event, a
- * listener, ...). Each record type has a schema, its "lexicon", in lexicons/*.json; the
- * functions here mirror those schemas. Terms:
- * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * Lexicon record building + validation (mirrors lexicons/*.json), shared by both writers.
  * @module records
  */
-
-import eventLexicon from "../../lexicons/app/communitymap/event.json";
 
 export const EVENT_NSID = "app.communitymap.event";
 export const LISTENER_NSID = "app.communitymap.listener";
 
-const bytes = (text) => new TextEncoder().encode(text).length; // lexicon maxLength = UTF-8 bytes
-const eventFields = eventLexicon.defs.main.record.properties;
+const bytes = (s) => new TextEncoder().encode(s).length; // lexicon maxLength = UTF-8 bytes
+
+// Keep these form limits aligned with lexicons/app/communitymap/event.json.
+export const EVENT_TEXT_LIMITS = Object.freeze({
+  name: Object.freeze({ maxLength: 1000, maxGraphemes: 100 }),
+  description: Object.freeze({ maxLength: 30000, maxGraphemes: 3000 }),
+});
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function countCharacters(text) {
@@ -38,15 +36,13 @@ function textLengthError(text, { maxLength, maxGraphemes }, label) {
  * @returns {string[]}
  */
 export function parseTags(input) {
-  const tagCandidates = Array.isArray(input)
-    ? input
-    : String(input || "").split(",");
-  const normalizedTags = [];
-  for (const rawTag of tagCandidates) {
-    const tag = rawTag.trim().replace(/^#+/, "").toLowerCase();
-    if (tag && !normalizedTags.includes(tag)) normalizedTags.push(tag);
+  const parts = Array.isArray(input) ? input : String(input || "").split(",");
+  const out = [];
+  for (const raw of parts) {
+    const t = raw.trim().replace(/^#+/, "").toLowerCase();
+    if (t && !out.includes(t)) out.push(t);
   }
-  return normalizedTags;
+  return out;
 }
 
 /**
@@ -58,30 +54,26 @@ export function parseTags(input) {
  * @returns {object}
  */
 export function buildEventRecord(input) {
-  const toTrimmedString = (value) =>
-    value == null ? "" : String(value).trim();
-  const location = { name: toTrimmedString(input.locationName) };
-  if (toTrimmedString(input.address))
-    location.address = toTrimmedString(input.address);
-  if (toTrimmedString(input.lat) !== "" && toTrimmedString(input.lng) !== "") {
-    location.lat = String(Number(toTrimmedString(input.lat)));
-    location.lng = String(Number(toTrimmedString(input.lng)));
+  const str = (v) => (v == null ? "" : String(v).trim());
+  const location = { name: str(input.locationName) };
+  if (str(input.address)) location.address = str(input.address);
+  if (str(input.lat) !== "" && str(input.lng) !== "") {
+    location.lat = String(Number(str(input.lat)));
+    location.lng = String(Number(str(input.lng)));
   }
   const record = {
     $type: EVENT_NSID,
-    name: toTrimmedString(input.name),
+    name: str(input.name),
     startsAt: input.startsAt,
     endsAt: input.endsAt,
     location,
     createdAt: input.createdAt || new Date().toISOString(),
   };
-  if (toTrimmedString(input.description))
-    record.description = toTrimmedString(input.description);
+  if (str(input.description)) record.description = str(input.description);
   const tags = parseTags(input.tags || []);
   if (tags.length) record.tags = tags;
-  if (toTrimmedString(input.group)) record.group = toTrimmedString(input.group);
-  if (toTrimmedString(input.sourceUrl))
-    record.sourceUrl = toTrimmedString(input.sourceUrl);
+  if (str(input.group)) record.group = str(input.group);
+  if (str(input.sourceUrl)) record.sourceUrl = str(input.sourceUrl);
   return record;
 }
 
@@ -100,61 +92,60 @@ export function buildListenerRecord(subject, hashtag) {
   };
 }
 
-const isDate = (value) =>
-  typeof value === "string" && value !== "" && !Number.isNaN(Date.parse(value));
+const isDate = (s) =>
+  typeof s === "string" && s !== "" && !Number.isNaN(Date.parse(s));
 
 /**
- * Validate an event record against its schema (lexicon). Returns field → message (empty = valid).
+ * Validate an event record against the lexicon. Returns field → message (empty = valid).
  * Field keys: name, description, startsAt, endsAt, locationName, address, coords, tags, group.
- * @param {object} record event record
+ * @param {object} r event record
  * @returns {Record<string, string>}
  */
-export function validateEventRecord(record) {
-  const errors = {};
-  const titleError = record.name
-    ? textLengthError(record.name, eventFields.name, "Title")
+export function validateEventRecord(r) {
+  const e = {};
+  const titleError = r.name
+    ? textLengthError(r.name, EVENT_TEXT_LIMITS.name, "Title")
     : "Title is required.";
   const descriptionError = textLengthError(
-    record.description,
-    eventFields.description,
+    r.description,
+    EVENT_TEXT_LIMITS.description,
     "Description",
   );
-  if (titleError) errors.name = titleError;
-  if (descriptionError) errors.description = descriptionError;
-  if (!isDate(record.startsAt)) errors.startsAt = "Start time is required.";
-  if (!isDate(record.endsAt)) errors.endsAt = "End time is required.";
+  if (titleError) e.name = titleError;
+  if (descriptionError) e.description = descriptionError;
+  if (!isDate(r.startsAt)) e.startsAt = "Start time is required.";
+  if (!isDate(r.endsAt)) e.endsAt = "End time is required.";
   else if (
-    isDate(record.startsAt) &&
-    Date.parse(record.endsAt) <= Date.parse(record.startsAt)
+    isDate(r.startsAt) &&
+    Date.parse(r.endsAt) <= Date.parse(r.startsAt)
   ) {
-    errors.endsAt = "End must be after start.";
+    e.endsAt = "End must be after start.";
   }
-  const eventLocation = record.location || {};
-  if (!eventLocation.name) errors.locationName = "Location name is required.";
-  else if (bytes(eventLocation.name) > 200)
-    errors.locationName = "Location name is too long (max 200).";
-  if (eventLocation.address && bytes(eventLocation.address) > 300)
-    errors.address = "Address is too long (max 300).";
-  const coordinatesError = validateCoords(eventLocation.lat, eventLocation.lng);
-  if (coordinatesError) errors.coords = coordinatesError;
-  const tags = record.tags || [];
-  if (tags.length > 10) errors.tags = "At most 10 tags.";
-  else if (tags.some((tag) => bytes(tag) > 32))
-    errors.tags = "Each tag must be 32 characters or fewer.";
-  if (record.group && bytes(record.group) > 100)
-    errors.group = "Group is too long (max 100).";
-  return errors;
+  const loc = r.location || {};
+  if (!loc.name) e.locationName = "Location name is required.";
+  else if (bytes(loc.name) > 200)
+    e.locationName = "Location name is too long (max 200).";
+  if (loc.address && bytes(loc.address) > 300)
+    e.address = "Address is too long (max 300).";
+  const coordsErr = validateCoords(loc.lat, loc.lng);
+  if (coordsErr) e.coords = coordsErr;
+  const tags = r.tags || [];
+  if (tags.length > 10) e.tags = "At most 10 tags.";
+  else if (tags.some((t) => bytes(t) > 32))
+    e.tags = "Each tag must be 32 characters or fewer.";
+  if (r.group && bytes(r.group) > 100) e.group = "Group is too long (max 100).";
+  return e;
 }
 
 function validateCoords(lat, lng) {
   if (lat == null && lng == null) return null;
   if (lat == null || lng == null)
     return "Enter both latitude and longitude, or neither.";
-  const latitude = Number(lat);
-  const longitude = Number(lng);
-  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90)
+  const a = Number(lat);
+  const b = Number(lng);
+  if (!Number.isFinite(a) || Math.abs(a) > 90)
     return "Latitude must be between -90 and 90.";
-  if (!Number.isFinite(longitude) || Math.abs(longitude) > 180)
+  if (!Number.isFinite(b) || Math.abs(b) > 180)
     return "Longitude must be between -180 and 180.";
   return null;
 }
@@ -165,27 +156,21 @@ function validateCoords(lat, lng) {
  * @returns {string|null} error message
  */
 export function validateHashtag(tag) {
-  const normalizedTag = String(tag || "")
+  const t = String(tag || "")
     .trim()
     .replace(/^#+/, "");
-  if (!normalizedTag) return null;
-  if (bytes(normalizedTag) > 64) return "Hashtag is too long (max 64).";
-  if (/\s/.test(normalizedTag)) return "Hashtag cannot contain spaces.";
+  if (!t) return null;
+  if (bytes(t) > 64) return "Hashtag is too long (max 64).";
+  if (/\s/.test(t)) return "Hashtag cannot contain spaces.";
   return null;
 }
 
 /**
- * Split a record's address, its AT URI, into its three parts:
- * at://<owner's account DID>/<record type NSID>/<record key>.
+ * Parse an at:// URI.
  * @param {string} uri
- * @returns {{repoDid: string, collection: string, recordKey: string}|null}
- *   repoDid: the DID of the account whose repository holds the record;
- *   collection: the record type, e.g. "app.communitymap.event";
- *   recordKey: the record's key within that collection (AT Protocol "rkey")
+ * @returns {{did: string, collection: string, rkey: string}|null}
  */
 export function parseAtUri(uri) {
-  const match = /^at:\/\/([^/]+)\/([^/]+)\/([^/?#]+)$/.exec(uri || "");
-  return match
-    ? { repoDid: match[1], collection: match[2], recordKey: match[3] }
-    : null;
+  const m = /^at:\/\/([^/]+)\/([^/]+)\/([^/?#]+)$/.exec(uri || "");
+  return m ? { did: m[1], collection: m[2], rkey: m[3] } : null;
 }

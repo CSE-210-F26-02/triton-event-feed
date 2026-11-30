@@ -12,7 +12,7 @@ import { getStorage, storageGet, storageSet } from "./util.js";
 
 /**
  * Create a cache.
- * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [options]
+ * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [opts]
  * @returns {Cache}
  */
 export function createCache({
@@ -20,13 +20,13 @@ export function createCache({
   prefix = "cm:cache:",
   now = Date.now,
 } = {}) {
-  const keyOf = (key) => prefix + key;
+  const keyOf = (k) => prefix + k;
 
   function get(key) {
-    const storedJson = storageGet(storage, keyOf(key));
-    if (!storedJson) return null;
+    const raw = storageGet(storage, keyOf(key));
+    if (!raw) return null;
     try {
-      const entry = JSON.parse(storedJson);
+      const entry = JSON.parse(raw);
       return entry && "value" in entry ? entry : null;
     } catch {
       return null;
@@ -34,10 +34,10 @@ export function createCache({
   }
 
   function set(key, value) {
-    const serializedEntry = JSON.stringify({ value, savedAt: now() });
-    if (storageSet(storage, keyOf(key), serializedEntry)) return true;
+    const raw = JSON.stringify({ value, savedAt: now() });
+    if (storageSet(storage, keyOf(key), raw)) return true;
     clear(); // probably quota: drop our old entries and retry once
-    return storageSet(storage, keyOf(key), serializedEntry);
+    return storageSet(storage, keyOf(key), raw);
   }
 
   function remove(key) {
@@ -46,10 +46,9 @@ export function createCache({
 
   function clear() {
     try {
-      for (let index = storage.length - 1; index >= 0; index--) {
-        const storageKey = storage.key(index);
-        if (storageKey && storageKey.startsWith(prefix))
-          storage.removeItem(storageKey);
+      for (let i = storage.length - 1; i >= 0; i--) {
+        const k = storage.key(i);
+        if (k && k.startsWith(prefix)) storage.removeItem(k);
       }
     } catch {
       /* storage unavailable */

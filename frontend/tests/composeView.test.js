@@ -1,7 +1,8 @@
+import eventLexicon from "../../lexicons/app/communitymap/event.json";
 import { describe, expect, it, vi } from "vitest";
-import { saveErrorMessage } from "../src/eventPublisher.js";
 import {
   buildEventRecord,
+  EVENT_TEXT_LIMITS,
   parseTags,
   validateEventRecord,
 } from "../src/records.js";
@@ -32,6 +33,11 @@ const valid = {
 };
 
 describe("records", () => {
+  it("keeps the form limits aligned with the lexicon", () => {
+    const { name, description } = eventLexicon.defs.main.record.properties;
+    expect(name).toMatchObject(EVENT_TEXT_LIMITS.name);
+    expect(description).toMatchObject(EVENT_TEXT_LIMITS.description);
+  });
   it("normalizes tags like the backend", () => {
     expect(parseTags(" #Food, music ,food,, ")).toEqual(["food", "music"]);
   });
@@ -233,18 +239,17 @@ describe("compose validation", () => {
 });
 
 describe("compose submit", () => {
-  const fillForm = (form, values) =>
-    Object.entries(values).forEach(([fieldName, fieldValue]) => {
-      form.elements[fieldName].value = fieldValue;
+  const fill = (form, values) =>
+    Object.entries(values).forEach(([k, v]) => {
+      form.elements[k].value = v;
     });
-  const flush = () =>
-    new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
+  const flush = () => new Promise((r) => setTimeout(r, 0));
 
   it("updates the counter, announces the time error and blocks invalid times", () => {
     const view = createComposeView({ getWriter: () => null });
     view.open();
     const form = view.element.querySelector("form");
-    fillForm(form, { ...valid, description: "🎉", endsAt: valid.startsAt });
+    fill(form, { ...valid, description: "🎉", endsAt: valid.startsAt });
     form.elements.description.dispatchEvent(
       new Event("input", { bubbles: true }),
     );
@@ -296,21 +301,11 @@ describe("compose submit", () => {
     const view = createComposeView({ getWriter: () => writer, onSaved });
     view.open();
     const form = view.element.querySelector("form");
-    const timeZone = "America/New_York";
-    fillForm(form, {
-      ...valid,
-      timeZone,
-      startsAt: isoToLocalInput(new Date(futureStart), timeZone),
-      endsAt: isoToLocalInput(new Date(futureStart + 7_200_000), timeZone),
-      hashtag: "#StudyJam",
-    });
+    fill(form, { ...valid, hashtag: "#StudyJam" });
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     expect(writer.createEvent.mock.calls[0][0]).toMatchObject({
       name: "Study jam",
-      startsAt: new Date(
-        Math.floor(futureStart / 60_000) * 60_000,
-      ).toISOString(),
       location: { name: "Geisel" },
     });
     expect(writer.createListener).toHaveBeenCalledWith(
@@ -326,14 +321,14 @@ describe("compose submit", () => {
       createListener: vi.fn(),
     };
     const view = createComposeView({ getWriter: () => writer });
-    const event = sampleEvent({ createdAt: "2026-11-01T00:00:00.000Z" });
-    view.open(event);
+    const ev = sampleEvent({ createdAt: "2026-11-01T00:00:00.000Z" });
+    view.open(ev);
     view.element
       .querySelector("form")
       .dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
-    const [recordKey, record] = writer.updateEvent.mock.calls[0];
-    expect(recordKey).toBe("3kabc");
+    const [rkey, record] = writer.updateEvent.mock.calls[0];
+    expect(rkey).toBe("3kabc");
     expect(record.createdAt).toBe("2026-11-01T00:00:00.000Z");
     expect(writer.createListener).not.toHaveBeenCalled();
   });
@@ -347,121 +342,6 @@ describe("compose submit", () => {
       .dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     expect(writer.createEvent).not.toHaveBeenCalled();
-  });
-
-  const openFilled = (writer, opts = {}) => {
-    const view = createComposeView({ getWriter: () => writer, ...opts });
-    view.open();
-    const form = view.element.querySelector("form");
-    fillForm(form, valid);
-    return { view, form };
-  };
-  const submitForm = (form) =>
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
-
-  it("passes the uri, record and isNew to onSaved (for optimistic UI + redirect)", async () => {
-    const writer = {
-      createEvent: vi.fn(async () => ({ uri: "at://d/e/r1", cid: "c1" })),
-    };
-    const onSaved = vi.fn();
-    const { form } = openFilled(writer, { onSaved });
-    submitForm(form);
-    await flush();
-    expect(onSaved).toHaveBeenCalledWith({
-      uri: "at://d/e/r1",
-      cid: "c1",
-      isNew: true,
-      record: expect.objectContaining({ name: "Study jam" }),
-    });
-  });
-
-  it("on network failure keeps the input, shows an alert and retries successfully", async () => {
-    const writer = {
-      createEvent: vi
-        .fn()
-        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-        .mockResolvedValueOnce({ uri: "at://d/e/r1" }),
-    };
-    const onSaved = vi.fn();
-    const { form } = openFilled(writer, { onSaved });
-    submitForm(form);
-    await flush();
-    const status = form.querySelector(".form-status");
-    expect(status.getAttribute("role")).toBe("alert");
-    expect(status.textContent).toMatch(/Network error/);
-    expect(readForm(form)).toMatchObject({ name: "Study jam" });
-    expect(onSaved).not.toHaveBeenCalled();
-
-    form.querySelector("[data-action=retry]").click();
-    await flush();
-    expect(writer.createEvent).toHaveBeenCalledTimes(2);
-    expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(form.querySelector("[data-action=retry]")).toBeNull();
-  });
-
-  it("ignores a second submit while the first is in flight (no duplicate event)", async () => {
-    const writer = { createEvent: vi.fn(async () => ({ uri: "at://d/e/r1" })) };
-    const { form } = openFilled(writer);
-    submitForm(form);
-    submitForm(form);
-    await flush();
-    expect(writer.createEvent).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows a loading state while posting and restores it afterwards", async () => {
-    let finishWrite;
-    const writer = {
-      createEvent: vi.fn(
-        () => new Promise((resolveWrite) => (finishWrite = resolveWrite)),
-      ),
-    };
-    const { form } = openFilled(writer);
-    const submitButton = form.querySelector("[type=submit]");
-    submitForm(form);
-    expect(submitButton.disabled).toBe(true);
-    expect(submitButton.textContent).toBe("Posting…");
-    expect(form.getAttribute("aria-busy")).toBe("true");
-    finishWrite({ uri: "at://d/e/r1" });
-    await flush();
-    expect(submitButton.disabled).toBe(false);
-    expect(submitButton.textContent).toBe("Create event");
-    expect(form.hasAttribute("aria-busy")).toBe(false);
-  });
-
-  it("retrying after a listener failure does not create the event twice", async () => {
-    const writer = {
-      createEvent: vi.fn(async () => ({ uri: "at://d/e/r1" })),
-      createListener: vi
-        .fn()
-        .mockRejectedValueOnce(new Error("boom"))
-        .mockResolvedValueOnce({}),
-    };
-    const onSaved = vi.fn();
-    const { form } = openFilled(writer, { onSaved });
-    form.elements.hashtag.value = "#jam";
-    submitForm(form);
-    await flush();
-    expect(form.querySelector(".form-status").textContent).toBe(
-      "Could not save: boom",
-    );
-    form.querySelector("[data-action=retry]").click();
-    await flush();
-    expect(writer.createEvent).toHaveBeenCalledTimes(1);
-    expect(writer.createListener).toHaveBeenCalledTimes(2);
-    expect(onSaved).toHaveBeenCalledTimes(1);
-  });
-
-  it("maps errors to user-facing messages", () => {
-    const xrpc = (error) =>
-      Object.assign(new Error(error), { name: "XrpcError", error });
-    expect(saveErrorMessage(xrpc("ExpiredToken"))).toMatch(/session expired/);
-    expect(saveErrorMessage(xrpc("InvalidToken"))).toMatch(/session expired/);
-    expect(saveErrorMessage(new TypeError("Failed to fetch"))).toMatch(
-      /Network error/,
-    );
-    expect(saveErrorMessage(xrpc("InvalidRecord"))).toBe(
-      "Could not save: InvalidRecord",
-    );
   });
 
   it("deletes after confirmation", async () => {

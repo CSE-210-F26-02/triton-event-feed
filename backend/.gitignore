@@ -149,10 +149,8 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
-# Environments (copy .env.example to .env; never commit real .env files)
+# Environments
 .env
-.env.*
-!.env.example
 .envrc
 .venv
 env/

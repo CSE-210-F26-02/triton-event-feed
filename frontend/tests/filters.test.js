@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { toQueryString } from "../src/api.js";
 import {
-  DEFAULT_SORT_ORDER,
   EMPTY_FILTERS,
-  SORT_ORDERS,
   buildEventQuery,
-  formatBoundingBox,
-  normalizeSortOrder,
   coordsOf,
   groupByDay,
   haversineKm,
-  isEnded,
   isUpdated,
   sortByDistance,
   toggleTag,
@@ -23,24 +18,19 @@ describe("buildEventQuery", () => {
     });
   });
 
-  it("includes tags (repeatable), group, trimmed search text (sent as q) and cursor", () => {
-    const params = buildEventQuery(
-      {
-        tags: ["food", "music"],
-        group: "ACM",
-        searchText: "  tacos ",
-        nearMe: false,
-      },
+  it("includes tags (repeatable), group, trimmed q and cursor", () => {
+    const p = buildEventQuery(
+      { tags: ["food", "music"], group: "ACM", q: "  tacos ", nearMe: false },
       { cursor: "c1", limit: 5 },
     );
-    expect(params).toEqual({
+    expect(p).toEqual({
       limit: 5,
       tag: ["food", "music"],
       group: "ACM",
       q: "tacos",
       cursor: "c1",
     });
-    expect(toQueryString(params)).toBe(
+    expect(toQueryString(p)).toBe(
       "?limit=5&tag=food&tag=music&group=ACM&q=tacos&cursor=c1",
     );
   });
@@ -56,9 +46,9 @@ describe("distance", () => {
     const geisel = { lat: 32.8811, lng: -117.2376 };
     expect(haversineKm(geisel, geisel)).toBe(0);
     // UCSD -> downtown San Diego is ~ 18 km
-    const distanceKm = haversineKm(geisel, { lat: 32.7157, lng: -117.1611 });
-    expect(distanceKm).toBeGreaterThan(17);
-    expect(distanceKm).toBeLessThan(21);
+    const d = haversineKm(geisel, { lat: 32.7157, lng: -117.1611 });
+    expect(d).toBeGreaterThan(17);
+    expect(d).toBeLessThan(21);
   });
 
   it("coordsOf parses strings and rejects junk", () => {
@@ -72,20 +62,15 @@ describe("distance", () => {
   });
 
   it("sorts nearest first; no-coords last, stable, annotated", () => {
-    const myLocation = { lat: 32.88, lng: -117.23 };
+    const me = { lat: 32.88, lng: -117.23 };
     const far = { uri: "far", location: { lat: "32.70", lng: "-117.16" } };
     const near = { uri: "near", location: { lat: "32.881", lng: "-117.231" } };
     const none1 = { uri: "none1", location: { name: "x" } };
     const none2 = { uri: "none2", location: { name: "y" } };
-    const sortedEvents = sortByDistance([none1, far, none2, near], myLocation);
-    expect(sortedEvents.map((event) => event.uri)).toEqual([
-      "near",
-      "far",
-      "none1",
-      "none2",
-    ]);
-    expect(sortedEvents[0].distanceKm).toBeLessThan(1);
-    expect(sortedEvents[2].distanceKm).toBeNull();
+    const out = sortByDistance([none1, far, none2, near], me);
+    expect(out.map((e) => e.uri)).toEqual(["near", "far", "none1", "none2"]);
+    expect(out[0].distanceKm).toBeLessThan(1);
+    expect(out[2].distanceKm).toBeNull();
   });
 });
 
@@ -145,89 +130,5 @@ describe("isUpdated", () => {
       }),
     ).toBe(false);
     expect(isUpdated({})).toBe(false);
-  });
-});
-
-describe("isEnded", () => {
-  const now = new Date("2026-11-11T20:00:00Z");
-  it("is true after endsAt or when the backend marks it ended", () => {
-    expect(isEnded({ endsAt: "2026-11-11T19:59:59Z" }, now)).toBe(true);
-    expect(isEnded({ endsAt: "2026-11-11T20:00:01Z" }, now)).toBe(false);
-    expect(
-      isEnded({ status: "ended", endsAt: "2030-01-01T00:00:00Z" }, now),
-    ).toBe(true);
-    expect(isEnded({ endsAt: "not a date" }, now)).toBe(false);
-  });
-});
-
-describe("buildEventQuery sort (#sorting)", () => {
-  it("defaults to soonest, which is the server default and never sent", () => {
-    expect(EMPTY_FILTERS.sort).toBe(DEFAULT_SORT_ORDER);
-    expect(DEFAULT_SORT_ORDER).toBe(SORT_ORDERS.SOONEST);
-    expect(buildEventQuery({ ...EMPTY_FILTERS })).not.toHaveProperty("sort");
-  });
-
-  it("sends a non-default sort order", () => {
-    expect(
-      buildEventQuery({ ...EMPTY_FILTERS, sort: SORT_ORDERS.NEWEST }).sort,
-    ).toBe("newest");
-  });
-
-  it("never sends an unknown or malformed sort order", () => {
-    for (const sort of ["bogus", "", null, undefined, 7, { evil: true }]) {
-      expect(buildEventQuery({ ...EMPTY_FILTERS, sort })).not.toHaveProperty(
-        "sort",
-      );
-    }
-  });
-});
-
-describe("normalizeSortOrder", () => {
-  it("keeps known orders and falls back to the default for anything else", () => {
-    expect(normalizeSortOrder("soonest")).toBe("soonest");
-    expect(normalizeSortOrder("newest")).toBe("newest");
-    expect(normalizeSortOrder("NEWEST")).toBe(DEFAULT_SORT_ORDER);
-    expect(normalizeSortOrder(undefined)).toBe(DEFAULT_SORT_ORDER);
-    expect(normalizeSortOrder(["newest"])).toBe(DEFAULT_SORT_ORDER);
-  });
-});
-
-describe("buildEventQuery bbox", () => {
-  it("formats a bounding box as west,south,east,north", () => {
-    expect(
-      buildEventQuery(EMPTY_FILTERS, {
-        bbox: { west: -117.3, south: 32.8, east: -117.2, north: 32.9 },
-      }).bbox,
-    ).toBe("-117.3,32.8,-117.2,32.9");
-  });
-
-  it("passes a preformatted bbox string through (trimmed)", () => {
-    expect(buildEventQuery(EMPTY_FILTERS, { bbox: " 1,2,3,4 " }).bbox).toBe(
-      "1,2,3,4",
-    );
-  });
-
-  it("omits bbox when absent", () => {
-    expect(buildEventQuery(EMPTY_FILTERS)).not.toHaveProperty("bbox");
-    expect(buildEventQuery(EMPTY_FILTERS, { bbox: null })).not.toHaveProperty(
-      "bbox",
-    );
-  });
-});
-
-describe("formatBoundingBox", () => {
-  it("rejects boxes with missing, non-numeric or non-finite edges", () => {
-    expect(formatBoundingBox({ west: 1, south: 2, east: 3 })).toBeNull();
-    expect(
-      formatBoundingBox({ west: "1", south: 2, east: 3, north: 4 }),
-    ).toBeNull();
-    expect(
-      formatBoundingBox({ west: NaN, south: 2, east: 3, north: 4 }),
-    ).toBeNull();
-    expect(
-      formatBoundingBox({ west: 1, south: 2, east: Infinity, north: 4 }),
-    ).toBeNull();
-    expect(formatBoundingBox("   ")).toBeNull();
-    expect(formatBoundingBox(undefined)).toBeNull();
   });
 });

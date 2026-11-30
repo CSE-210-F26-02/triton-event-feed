@@ -1,219 +1,220 @@
 /**
- * Event subscriptions (#19): "notify me when this event changes".
- *
- * On the AT Protocol network each user's data lives in their own account, stored on a
- * server they choose (their "PDS"). So a subscription is not a row in our database: it
- * is an app.communitymap.subscription record (a small JSON document) saved in the
- * subscriber's own account. Subscribing saves one (createRecord), unsubscribing deletes
- * it (deleteRecord), and the list is read back with com.atproto.repo.listRecords.
- * Because the records live in the user's account, subscriptions survive reloads and
- * follow the user to other devices and apps. Like every AT Protocol record, they are
- * public. Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
- *
- * The backend's indexer reads the same records from the network (Jetstream), so it
- * knows to notify this account (by its DID) when a subscribed event changes; see
- * notifications.js. Records that break the schema (lexicon), e.g. written by another
- * app, are ignored here and by the indexer.
+ * Anonymous event subscriptions + live notifications (SSE with reconnect and catch-up).
  * @module subscriptions
  */
-import { isEnded } from "./filters.js";
-import { isPlainObject } from "./lexicon/eventView.js";
 import {
-  buildSubscriptionRecord,
-  validateSubscription,
-} from "./lexicon/validateSubscription.js";
-import { parseAtUri } from "./records.js";
+  getStorage,
+  randomId,
+  runInBackground,
+  storageGet,
+  storageSet,
+} from "./util.js";
 
-/** Why a subscribe / unsubscribe request was refused before reaching the user's PDS. */
-export const SUBSCRIPTION_ERROR = Object.freeze({
-  loginRequired: "login-required",
-  eventEnded: "event-ended",
-  invalidEvent: "invalid-event",
-});
+const ID_KEY = "cm:subscriber-id";
+const LAST_KEY = "cm:last-notification-id";
+const ASKED_KEY = "cm:notify-asked";
 
-/** Error with a SUBSCRIPTION_ERROR `code`, so the UI can pick the right message. */
-export class SubscriptionError extends Error {
-  /**
-   * @param {string} code one of SUBSCRIPTION_ERROR
-   * @param {string} message
-   * @param {import('./lexicon/registry.js').ValidationIssue[]} [issues]
-   */
-  constructor(code, message, issues = []) {
-    super(message);
-    this.name = "SubscriptionError";
-    this.code = code;
-    this.issues = issues;
+/**
+ * Get (or create and persist) the anonymous subscriber id.
+ * @param {Storage|null} storage
+ * @returns {string}
+ */
+export function getSubscriberId(storage) {
+  let id = storageGet(storage, ID_KEY);
+  if (!id) {
+    id = globalThis.crypto?.randomUUID?.() ?? randomId(24);
+    storageSet(storage, ID_KEY, id);
   }
+  return id;
 }
 
 /**
- * The part of the account writer (it saves records in the user's account, on their PDS)
- * this module needs. Every LoginMethod (src/login/) implements it.
- * @typedef {object} SubscriptionRepo
- * @property {string} did the logged-in user's permanent account id (DID)
- * @property {() => Promise<import('./atproto.js').ListedRecord[]>} listSubscriptions
- * @property {(record: object) => Promise<{uri: string, cid: string}>} createSubscription
- * @property {(recordKey: string) => Promise<unknown>} deleteSubscription
+ * Pure catch-up merge: keep notifications newer than `lastId`, sorted by id, deduped.
+ * @param {number|null} lastId
+ * @param {{id: number}[]} list
+ * @returns {{fresh: object[], lastId: number|null}}
  */
-
-/**
- * Pure: turn listed subscription records into eventUri → [subscription record keys].
- * An event can have several records (e.g. subscribed from two tabs at once); all are
- * kept so unsubscribing removes every one. Invalid records are counted, not kept.
- * @param {unknown} listed the subscription records read back from the user's account
- *   (com.atproto.repo.listRecords entries)
- * @returns {{recordKeysByEvent: Map<string, string[]>, skippedCount: number}}
- */
-export function indexSubscriptionRecords(listed) {
-  const recordKeysByEvent = new Map();
-  let skippedCount = 0;
-  for (const entry of Array.isArray(listed) ? listed : []) {
-    const recordKey = parseAtUri(entry?.uri)?.recordKey;
-    if (!recordKey || !validateSubscription(entry.value).ok) {
-      skippedCount++;
-      continue;
-    }
-    const eventUri = entry.value.subject.uri;
-    recordKeysByEvent.set(eventUri, [
-      ...(recordKeysByEvent.get(eventUri) ?? []),
-      recordKey,
-    ]);
-  }
-  return { recordKeysByEvent, skippedCount };
+export function mergeNotifications(lastId, list) {
+  const seen = new Set();
+  const fresh = (list || [])
+    .filter(
+      (n) => typeof n.id === "number" && (lastId == null || n.id > lastId),
+    )
+    .filter((n) => !seen.has(n.id) && seen.add(n.id))
+    .sort((a, b) => a.id - b.id);
+  const next = fresh.length ? fresh[fresh.length - 1].id : lastId;
+  return { fresh, lastId: next };
 }
 
 /**
- * Check an event can be subscribed to and build its validated record.
- * @param {unknown} event EventView
- * @param {Date} now
- * @returns {object} app.communitymap.subscription record
- * @throws {SubscriptionError} eventEnded or invalidEvent
+ * Backoff delay for reconnect attempt `n` (0-based): 1s, 2s, 4s… capped.
+ * @param {number} n @param {number} [baseMs] @param {number} [maxMs]
+ * @returns {number}
  */
-function subscriptionRecordFor(event, now) {
-  if (!isPlainObject(event))
-    throw new SubscriptionError(
-      SUBSCRIPTION_ERROR.invalidEvent,
-      "That event could not be found.",
-    );
-  if (isEnded(event, now))
-    throw new SubscriptionError(
-      SUBSCRIPTION_ERROR.eventEnded,
-      "This event has ended, so it can't be subscribed to.",
-    );
-  const record = buildSubscriptionRecord(event, now.toISOString());
-  const result = validateSubscription(record);
-  if (!result.ok)
-    throw new SubscriptionError(
-      SUBSCRIPTION_ERROR.invalidEvent,
-      "This event can't be subscribed to right now.",
-      result.errors,
-    );
-  return record;
+export function backoffMs(n, baseMs = 1000, maxMs = 30000) {
+  return Math.min(maxMs, baseMs * 2 ** n);
 }
 
 /**
- * Create the subscription store.
- * @param {{getRepo: () => SubscriptionRepo|null, onChange?: (subscribed: Set<string>) => void,
- *   now?: () => Date}} deps `getRepo` returns the logged-in account writer, or null
- *   when logged out
- * @returns {{load(): Promise<void>, subscribe(event: object): Promise<boolean>,
- *   unsubscribe(uri: string): Promise<boolean>, toggle(event: object): Promise<boolean>,
- *   clear(): void, has(uri: string): boolean, readonly subscribed: Set<string>,
- *   readonly ownerDid: string|null}}
+ * @param {{api: ReturnType<typeof import('./api.js').createApi>,
+ *   storage?: Storage|null, EventSourceImpl?: typeof EventSource|null,
+ *   NotificationImpl?: typeof Notification|null, toast?: (msg: string) => void,
+ *   onNotification?: (n: object) => void, onChange?: (subscribed: Set<string>) => void,
+ *   baseDelayMs?: number}} opts
  */
 export function createSubscriptions({
-  getRepo,
+  api,
+  storage = getStorage("localStorage"),
+  EventSourceImpl = globalThis.EventSource ?? null,
+  NotificationImpl = globalThis.Notification ?? null,
+  toast = () => {},
+  onNotification = () => {},
   onChange = () => {},
-  now = () => new Date(),
+  baseDelayMs = 1000,
 }) {
-  let recordKeysByEvent = new Map();
-  let ownerDid = null;
-  let loadSequence = 0;
-  const pending = new Set(); // event URIs with a request in flight
+  const subscriberId = getSubscriberId(storage);
+  const subscribed = new Set();
+  let lastId = parseLast(storageGet(storage, LAST_KEY));
+  let source = null;
+  let attempts = 0;
+  let timer = null;
 
-  const changed = () => onChange(new Set(recordKeysByEvent.keys()));
-
-  function requireRepo() {
-    const repo = getRepo();
-    if (repo) return repo;
-    throw new SubscriptionError(
-      SUBSCRIPTION_ERROR.loginRequired,
-      "Log in to subscribe to events.",
-    );
+  function parseLast(v) {
+    const n = v == null ? Number.NaN : Number(v);
+    return Number.isFinite(n) ? n : null;
   }
 
-  /** Replace local state with the logged-in user's records (empty when logged out). */
-  async function load() {
-    const sequence = ++loadSequence;
-    const repo = getRepo();
-    const listed = repo ? await repo.listSubscriptions() : [];
-    if (sequence !== loadSequence) return; // a newer load / clear won
-    recordKeysByEvent = indexSubscriptionRecords(listed).recordKeysByEvent;
-    ownerDid = repo?.did ?? null;
-    changed();
+  function setLast(id) {
+    lastId = id;
+    storageSet(storage, LAST_KEY, id == null ? null : String(id));
   }
 
-  /** Subscribe to `event` (no-op when already subscribed). Resolves to true. */
-  async function subscribe(event) {
-    const repo = requireRepo();
-    const uri = event?.uri;
-    if (recordKeysByEvent.has(uri) || pending.has(uri)) return true;
-    const record = subscriptionRecordFor(event, now());
-    pending.add(uri);
-    try {
-      const created = await repo.createSubscription(record);
-      const recordKey = parseAtUri(created?.uri)?.recordKey;
-      if (recordKey) recordKeysByEvent.set(uri, [recordKey]);
-      else await load(); // created, but the PDS gave no URI: re-list to learn its record key
-    } finally {
-      pending.delete(uri);
-    }
-    changed();
-    return true;
-  }
-
-  /** Delete every subscription record for `uri`. Resolves to false (not subscribed). */
-  async function unsubscribe(uri) {
-    const repo = requireRepo();
-    if (pending.has(uri)) return recordKeysByEvent.has(uri);
-    pending.add(uri);
-    try {
-      for (const recordKey of [...(recordKeysByEvent.get(uri) ?? [])]) {
-        await repo.deleteSubscription(recordKey);
-        const remainingKeys =
-          recordKeysByEvent.get(uri)?.filter((key) => key !== recordKey) ?? [];
-        if (remainingKeys.length) recordKeysByEvent.set(uri, remainingKeys);
-        else recordKeysByEvent.delete(uri);
+  function deliver(n) {
+    toast(n.message);
+    const hidden = globalThis.document?.hidden;
+    if (hidden && NotificationImpl?.permission === "granted") {
+      try {
+        new NotificationImpl("Community Map", {
+          body: n.message,
+          tag: `cm-${n.id}`,
+        });
+      } catch {
+        /* some platforms only allow notifications from a service worker */
       }
-    } finally {
-      pending.delete(uri);
-      changed();
     }
-    return false;
+    onNotification(n);
+  }
+
+  function handle(list) {
+    const { fresh, lastId: next } = mergeNotifications(lastId, list);
+    setLast(next);
+    fresh.forEach(deliver);
+  }
+
+  /** Fetch notifications missed while disconnected. First run only records a baseline. */
+  async function catchUp() {
+    try {
+      const { data } = await api.notifications(subscriberId, lastId);
+      if (lastId == null) {
+        setLast(mergeNotifications(null, data).lastId ?? 0);
+        return;
+      }
+      handle(data);
+    } catch {
+      /* offline; next reconnect retries */
+    }
+  }
+
+  function connect() {
+    if (!EventSourceImpl || source || subscribed.size === 0) return;
+    clearTimeout(timer);
+    source = new EventSourceImpl(api.notificationStreamUrl(subscriberId));
+    source.onopen = () => {
+      attempts = 0;
+      runInBackground(catchUp(), "Catching up on notifications");
+    };
+    source.onmessage = (ev) => {
+      try {
+        handle([JSON.parse(ev.data)]);
+      } catch {
+        /* ignore malformed message */
+      }
+    };
+    source.onerror = () => {
+      disconnect();
+      timer = setTimeout(connect, backoffMs(attempts++, baseDelayMs));
+    };
+  }
+
+  function disconnect() {
+    clearTimeout(timer);
+    if (source) source.close();
+    source = null;
+  }
+
+  async function askPermissionOnce() {
+    if (!NotificationImpl || NotificationImpl.permission !== "default") return;
+    if (storageGet(storage, ASKED_KEY)) return;
+    storageSet(storage, ASKED_KEY, "1");
+    try {
+      await NotificationImpl.requestPermission();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function changed() {
+    onChange(new Set(subscribed));
+    if (subscribed.size) connect();
+    else disconnect();
   }
 
   return {
-    load,
-    subscribe,
-    unsubscribe,
-    /** Subscribe, or unsubscribe when already subscribed. Resolves to the new state. */
-    toggle: (event) =>
-      recordKeysByEvent.has(event?.uri)
-        ? unsubscribe(event.uri)
-        : subscribe(event),
-    /** Forget everything (on logout); cancels an in-flight load. */
-    clear() {
-      loadSequence++;
-      recordKeysByEvent = new Map();
-      ownerDid = null;
+    subscriberId,
+    /** @returns {Set<string>} copy of subscribed event URIs */
+    get subscribed() {
+      return new Set(subscribed);
+    },
+    /** @param {string} uri @returns {boolean} */
+    has: (uri) => subscribed.has(uri),
+    /** Load the server's subscription list and connect the stream if needed. */
+    async load() {
+      try {
+        const { data } = await api.listSubscriptions(subscriberId);
+        subscribed.clear();
+        (data || []).forEach((u) => subscribed.add(u));
+      } catch {
+        /* offline with no cache */
+      }
       changed();
     },
-    has: (uri) => recordKeysByEvent.has(uri),
-    get subscribed() {
-      return new Set(recordKeysByEvent.keys());
+    /**
+     * Toggle a subscription. Asks for Notification permission on the very first subscribe.
+     * @param {string} uri
+     * @returns {Promise<boolean>} new subscribed state
+     */
+    async toggle(uri) {
+      if (subscribed.has(uri)) {
+        await api.unsubscribe(subscriberId, uri);
+        subscribed.delete(uri);
+      } else {
+        await api.subscribe(subscriberId, uri);
+        subscribed.add(uri);
+        runInBackground(
+          askPermissionOnce(),
+          "Asking for notification permission",
+        );
+      }
+      changed();
+      return subscribed.has(uri);
     },
-    get ownerDid() {
-      return ownerDid;
+    /** Reconnect immediately (e.g. on the window "online" event). */
+    reconnectNow() {
+      attempts = 0;
+      disconnect();
+      connect();
     },
+    catchUp,
+    disconnect,
   };
 }

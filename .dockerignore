@@ -1,10 +1,8 @@
-# Anywhere in the tree: backend/.venv and backend/data (the dev database) included.
-**/.venv
+.venv
 **/node_modules
 **/__pycache__
-**/data
+data
 .git
 **/tests
 frontend/vitest.config.js
-# Local settings (may hold secrets); the image is configured by ENV and the host.
-**/.env
+frontend/package*.json

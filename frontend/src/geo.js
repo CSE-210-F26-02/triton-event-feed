@@ -4,7 +4,7 @@
  */
 
 /**
- * @param {{geolocation?: Geolocation|null, timeoutMs?: number}} [options]
+ * @param {{geolocation?: Geolocation|null, timeoutMs?: number}} [opts]
  */
 export function createGeo({
   geolocation = globalThis.navigator?.geolocation ?? null,
@@ -33,15 +33,12 @@ export function createGeo({
         );
       return new Promise((resolve, reject) => {
         geolocation.getCurrentPosition(
-          (browserPosition) => {
-            position = {
-              lat: browserPosition.coords.latitude,
-              lng: browserPosition.coords.longitude,
-            };
+          (p) => {
+            position = { lat: p.coords.latitude, lng: p.coords.longitude };
             resolve(position);
           },
-          (error) =>
-            reject(new Error(error?.message || "Could not get your location")),
+          (err) =>
+            reject(new Error(err?.message || "Could not get your location")),
           { enableHighAccuracy: false, maximumAge: 60000, timeout: timeoutMs },
         );
       });

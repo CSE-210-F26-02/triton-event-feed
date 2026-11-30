@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { card, detailPane } from './helpers.js';
+import { card } from './helpers.js';
 
 // Freeze the app clock so “tomorrow” and the DST offset cannot change during a run.
 // At this instant both Pacific and Eastern time are on December 1.
@@ -13,22 +13,83 @@ const END = `${TOMORROW}T20:00`;
 
 test.use({ locale: 'en-US', timezoneId: 'Asia/Tokyo' });
 
+async function mockEventServices(page) {
+  const did = 'did:plc:henry-test';
+  const uri = `at://${did}/app.communitymap.event/3ktest`;
+  let published;
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const responses = {
+      '/api/config': { devMode: false },
+      '/api/events': { events: published ? [published] : [], cursor: null },
+      '/api/tags': [],
+      '/api/groups': [],
+      '/api/subscriptions': [],
+    };
+    return route.fulfill({
+      status: Object.hasOwn(responses, pathname) ? 200 : 404,
+      json: responses[pathname] ?? {},
+    });
+  });
+  await page.route(
+    'https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?*',
+    (route) =>
+      route.fulfill({
+        json: { did },
+        headers: { 'access-control-allow-origin': '*' },
+      }),
+  );
+  await page.route(`https://plc.directory/${did}`, (route) =>
+    route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        service: [
+          {
+            id: '#atproto_pds',
+            type: 'AtprotoPersonalDataServer',
+            serviceEndpoint: new URL(page.url()).origin,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/xrpc/com.atproto.server.createSession', (route) =>
+    route.fulfill({
+      json: {
+        did,
+        handle: 'henry.test',
+        accessJwt: 'test-access',
+        refreshJwt: 'test-refresh',
+      },
+    }),
+  );
+  await page.route('**/xrpc/com.atproto.repo.createRecord', (route) => {
+    const { record } = route.request().postDataJSON();
+    published = {
+      ...record,
+      uri,
+      authorDid: did,
+      authorHandle: 'henry.test',
+      status: 'upcoming',
+    };
+    return route.fulfill({ json: { uri, cid: 'test-cid' } });
+  });
+}
+
 async function openCreateForm(page) {
   await page.clock.setFixedTime(new Date(NOW));
-  await page.goto('/?mock');
+  await mockEventServices(page);
+  await page.goto('/');
   const createButton = page.getByRole('button', {
     name: 'Create event',
     exact: true,
   });
+  await expect(createButton).toHaveCount(0);
   await page.getByRole('button', { name: 'Log in', exact: true }).click();
   const login = page.getByRole('dialog');
-  await login.getByRole('tab', { name: 'App password' }).click();
-  const passwordPanel = login.getByRole('tabpanel', { name: 'App password' });
-  await passwordPanel.getByLabel('Bluesky handle').fill('henry.test');
-  await passwordPanel.getByLabel('App password').fill('test-app-password');
-  await passwordPanel
-    .getByRole('button', { name: 'Log in', exact: true })
-    .click();
+  await login.getByLabel('Bluesky handle').fill('henry.test');
+  await login.getByLabel('App password').fill('test-app-password');
+  await login.getByRole('button', { name: 'Log in', exact: true }).click();
   await expect(page.locator('#account')).toContainText('@henry.test');
   await createButton.click();
   return page.getByRole('dialog', { name: 'Create event' });
@@ -108,18 +169,18 @@ test('host publishes tomorrow 6–8 PM and sees Pacific time on the posted event
   }
 
   await expect(submitButton(dialog)).toBeEnabled();
+  const publish = page.waitForRequest('**/xrpc/com.atproto.repo.createRecord');
   await submitButton(dialog).click();
+  const { record } = (await publish).postDataJSON();
+  expect(record).toMatchObject({
+    name: EVENT_NAME,
+    description: DESCRIPTION,
+    location: { name: LOCATION },
+    startsAt: '2026-12-02T23:00:00.000Z',
+    endsAt: '2026-12-03T01:00:00.000Z',
+  });
   await expect(dialog).toBeHidden();
-  await expect(page.locator('#toasts')).toContainText('Event posted.');
-  const details = detailPane(page);
-  await expect(
-    details.getByRole('heading', { name: EVENT_NAME }),
-  ).toBeVisible();
-  await expect(details).toContainText(DESCRIPTION);
-  await expect(details).toContainText(LOCATION);
-  await expect(details).toContainText(
-    'December 2, 2026 · 3:00 PM – 5:00 PM PST',
-  );
+  await expect(page.locator('#toasts')).toContainText('Event saved.');
   await expect(card(page, EVENT_NAME)).toContainText('3:00 PM – 5:00 PM');
 });
 

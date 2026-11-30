@@ -1,6 +1,3 @@
-// @vitest-environment node
-// (Reads fixtures from disk via import.meta.url, which must be a file: URL. The default
-// jsdom environment used by the view tests rewrites it, so this suite opts back into node.)
 /**
  * Runs every shared fixture in fixtures/event/ (repo root) through
  * validateEvent. The backend's Python tests run the same files, so both
@@ -18,14 +15,11 @@ const fixturesDir = fileURLToPath(
 
 /** Reads every .json fixture in fixtures/event/<folder>/ as [fileName, data]. */
 function loadFixtures(folder) {
-  const fixtureFolder = join(fixturesDir, folder);
-  return readdirSync(fixtureFolder)
+  const dir = join(fixturesDir, folder);
+  return readdirSync(dir)
     .filter((file) => file.endsWith(".json"))
     .sort()
-    .map((file) => [
-      file,
-      JSON.parse(readFileSync(join(fixtureFolder, file), "utf8")),
-    ]);
+    .map((file) => [file, JSON.parse(readFileSync(join(dir, file), "utf8"))]);
 }
 
 const validFixtures = loadFixtures("valid");
@@ -49,11 +43,9 @@ describe("validateEvent: invalid fixtures", () => {
   it.each(invalidFixtures)("%s", (_file, fixture) => {
     const result = validateEvent(fixture.record);
     expect(result.ok).toBe(false);
-    const messages = result.errors.map((issue) => issue.message);
+    const messages = result.errors.map((e) => e.message);
     expect(
-      messages.some((message) =>
-        message.includes(fixture.expectedErrorContains),
-      ),
+      messages.some((m) => m.includes(fixture.expectedErrorContains)),
       `expected an error containing "${fixture.expectedErrorContains}", got: ${JSON.stringify(messages)}`,
     ).toBe(true);
   });
