@@ -80,7 +80,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 | User story | Spec |
 |---|---|
 | Student discovers and filters events (desktop + mobile) | `e2e/tests/discover.spec.js` |
-| Last-minute Larry: moves location, attendees notified live | `e2e/tests/last-minute-larry.spec.js` |
+| Last-minute Larry: moves location, attendees notified live; edits time and place (details, feed, map); only the host sees Edit/Delete; deletes after an in-page confirmation, or cancels | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
 | Event indexing create/update/delete lifecycle (simulated PDS commits) | `e2e/tests/indexer.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |

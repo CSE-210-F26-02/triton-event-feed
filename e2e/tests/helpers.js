@@ -99,15 +99,26 @@ export async function logInWithAppPassword(page, handle) {
   await page.getByRole('button', { name: 'Create event', exact: true }).waitFor();
 }
 
-/** Fill and submit the "Create event" dialog in demo mode. */
-export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
+/**
+ * Fill and submit the "Create event" dialog in demo mode. Leaves the page on the new
+ * event's detail pane (#8).
+ * @param {import('@playwright/test').Page} page - the open feed
+ * @param {{name: string, location: string, tags?: string, hashtag?: string,
+ *   position?: {lat: string, lng: string}}} event - what to type: the name, place name,
+ *   comma-separated tags, Bluesky hashtag, and map position (default: CAMPUS_POSITION)
+ * @returns {Promise<void>} - resolves once the event's card is in the feed
+ */
+export async function createEvent(
+  page,
+  { name, location, tags = '', hashtag = '', position = CAMPUS_POSITION },
+) {
   await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
   await dialog.getByLabel('Ends').fill(localInput(3));
   await dialog.getByLabel('Location name').fill(location);
-  await fillPosition(dialog);
+  await fillPosition(dialog, position);
   if (tags) await dialog.getByLabel('Tags').fill(tags);
   if (hashtag) await dialog.getByLabel(/Bluesky hashtag/).fill(hashtag);
   await dialog.getByRole('button', { name: 'Create event' }).click();
