@@ -7,6 +7,10 @@ const emptySelection = () => ({
   start: "",
   end: "",
 });
+
+// The YYYY-MM-DD keys are zero-padded, so string order is chronological.
+const compareDates = (first, second) => first.localeCompare(second);
+
 const formatDay = (key) =>
   new Intl.DateTimeFormat("en-US", {
     month: "short",
@@ -98,12 +102,12 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
     if (draft.mode === "multiple") {
       draft.dates = draft.dates.includes(key)
         ? draft.dates.filter((d) => d !== key)
-        : [...draft.dates, key].sort();
+        : [...draft.dates, key].sort(compareDates);
     } else if (!draft.start || draft.end) {
       draft.start = key;
       draft.end = "";
     } else {
-      [draft.start, draft.end] = [draft.start, key].sort();
+      [draft.start, draft.end] = [draft.start, key].sort(compareDates);
     }
     draw();
     picker.querySelector(`[data-date="${key}"]`)?.focus();
