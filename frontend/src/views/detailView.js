@@ -101,26 +101,69 @@ export function renderDetail(ev, opts = {}) {
           )
         : h("p", { class: "muted" }, "No announcements yet."),
     ),
-    opts.canEdit &&
-      h(
-        "div",
-        { class: "card__actions" },
-        h(
-          "button",
-          { type: "button", class: "btn", onclick: () => opts.onEdit?.(ev) },
-          "Edit",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--danger",
-            onclick: () => opts.onDelete?.(ev),
-          },
-          "Delete",
-        ),
-      ),
+    opts.canEdit && renderActions(ev, opts),
   ];
+}
+
+function renderActions(ev, opts) {
+  const actions = h(
+    "div",
+    { class: "card__actions" },
+    h(
+      "button",
+      { type: "button", class: "btn", onclick: () => opts.onEdit?.(ev) },
+      "Edit",
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "btn btn--danger",
+        onclick: () => {
+          actions.replaceChildren(
+            h(
+              "div",
+              {
+                class: "delete-confirm",
+                role: "alertdialog",
+                "aria-labelledby": "detail-delete-title",
+              },
+              h(
+                "p",
+                { id: "detail-delete-title" },
+                `Delete “${ev.name}”? This cannot be undone.`,
+              ),
+              h(
+                "div",
+                { class: "card__actions" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn btn--danger",
+                    onclick: () => opts.onDelete?.(ev),
+                  },
+                  "Confirm delete",
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn",
+                    onclick: () => actions.replaceWith(renderActions(ev, opts)),
+                  },
+                  "Cancel",
+                ),
+              ),
+            ),
+          );
+          actions.querySelector('[role="alertdialog"] button')?.focus();
+        },
+      },
+      "Delete",
+    ),
+  );
+  return actions;
 }
 
 /**

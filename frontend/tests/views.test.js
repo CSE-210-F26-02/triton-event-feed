@@ -117,6 +117,32 @@ describe("detailView", () => {
     expect(root.textContent).toContain("Edit");
   });
 
+  it("keeps edit controls hidden from non-owners and confirms deletion in-page", () => {
+    const root = document.createElement("div");
+    const onDelete = vi.fn();
+    root.append(
+      ...renderDetail(sampleEvent(), { canEdit: false, onDelete }).filter(
+        Boolean,
+      ),
+    );
+    expect(root.textContent).not.toContain("Edit");
+    expect(root.textContent).not.toContain("Delete");
+
+    root.replaceChildren(
+      ...renderDetail(sampleEvent(), { canEdit: true, onDelete }).filter(
+        Boolean,
+      ),
+    );
+    root.querySelector(".btn--danger").click();
+    expect(root.textContent).toContain("This cannot be undone.");
+    expect(onDelete).not.toHaveBeenCalled();
+    root.querySelector(".delete-confirm button:last-child").click();
+    expect(onDelete).not.toHaveBeenCalled();
+    root.querySelector(".btn--danger").click();
+    root.querySelector(".delete-confirm button:first-child").click();
+    expect(onDelete).toHaveBeenCalledWith(sampleEvent());
+  });
+
   it("loads via api.getEvent and handles 404", async () => {
     const api = {
       getEvent: vi.fn(async () => {
