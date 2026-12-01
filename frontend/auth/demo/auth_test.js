@@ -59,17 +59,17 @@ if (initOutcome) {
 }
 
 // Controls
-document.getElementById("bsky-oauth-login").onclick = async (event) => {
+document.getElementById("bsky-oauth-login").onclick = async () => {
     await auth.login(document.getElementById("user-handle").value);
     checkSession();
 };
 
-document.getElementById("password-login").onclick = async (event) => {
+document.getElementById("password-login").onclick = async () => {
     await auth.login(document.getElementById("user-handle").value, document.getElementById("app-pw").value);
     checkSession();
 };
 
-document.getElementById("logout").onclick = async (event) => {
+document.getElementById("logout").onclick = async () => {
     await auth.logout();
     checkSession();
 };

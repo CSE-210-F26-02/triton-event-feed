@@ -9,3 +9,6 @@ data/
 *.egg-info/
 e2e/test-results/
 e2e/playwright-report/
+.auth
+.auth/*
+credentials.js

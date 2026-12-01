@@ -51,3 +51,4 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 - [How the work was split](docs/TEAM.md)
 - [Design decisions to debate](docs/DECISIONS.md)
 - [API and record contracts](docs/CONTRACTS.md) · [Lexicons](lexicons/)
+- [Authorization Testing](docs/AUTHORIZATION.md)
