@@ -4,8 +4,8 @@ import { test, expect } from '@playwright/test';
 import { throttle } from './network.js';
 
 async function expectShell(page) {
-  await expect(page).toHaveTitle(/Community Map/);
-  await expect(page.getByRole('heading', { name: 'Community Map', level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle(/Triton Event Feed/);
+  await expect(page.getByRole('heading', { name: 'Triton Event Feed', level: 1 })).toBeVisible();
   await expect(page.getByRole('search', { name: 'Filter events' })).toBeVisible();
   await expect(page.locator('#list')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('article.card').first()).toBeVisible();
