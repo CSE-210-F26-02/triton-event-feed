@@ -3,7 +3,7 @@
  * validating them: their record type (NSID) and how to build one.
  *
  * Kept apart from validateSubscription.js, which needs @atproto/lexicon and zod, so
- * modules that only save or list subscriptions (repoRecords.js) do not put the
+ * modules that only save or list subscriptions (records/accountWriter.js) do not put the
  * validator into the page's first download (see lexicon/eventSchema.js).
  * @module lexicon/subscriptionSchema
  */

@@ -21,7 +21,7 @@
 import { isEnded } from "./eventStatus.js";
 import { isPlainObject } from "./lexicon/eventView.js";
 import { buildSubscriptionRecord } from "./lexicon/subscriptionSchema.js";
-import { parseAtUri } from "./atUri.js";
+import { parseAtUri } from "./records/recordIdentifiers.js";
 import { createLazyLoader } from "./util.js";
 
 /**
@@ -53,9 +53,11 @@ export const SUBSCRIPTION_ERROR = Object.freeze({
 /** Error with a SUBSCRIPTION_ERROR `code`, so the UI can pick the right message. */
 export class SubscriptionError extends Error {
   /**
-   * @param {string} code one of SUBSCRIPTION_ERROR
-   * @param {string} message
-   * @param {import('./lexicon/registry.js').ValidationIssue[]} [issues]
+   * Create the error.
+   * @param {string} code - one of SUBSCRIPTION_ERROR
+   * @param {string} message - what went wrong, for the user
+   * @param {import('./lexicon/registry.js').ValidationIssue[]} [issues] - the schema
+   *   problems, when the record failed validation
    */
   constructor(code, message, issues = []) {
     super(message);
@@ -70,7 +72,7 @@ export class SubscriptionError extends Error {
  * this module needs. Every LoginMethod (src/login/) implements it.
  * @typedef {object} SubscriptionRepo
  * @property {string} did the logged-in user's permanent account id (DID)
- * @property {() => Promise<import('./atproto.js').ListedRecord[]>} listSubscriptions
+ * @property {() => Promise<import('./records/accountWriter.js').ListedRecord[]>} listSubscriptions
  * @property {(record: object) => Promise<{uri: string, cid: string}>} createSubscription
  * @property {(recordKey: string) => Promise<unknown>} deleteSubscription
  */
@@ -82,7 +84,8 @@ export class SubscriptionError extends Error {
  * @param {unknown} listed the subscription records read back from the user's account
  *   (com.atproto.repo.listRecords entries)
  * @param {SubscriptionValidator} validateSubscription - checks one record's schema
- * @returns {{recordKeysByEvent: Map<string, string[]>, skippedCount: number}}
+ * @returns {{recordKeysByEvent: Map<string, string[]>, skippedCount: number}} - the
+ *   record keys of each subscribed event, and how many invalid records were skipped
  */
 export function indexSubscriptionRecords(listed, validateSubscription) {
   const recordKeysByEvent = new Map();
@@ -105,7 +108,7 @@ export function indexSubscriptionRecords(listed, validateSubscription) {
 /**
  * Check an event can be subscribed to and build its validated record.
  * @param {unknown} event EventView
- * @param {Date} now
+ * @param {Date} now - the current time (the record's createdAt)
  * @param {SubscriptionValidator} validateSubscription - checks the record's schema
  * @returns {object} app.communitymap.subscription record
  * @throws {SubscriptionError} eventEnded or invalidEvent
@@ -141,7 +144,7 @@ function subscriptionRecordFor(event, now, validateSubscription) {
  * @returns {{load(): Promise<void>, subscribe(event: object): Promise<boolean>,
  *   unsubscribe(uri: string): Promise<boolean>, toggle(event: object): Promise<boolean>,
  *   clear(): void, has(uri: string): boolean, readonly subscribed: Set<string>,
- *   readonly ownerDid: string|null}}
+ *   readonly ownerDid: string|null}} - the subscription store
  */
 export function createSubscriptions({
   getRepo,
@@ -156,6 +159,11 @@ export function createSubscriptions({
 
   const changed = () => onChange(new Set(recordKeysByEvent.keys()));
 
+  /**
+   * The logged-in account writer, or an error asking the user to log in.
+   * @returns {SubscriptionRepo} - the account writer
+   * @throws {SubscriptionError} loginRequired while logged out
+   */
   function requireRepo() {
     const repo = getRepo();
     if (repo) return repo;
@@ -180,7 +188,11 @@ export function createSubscriptions({
     changed();
   }
 
-  /** Subscribe to `event` (no-op when already subscribed). Resolves to true. */
+  /**
+   * Subscribe to `event` (no-op when already subscribed).
+   * @param {object} event - the EventView to subscribe to
+   * @returns {Promise<boolean>} - true (subscribed)
+   */
   async function subscribe(event) {
     const repo = requireRepo();
     const uri = event?.uri;
@@ -201,7 +213,12 @@ export function createSubscriptions({
     return true;
   }
 
-  /** Delete every subscription record for `uri`. Resolves to false (not subscribed). */
+  /**
+   * Delete every subscription record for `uri`.
+   * @param {string} uri - the event's AT URI
+   * @returns {Promise<boolean>} - false (not subscribed), or the current state while
+   *   another request for the same event is in flight
+   */
   async function unsubscribe(uri) {
     const repo = requireRepo();
     if (pending.has(uri)) return recordKeysByEvent.has(uri);
@@ -225,7 +242,11 @@ export function createSubscriptions({
     load,
     subscribe,
     unsubscribe,
-    /** Subscribe, or unsubscribe when already subscribed. Resolves to the new state. */
+    /**
+     * Subscribe, or unsubscribe when already subscribed.
+     * @param {object} event - the EventView
+     * @returns {Promise<boolean>} - the new state (true: subscribed)
+     */
     toggle: (event) =>
       recordKeysByEvent.has(event?.uri)
         ? unsubscribe(event.uri)

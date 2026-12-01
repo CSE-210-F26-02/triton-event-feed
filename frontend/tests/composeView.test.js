@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NOT_EVENT_AUTHOR_MESSAGES } from "../src/eventOwnership.js";
-import { saveErrorMessage } from "../src/eventPublisher.js";
-import { validateEventRecord } from "../src/eventRecordValidation.js";
+import { NOT_EVENT_AUTHOR_MESSAGES } from "../src/records/eventOwnership.js";
+import { saveErrorMessage } from "../src/records/eventPublisher.js";
+import { validateEventRecord } from "../src/records/eventRecordValidation.js";
 import { validateEvent } from "../src/lexicon/validateEvent.js";
-import { buildEventRecord, parseTags } from "../src/records.js";
+import { buildEventRecord } from "../src/records/eventRecord.js";
 import {
   COMPOSE_FIELD_AUTOCOMPLETE,
   TIME_MESSAGES,
@@ -64,47 +64,6 @@ const submitOpenForm = (view) =>
 const GROUP = Object.freeze({
   uri: "at://did:plc:abc/app.communitymap.group/triton-eats",
   cid: "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy",
-});
-
-describe("records", () => {
-  it("normalizes tags like the backend", () => {
-    expect(parseTags(" #Food, music ,food,, ")).toEqual(["food", "music"]);
-  });
-
-  it("builds a lexicon-shaped record: strings for lat/lng, omits empties, ISO createdAt", () => {
-    const record = buildEventRecord({
-      name: " X ",
-      startsAt: "s",
-      endsAt: "e",
-      locationName: "L",
-      lat: 32.5,
-      lng: "-117",
-      tags: "",
-      group: null,
-    });
-    expect(record).toEqual({
-      $type: "app.communitymap.event",
-      name: "X",
-      startsAt: "s",
-      endsAt: "e",
-      location: { name: "L", lat: "32.5", lng: "-117" },
-      createdAt: record.createdAt,
-    });
-    expect(new Date(record.createdAt).toISOString()).toBe(record.createdAt);
-  });
-
-  it("passes an existing group link through, and never builds one from text", () => {
-    const base = { name: "X", startsAt: "s", endsAt: "e", lat: "1", lng: "2" };
-    expect(buildEventRecord({ ...base, group: GROUP }).group).toEqual(GROUP);
-    expect(
-      buildEventRecord({ ...base, group: "Triton Eats" }),
-    ).not.toHaveProperty("group");
-  });
-
-  it("leaves out an optional place name, and keeps missing coordinates missing", () => {
-    const record = buildEventRecord({ name: "X", startsAt: "s", endsAt: "e" });
-    expect(record.location).toEqual({});
-  });
 });
 
 describe("compose validation", () => {

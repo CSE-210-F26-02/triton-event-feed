@@ -9,7 +9,7 @@
  * Hashes that are not routes (e.g. the "#main" skip link) are ignored.
  * @module router
  */
-import { buildAtUri, parseAtUri } from "./atUri.js";
+import { buildAtUri, parseAtUri } from "./records/recordIdentifiers.js";
 import { EVENT_NSID } from "./lexicon/eventSchema.js";
 
 /** Prefix shared by all event routes. */
@@ -26,16 +26,16 @@ export const SUBSCRIPTIONS_ROUTE = "#/subscriptions";
 
 /**
  * Encode one path segment, keeping ":" readable (DIDs are full of them).
- * @param {string} segment
- * @returns {string}
+ * @param {string} segment - the raw segment, e.g. a DID
+ * @returns {string} - the segment, safe to put in the URL hash
  */
 const encodeSegment = (segment) =>
   encodeURIComponent(segment).replace(/%3A/gi, ":");
 
 /**
  * Decode one path segment, or null when it is malformed (e.g. a stray "%").
- * @param {string} segment
- * @returns {string|null}
+ * @param {string} segment - the segment as it appears in the URL hash
+ * @returns {string|null} - the decoded segment, or null when it is malformed
  */
 function decodeSegment(segment) {
   try {
@@ -76,9 +76,10 @@ export function parseHash(hash = "") {
 
 /**
  * Absolute, shareable URL for an event (for "Copy link").
- * @param {string} eventUri
- * @param {{origin: string, pathname: string, search: string}} [location]
- * @returns {string|null}
+ * @param {string} eventUri - the event's AT URI
+ * @param {{origin: string, pathname: string, search: string}} [location] - the page's
+ *   address (default: the current page)
+ * @returns {string|null} - the link, or null when the URI is not an event's
  */
 export function shareUrl(eventUri, location = globalThis.location) {
   const hash = eventHash(eventUri);
@@ -116,7 +117,11 @@ export function createRouter({ win: browserWindow = globalThis.window } = {}) {
       browserWindow.addEventListener("hashchange", sync);
       sync();
     },
-    /** Navigate to an event (a no-op for URIs that are not events). */
+    /**
+     * Navigate to an event (a no-op for URIs that are not events).
+     * @param {string} uri - the event's AT URI
+     * @returns {void}
+     */
     openEvent(uri) {
       const hash = eventHash(uri);
       if (hash && browserWindow.location.hash !== hash)

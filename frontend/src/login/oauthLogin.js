@@ -17,7 +17,7 @@ import {
   TokenRefreshError,
   TokenRevokedError,
 } from "@atproto/oauth-client-browser";
-import { readXrpcResponse } from "../atproto.js";
+import { readXrpcResponse } from "../xrpc/xrpcRequests.js";
 import {
   LoginMethod,
   NOT_LOGGED_IN_MESSAGE,

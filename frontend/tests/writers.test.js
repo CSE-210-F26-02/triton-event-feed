@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createWriters } from "../src/writers.js";
+import { createWriters } from "../src/records/writers.js";
 
 /** A logged-in account: an identity plus an XRPC transport (like a LoginMethod). */
 const HOST = {

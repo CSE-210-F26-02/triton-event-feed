@@ -41,14 +41,15 @@ const SHELL = [
   "./src/main.js",
   "./src/app.js",
   "./src/api.js",
-  "./src/atproto.js",
   "./src/cache.js",
-  "./src/devWriter.js",
   "./src/dom.js",
   "./src/filters.js",
   "./src/format.js",
   "./src/geo.js",
-  "./src/records.js",
+  "./src/records/devWriter.js",
+  "./src/records/eventRecord.js",
+  "./src/records/listenerRecord.js",
+  "./src/records/tags.js",
   "./src/router.js",
   "./src/store.js",
   "./src/subscriptions.js",
@@ -62,6 +63,7 @@ const SHELL = [
   "./src/views/loginView.js",
   "./src/views/mapView.js",
   "./src/views/statusBadges.js",
+  "./src/xrpc/xrpcRequests.js",
 ];
 
 self.addEventListener("install", (event) => {

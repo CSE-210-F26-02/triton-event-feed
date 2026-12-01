@@ -11,7 +11,7 @@
  * talking to the in-browser fake PDS (src/stubs/mockPds.js), so no network is used.
  */
 import { describe, expect, it, vi } from "vitest";
-import { recordWriterFor } from "../src/repoRecords.js";
+import { recordWriterFor } from "../src/records/accountWriter.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import fullFixture from "../../fixtures/event/valid/full.json";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";

@@ -20,7 +20,7 @@
  * Nothing here talks to the network; every function is pure.
  * @module lexicon/eventView
  */
-import { parseAtUri } from "../atUri.js";
+import { parseAtUri } from "../records/recordIdentifiers.js";
 import { EVENT_NSID } from "./eventSchema.js";
 
 /** The record fields defined by the lexicon (everything else on an EventView is metadata). */
@@ -81,31 +81,31 @@ export const UNTITLED_EVENT_NAME = "Untitled event";
 
 /**
  * True for plain objects (not null, not arrays).
- * @param {unknown} value
- * @returns {value is Record<string, any>}
+ * @param {unknown} value - the untrusted value
+ * @returns {value is Record<string, any>} - true for a plain object
  */
 export const isPlainObject = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The value when it is a string, otherwise "".
- * @param {unknown} value
- * @returns {string}
+ * @param {unknown} value - the untrusted value
+ * @returns {string} - the string, or ""
  */
 const stringOrEmpty = (value) => (typeof value === "string" ? value : "");
 
 /**
  * The value when it is a non-empty string, otherwise null.
- * @param {unknown} value
- * @returns {string|null}
+ * @param {unknown} value - the untrusted value
+ * @returns {string|null} - the string, or null
  */
 const stringOrNull = (value) =>
   typeof value === "string" && value !== "" ? value : null;
 
 /**
  * The value when it is a string that Date can parse, otherwise null.
- * @param {unknown} value
- * @returns {string|null}
+ * @param {unknown} value - the untrusted value
+ * @returns {string|null} - the date string, or null
  */
 const parseableDateOrNull = (value) =>
   typeof value === "string" && Number.isFinite(Date.parse(value))
@@ -114,8 +114,8 @@ const parseableDateOrNull = (value) =>
 
 /**
  * True when `uri` is an at:// URI that points at an app.communitymap.event record.
- * @param {unknown} uri
- * @returns {boolean}
+ * @param {unknown} uri - the untrusted value
+ * @returns {boolean} - true for an event record's address
  */
 export function isEventUri(uri) {
   if (typeof uri !== "string") return false;
@@ -125,8 +125,9 @@ export function isEventUri(uri) {
 /**
  * Pull the lexicon record out of an EventView. Only lexicon fields that are present are
  * copied. `$type` is added when the AppView left it off, so the validator can run.
- * @param {unknown} eventView
- * @returns {Record<string, unknown>|null} null when `eventView` is not an object
+ * @param {unknown} eventView - an EventView from the AppView (untrusted)
+ * @returns {Record<string, unknown>|null} - the record, or null when `eventView` is not
+ *   an object
  */
 export function extractEventRecord(eventView) {
   if (!isPlainObject(eventView)) return null;
@@ -155,8 +156,8 @@ export function describeGroup(group) {
 
 /**
  * Keep only string tags that are not empty.
- * @param {unknown} tags
- * @returns {string[]}
+ * @param {unknown} tags - the event's tags (untrusted)
+ * @returns {string[]} - the usable tags
  */
 function sanitizeTags(tags) {
   if (!Array.isArray(tags)) return [];
@@ -165,8 +166,8 @@ function sanitizeTags(tags) {
 
 /**
  * Copy the location's fields, keeping only values of the expected type.
- * @param {unknown} location
- * @returns {DisplayLocation}
+ * @param {unknown} location - the event's location (untrusted)
+ * @returns {DisplayLocation} - the location, safe to display
  */
 function sanitizeLocation(location) {
   const safeLocation = isPlainObject(location) ? location : {};
@@ -180,8 +181,8 @@ function sanitizeLocation(location) {
 
 /**
  * Keep only announcements with text and a parseable timestamp.
- * @param {unknown} updates
- * @returns {DisplayUpdate[]}
+ * @param {unknown} updates - the event's announcements (untrusted)
+ * @returns {DisplayUpdate[]} - the usable announcements
  */
 function sanitizeUpdates(updates) {
   if (!Array.isArray(updates)) return [];
@@ -196,8 +197,8 @@ function sanitizeUpdates(updates) {
  * Turn an EventView into a DisplayEvent: every field has a safe type, so views can
  * render it without further checks. Whether the record matches the lexicon is a
  * separate, on-demand check (findLexiconIssues in eventIssues.js).
- * @param {unknown} eventView
- * @returns {DisplayEvent}
+ * @param {unknown} eventView - an EventView from the AppView (untrusted)
+ * @returns {DisplayEvent} - the event, safe to display
  */
 export function toDisplayEvent(eventView) {
   const safeEventView = isPlainObject(eventView) ? eventView : {};

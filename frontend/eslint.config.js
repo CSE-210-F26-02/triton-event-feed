@@ -22,21 +22,13 @@ const ABBREVIATIONS = JSON.parse(
  * then delete it from this list (`npm run lint` shows what is missing); never add one.
  */
 const JSDOC_BACKLOG = [
-  "src/api.js",
-  "src/app.js",
   "src/config.js",
-  "src/devWriter.js",
   "src/dom.js",
   "src/filters.js",
   "src/format.js",
-  "src/lexicon/eventView.js",
   "src/notifications.js",
-  "src/router.js",
-  "src/stubs/mockApi.js",
   "src/subscriptionController.js",
-  "src/subscriptions.js",
   "src/util.js",
-  "src/views/composeView.js",
   "src/views/detailView.js",
   "src/views/filterBar.js",
   "src/views/listView.js",

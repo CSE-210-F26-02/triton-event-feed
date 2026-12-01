@@ -22,7 +22,7 @@
  * The backend's twin is backend/lexicon/subscription.py; both run fixtures/subscription/.
  * @module lexicon/validateSubscription
  */
-import { parseAtUri } from "../atUri.js";
+import { parseAtUri } from "../records/recordIdentifiers.js";
 import { EVENT_NSID } from "./eventSchema.js";
 import { lexiconIssues } from "./registry.js";
 import { SUBSCRIPTION_NSID } from "./subscriptionSchema.js";

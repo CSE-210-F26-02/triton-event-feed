@@ -6,7 +6,7 @@
  * login method only has to be added to IMPLEMENTATIONS to be held to the interface.
  */
 import { describe, expect, it, vi } from "vitest";
-import { recordWriterFor } from "../src/repoRecords.js";
+import { recordWriterFor } from "../src/records/accountWriter.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import {
   LoginMethod,
@@ -186,7 +186,7 @@ describe.each(IMPLEMENTATIONS)(
       },
     );
 
-    it("knows nothing about the app's records (they live in repoRecords.js)", () => {
+    it("knows nothing about the app's records (they live in records/accountWriter.js)", () => {
       const method = create();
       for (const [operation] of RECORD_OPERATIONS)
         expect(method[operation], operation).toBeUndefined();

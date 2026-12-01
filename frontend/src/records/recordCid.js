@@ -3,8 +3,10 @@
  *
  * This needs the DAG-CBOR encoder and CID libraries (@atproto/lex-cbor and lex-data,
  * about 13 KB compressed), so the dev writer loads this module the first time it saves
- * a record instead of at startup.
- * @module recordCid
+ * a record instead of at startup. Kept out of devWriter.js on purpose: app.js imports
+ * the dev writer at startup, so merging the two would put these libraries into the
+ * page's first download.
+ * @module records/recordCid
  */
 import { encode as encodeDagCbor } from "@atproto/lex-cbor";
 import { cidForCbor } from "@atproto/lex-data";

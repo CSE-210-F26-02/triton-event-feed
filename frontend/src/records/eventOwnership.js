@@ -9,10 +9,10 @@
  * here gives a clear message instead, and stops a write going to the wrong account if
  * the logged-in account changed while a form was open.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
- * @module eventOwnership
+ * @module records/eventOwnership
  */
 
-import { parseAtUri } from "./atUri.js";
+import { parseAtUri } from "./recordIdentifiers.js";
 
 /** `source` of events imported from iCal feeds: nobody can edit those in the app. */
 export const ICAL_EVENT_SOURCE = "ical";

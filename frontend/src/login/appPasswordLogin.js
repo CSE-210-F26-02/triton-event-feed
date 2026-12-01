@@ -22,7 +22,11 @@
 // same monorepo as the OAuth client): it runs createSession, token refresh with retry
 // and deleteSession, which this file used to re-implement by hand.
 import { PasswordSession } from "@atproto/lex-password-session";
-import { asXrpcError, getXrpcJson, readXrpcResponse } from "../atproto.js";
+import {
+  asXrpcError,
+  getXrpcJson,
+  readXrpcResponse,
+} from "../xrpc/xrpcRequests.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
 import {
   findAccountPds,
@@ -268,7 +272,7 @@ export class AppPasswordLogin extends LoginMethod {
    * @param {import('./loginMethod.js').Credentials} credentials - {handle, password}
    * @returns {Promise<{did: string, handle: string}>} - the logged-in account
    * @throws {TypeError} when the handle or password is empty
-   * @throws {Error|import('../atproto.js').XrpcError} when the account cannot be found
+   * @throws {Error|import('../xrpc/xrpcRequests.js').XrpcError} when the account cannot be found
    *   or the login is refused
    */
   async login(credentials) {
@@ -304,7 +308,7 @@ export class AppPasswordLogin extends LoginMethod {
    * @param {object} body - the JSON body
    * @returns {Promise<object>} - the decoded JSON reply
    * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out, or the session-expired error
-   * @throws {import('../atproto.js').XrpcError} when the PDS refuses the write
+   * @throws {import('../xrpc/xrpcRequests.js').XrpcError} when the PDS refuses the write
    */
   async postXrpc(xrpcMethod, body) {
     const passwordSession = this.#requireSession();
@@ -330,7 +334,7 @@ export class AppPasswordLogin extends LoginMethod {
    * @param {URLSearchParams} params - the query parameters
    * @returns {Promise<object>} - the decoded JSON reply
    * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
-   * @throws {import('../atproto.js').XrpcError} when the PDS refuses the read
+   * @throws {import('../xrpc/xrpcRequests.js').XrpcError} when the PDS refuses the read
    */
   async getXrpc(xrpcMethod, params) {
     const { service: pdsUrl } = this.#requireSession().session;
@@ -346,7 +350,7 @@ export class AppPasswordLogin extends LoginMethod {
    * @param {string} loginName - the cleaned handle or DID
    * @param {string} password - the app password
    * @returns {Promise<PasswordSession>} - the open session
-   * @throws {import('../atproto.js').XrpcError|Error} when the PDS refuses the login
+   * @throws {import('../xrpc/xrpcRequests.js').XrpcError|Error} when the PDS refuses the login
    *   (as an XrpcError) or cannot be reached
    */
   async #openSession(pdsUrl, loginName, password) {

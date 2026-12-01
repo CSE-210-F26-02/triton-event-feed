@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordWriterFor } from "../src/repoRecords.js";
+import { recordWriterFor } from "../src/records/accountWriter.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import {

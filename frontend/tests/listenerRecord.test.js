@@ -1,9 +1,9 @@
 // @vitest-environment node
 // (Reads fixtures from disk via import.meta.url, which must be a file: URL.)
 /**
- * Listener records: the hashtag limit read from the lexicon, tag normalization, and
- * agreement with the backend on the shared fixtures in fixtures/listener/ (repo root),
- * which backend/tests/test_listener_lexicon.py runs too.
+ * Listener records (src/records/listenerRecord.js): the hashtag limit read from the
+ * lexicon, the hashtag check, and agreement with the backend on the shared fixtures in
+ * fixtures/listener/ (repo root), which backend/tests/test_listener_lexicon.py runs too.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,10 +17,8 @@ import {
 } from "../src/lexicon/listenerSchema.js";
 import {
   buildListenerRecord,
-  normalizeTag,
-  parseTags,
   validateHashtag,
-} from "../src/records.js";
+} from "../src/records/listenerRecord.js";
 
 const FIXTURES_DIRECTORY = fileURLToPath(
   new URL("../../fixtures/listener/", import.meta.url),
@@ -64,28 +62,6 @@ describe("listener schema", () => {
     expect(utf8ByteLength("é")).toBe(2);
     expect(utf8ByteLength("🌮")).toBe(4);
     expect(utf8ByteLength(undefined)).toBe(0);
-  });
-});
-
-describe("normalizeTag", () => {
-  it.each([
-    ["food", "food"],
-    ["#Food", "food"],
-    ["  #FreeFood ", "freefood"],
-    ["##double", "double"],
-    ["#", ""],
-    ["", ""],
-    [null, ""],
-    [undefined, ""],
-  ])("normalizes %j to %j", (typed, stored) => {
-    expect(normalizeTag(typed)).toBe(stored);
-  });
-
-  it("is what parseTags and buildListenerRecord store", () => {
-    expect(parseTags("#Food, FOOD, music")).toEqual(["food", "music"]);
-    expect(buildListenerRecord(EVENT_URI, " #TacoNight").hashtag).toBe(
-      "taconight",
-    );
   });
 });
 
@@ -140,5 +116,16 @@ describe("buildListenerRecord", () => {
       hashtag: "tacos",
       createdAt: "2026-11-26T18:00:00.000Z",
     });
+  });
+
+  it("stores the hashtag normalized, as tags are", () => {
+    expect(buildListenerRecord(EVENT_URI, " #TacoNight").hashtag).toBe(
+      "taconight",
+    );
+  });
+
+  it("defaults createdAt to now", () => {
+    const { createdAt } = buildListenerRecord(EVENT_URI, "tacos");
+    expect(new Date(createdAt).toISOString()).toBe(createdAt);
   });
 });

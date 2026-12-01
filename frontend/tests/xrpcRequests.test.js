@@ -1,5 +1,5 @@
 /**
- * src/atproto.js: the XRPC wire format shared by the login methods (the refused-call
+ * src/xrpc/xrpcRequests.js: the XRPC wire format shared by the login methods (the refused-call
  * error, decoding a reply, sending an unauthenticated read). Fetch is a fake.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import {
   asXrpcError,
   getXrpcJson,
   readXrpcResponse,
-} from "../src/atproto.js";
+} from "../src/xrpc/xrpcRequests.js";
 import { jsonResponse } from "./helpers.js";
 
 const RESOLVE_URL =

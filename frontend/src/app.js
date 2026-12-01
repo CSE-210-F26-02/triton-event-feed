@@ -26,7 +26,7 @@
  * @module app
  */
 import { createApi } from "./api.js";
-import { createDevWriter } from "./devWriter.js";
+import { createDevWriter } from "./records/devWriter.js";
 import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
 import { copyCoordinates } from "./directions.js";
@@ -74,7 +74,7 @@ import { createListView } from "./views/listView.js";
 import { createLoginView } from "./views/loginView.js";
 import { createMapView } from "./views/mapView.js";
 import { createSubscriptionsView } from "./views/subscriptionsView.js";
-import { createWriters } from "./writers.js";
+import { createWriters } from "./records/writers.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
@@ -309,6 +309,12 @@ function createPanes(services, { subscribing }, login) {
 /**
  * Build the list-side views: filter bar, date filter, event list and map.
  * @param {object} services - from createServices
+ * @param {import('./config.js').AppConfig} services.appConfig - the frontend config
+ *   (the map's settings)
+ * @param {object} services.geo - the browser's location access
+ * @param {object} services.store - the app state
+ * @param {object} services.router - the URL hash router
+ * @param {object} services.events - the events controller (loading and filtering)
  * @returns {{filterBar: object, datePicker: object, listView: object, map: object}} -
  *   the views
  */
@@ -336,6 +342,10 @@ function createListViews({ appConfig, geo, store, router, events }) {
 /**
  * Build the account header (who is logged in, Log in / Log out, Create event).
  * @param {object} services - from createServices
+ * @param {object} services.loginMethods - the login methods (who is logged in)
+ * @param {object} services.writers - who saves records (records/writers.js)
+ * @param {object} services.router - the URL hash router
+ * @param {AppSignals} services.signals - the app's signals (a login or logout)
  * @param {{open(request?: object): void}} login - the login dialog
  * @param {{open(event?: object|null): void}} compose - the compose form
  * @returns {{render(): void}} - the header view
@@ -429,8 +439,12 @@ function connectSignals(app) {
 /**
  * Turn demo posting on when the backend runs in dev mode (best-effort: offline with
  * nothing cached, the app stays read-only). The dev writer itself is small; the record
- * fingerprint libraries it needs (CBOR, CIDs) load on its first save (recordCid.js).
+ * fingerprint libraries it needs (CBOR, CIDs) load on its first save
+ * (records/recordCid.js).
  * @param {object} services - from createServices
+ * @param {object} services.api - the backend client
+ * @param {object} services.store - the app state (receives the server config)
+ * @param {object} services.writers - who saves records (records/writers.js)
  * @returns {Promise<void>} - resolves once the server config was read (or not)
  */
 async function loadServerConfig({ api, store, writers }) {

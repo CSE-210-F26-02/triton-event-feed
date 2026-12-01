@@ -1,21 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { cidForLex } from "@atproto/lex-cbor";
-import { buildCommit, createDevWriter, recordCid } from "../src/devWriter.js";
-import { generateTimestampRecordKey } from "../src/recordKeys.js";
+import {
+  buildCommit,
+  createDevWriter,
+  recordCid,
+} from "../src/records/devWriter.js";
 import { validateSubscription } from "../src/lexicon/validateSubscription.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import { memoryStorage } from "./helpers.js";
-
-describe("generateTid", () => {
-  it("is 13 base32-sortable chars and monotonic", () => {
-    const firstKey = generateTimestampRecordKey(1731300000000);
-    const sameTimeKey = generateTimestampRecordKey(1731300000000);
-    const laterKey = generateTimestampRecordKey(1731300005000);
-    for (const generatedKey of [firstKey, sameTimeKey, laterKey])
-      expect(generatedKey).toMatch(/^[234567a-z]{13}$/);
-    expect(firstKey < sameTimeKey && sameTimeKey < laterKey).toBe(true);
-  });
-});
 
 describe("dev writer", () => {
   it("posts Jetstream-shaped create commits with a persisted fake DID", async () => {
@@ -111,6 +103,62 @@ describe("dev writer", () => {
       new Date().toISOString(),
     );
     expect(validateSubscription(subscription)).toEqual({ ok: true });
+  });
+
+  it("refuses an api without postDevRecord", () => {
+    expect(() =>
+      createDevWriter({ api: {}, storage: memoryStorage() }),
+    ).toThrow("postDevRecord");
+    expect(() => createDevWriter({ storage: memoryStorage() })).toThrow(
+      TypeError,
+    );
+  });
+
+  it("reports itself as the logged-out demo writer", () => {
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    const writer = createDevWriter({ api, storage: memoryStorage() });
+    expect(writer).toMatchObject({
+      kind: "dev",
+      handle: "demo",
+      loggedIn: false,
+    });
+  });
+
+  it("still works when storage is unavailable (a new demo id each time)", () => {
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    const writer = createDevWriter({ api, storage: null });
+    expect(writer.did).toMatch(/^did:plc:demo-[a-z2-7]{12}$/);
+  });
+
+  it("keeps a demo id that was already saved", () => {
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    const storage = memoryStorage();
+    storage.setItem("cm:demo-did", "did:plc:demo-saved");
+    expect(createDevWriter({ api, storage }).did).toBe("did:plc:demo-saved");
+  });
+
+  it("buildCommit keeps the record and CID on creates and updates", () => {
+    const commit = buildCommit({
+      did: "did:plc:demo-x",
+      operation: "update",
+      collection: "app.communitymap.event",
+      rkey: "3k",
+      record: { name: "n" },
+      cid: "bafyrei-test",
+      nowMs: 1.9,
+    });
+    expect(commit).toEqual({
+      did: "did:plc:demo-x",
+      time_us: 1000,
+      kind: "commit",
+      commit: {
+        operation: "update",
+        collection: "app.communitymap.event",
+        rkey: "3k",
+        cid: "bafyrei-test",
+        record: { name: "n" },
+      },
+    });
   });
 
   it("deletes carry no CID", async () => {

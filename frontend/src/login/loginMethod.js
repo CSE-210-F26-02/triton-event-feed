@@ -16,7 +16,7 @@
  *   - lifecycle: `login(credentials)`, `logout()`, optionally `restore()`;
  *   - transport: `postXrpc()` / `getXrpc()`, how to send a request to the user's PDS.
  * A login method knows nothing about this app's records: recordWriterFor(method) in
- * repoRecords.js builds the record operations (createEvent, createSubscription, ...)
+ * records/accountWriter.js builds the record operations (createEvent, createSubscription, ...)
  * on top of its transport, the same way for every method.
  *
  * Background (full glossary: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md):
@@ -74,8 +74,8 @@ export const SESSION_EXPIRED_ERROR = "ExpiredToken";
 
 /**
  * Message of the error every login method's transport (postXrpc / getXrpc) throws while
- * nobody is logged in. Owned by the login code; recordWriterFor in repoRecords.js and
- * the save-error messages in eventPublisher.js read it from here.
+ * nobody is logged in. Owned by the login code; recordWriterFor in records/accountWriter.js and
+ * the save-error messages in records/eventPublisher.js read it from here.
  */
 export const NOT_LOGGED_IN_MESSAGE = "Not logged in";
 
@@ -197,7 +197,7 @@ export class LoginMethod {
     throw notImplemented(this, "logout");
   }
 
-  // ---- transport (abstract, used by repoRecords.recordWriterFor) --------------------------
+  // ---- transport (abstract, used by records/accountWriter.recordWriterFor) ----------------
 
   /**
    * Send a logged-in write to the user's PDS (abstract).

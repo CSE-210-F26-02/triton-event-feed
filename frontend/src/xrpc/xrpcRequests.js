@@ -1,6 +1,6 @@
 /**
- * The XRPC wire format shared by every login method: the error a refused request
- * becomes, decoding a reply, and sending an unauthenticated read.
+ * The XRPC wire format: the error a refused request becomes, decoding a reply, and
+ * sending an unauthenticated read.
  *
  * Background for newcomers (full glossary:
  * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md): on the AT Protocol network
@@ -9,9 +9,12 @@
  * HTTP request to https://<server>/xrpc/<method name>, answered with JSON. A refused
  * call answers an error status with a JSON body {error: <name>, message: <text>}.
  *
- * The login methods live in src/login/ (LoginMethod and its subclasses); finding an
+ * Its own folder because it is the layer under two features, so neither has to reach
+ * into the other: the login methods (src/login/) send XRPC requests with it, and the
+ * record writing code (src/records/) receives the XrpcError a refused write becomes
+ * (src/records/eventPublisher.js turns it into a message for the user). Finding an
  * account's PDS lives in src/login/accountServerDiscovery.js.
- * @module atproto
+ * @module xrpc/xrpcRequests
  */
 
 /** Value of the Accept header of every XRPC request: the reply is JSON. */

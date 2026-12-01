@@ -5,17 +5,18 @@
  * the record is then checked by the lexicon validator itself (validateEvent), so the
  * form can never accept a record the lexicon refuses. The limits are read from the
  * lexicon (EVENT_LIMITS). This module loads the validator (@atproto/lexicon and zod),
- * so only the compose form, itself loaded on first use, imports it.
- * @module eventRecordValidation
+ * so only the compose form, itself loaded on first use, imports it; that is also why it
+ * is not merged into eventRecord.js.
+ * @module records/eventRecordValidation
  */
-import { EVENT_LIMITS, countGraphemes } from "./lexicon/eventSchema.js";
-import { validateEvent } from "./lexicon/validateEvent.js";
+import { EVENT_LIMITS, countGraphemes } from "../lexicon/eventSchema.js";
+import { validateEvent } from "../lexicon/validateEvent.js";
 import {
   LATITUDE_RANGE,
   LONGITUDE_RANGE,
   isLatitude,
   isLongitude,
-} from "./coordinates.js";
+} from "../coordinates.js";
 
 /** Form messages, keyed by the form field they are shown next to. */
 const MESSAGES = Object.freeze({

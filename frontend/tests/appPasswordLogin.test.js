@@ -5,13 +5,16 @@
  * the session is kept in an in-memory sessionStorage.
  */
 import { describe, expect, it, vi } from "vitest";
-import { LIST_RECORDS_MAX_PAGES, recordWriterFor } from "../src/repoRecords.js";
+import {
+  LIST_RECORDS_MAX_PAGES,
+  recordWriterFor,
+} from "../src/records/accountWriter.js";
 import {
   APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE,
   AppPasswordLogin,
   PASSWORD_SESSION_EXPIRED_MESSAGE,
 } from "../src/login/appPasswordLogin.js";
-import { XrpcError } from "../src/atproto.js";
+import { XrpcError } from "../src/xrpc/xrpcRequests.js";
 import {
   NOT_LOGGED_IN_MESSAGE,
   SESSION_EXPIRED_ERROR,
@@ -21,7 +24,7 @@ import {
   SUBSCRIPTION_NSID,
   buildSubscriptionRecord,
 } from "../src/lexicon/subscriptionSchema.js";
-import { buildEventRecord } from "../src/records.js";
+import { buildEventRecord } from "../src/records/eventRecord.js";
 import { memoryStorage } from "./helpers.js";
 
 /** AT Protocol service URLs, as the app config provides them (see TEST_ENV). */

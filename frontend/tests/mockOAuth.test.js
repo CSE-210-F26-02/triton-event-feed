@@ -7,7 +7,7 @@ import {
 } from "../src/stubs/mockOAuth.js";
 import { createMockPdsFetch, mockDidForHandle } from "../src/stubs/mockPds.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
-import { recordWriterFor } from "../src/repoRecords.js";
+import { recordWriterFor } from "../src/records/accountWriter.js";
 import { memoryStorage } from "./helpers.js";
 
 const TOKENS = { accessTokenPrefix: "acc-", refreshTokenPrefix: "ref-" };

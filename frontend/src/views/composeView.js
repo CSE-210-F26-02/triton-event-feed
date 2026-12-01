@@ -1,7 +1,7 @@
 /**
  * Create / edit event form in a <dialog>, validated client-side against the event
  * record's schema (its lexicon, lexicons/app/communitymap/event.json). Saving and
- * deleting the records is done by src/eventPublisher.js; this view only collects the
+ * deleting the records is done by src/records/eventPublisher.js; this view only collects the
  * input, checks it and shows the outcome.
  *
  * The form (#6) lets a host enter start and end times in Pacific, Central or Eastern
@@ -18,8 +18,8 @@ import {
   publishEvent,
   saveErrorMessage,
   unpublishEvent,
-} from "../eventPublisher.js";
-import { validateEventRecord } from "../eventRecordValidation.js";
+} from "../records/eventPublisher.js";
+import { validateEventRecord } from "../records/eventRecordValidation.js";
 import {
   DEFAULT_EVENT_TIME_ZONE,
   EVENT_TIME_ZONE_CHOICES,
@@ -29,9 +29,13 @@ import {
 } from "../eventTimeZones.js";
 import { EVENT_LIMITS, countGraphemes } from "../lexicon/eventSchema.js";
 import { LISTENER_LIMITS } from "../lexicon/listenerSchema.js";
-import { buildEventRecord, validateHashtag } from "../records.js";
+import { buildEventRecord } from "../records/eventRecord.js";
+import { validateHashtag } from "../records/listenerRecord.js";
 import { runInBackground } from "../util.js";
-import { NOT_EVENT_AUTHOR_MESSAGES, isEventAuthor } from "../eventOwnership.js";
+import {
+  NOT_EVENT_AUTHOR_MESSAGES,
+  isEventAuthor,
+} from "../records/eventOwnership.js";
 import {
   buildDeleteConfirmation,
   wireDeleteConfirmation,
@@ -89,8 +93,8 @@ const TIME_ZONE_HINT =
 
 /**
  * Read raw values from the compose form.
- * @param {HTMLFormElement} form
- * @returns {Record<string, string>}
+ * @param {HTMLFormElement} form - the compose form
+ * @returns {Record<string, string>} - each field's value, by field name
  */
 export function readForm(form) {
   return Object.fromEntries(
@@ -501,7 +505,7 @@ function buildFormFooter(event) {
 /**
  * Build the compose form element (pre-filled when editing).
  * @param {object|null} event EventView being edited, or null for a new event
- * @returns {HTMLFormElement}
+ * @returns {HTMLFormElement} - the form
  */
 export function buildForm(event) {
   return createElementTree(
@@ -543,7 +547,7 @@ function setStatus(status, message, isError = false) {
 
 /**
  * Put the form in its "saving" state: disabled submit button, busy label and status.
- * @param {HTMLFormElement} form
+ * @param {HTMLFormElement} form - the compose form
  * @param {HTMLElement} status the form's status line
  * @param {boolean} isEdit true when an existing event is being edited
  * @returns {() => void} restores the form once the write has finished
@@ -567,8 +571,8 @@ function showBusyState(form, status, isEdit) {
 
 /**
  * A Retry button that submits the form again (shown after a failed write).
- * @param {HTMLFormElement} form
- * @returns {HTMLButtonElement}
+ * @param {HTMLFormElement} form - the compose form
+ * @returns {HTMLButtonElement} - the button
  */
 function createRetryButton(form) {
   return createElementTree(
@@ -621,7 +625,7 @@ function visibleLiveErrors(values, errors, touchedFields) {
  * Validation while the user types: re-checks the form, shows the errors they should
  * see by now, and disables the submit button while the times are wrong.
  * @param {{form: HTMLFormElement, event: object|null,
- *   writeState: import('../eventPublisher.js').WriteState}} formContext - the form,
+ *   writeState: import('../records/eventPublisher.js').WriteState}} formContext - the form,
  *   the event being edited (or null) and the dialog's write state
  * @returns {{refresh(): void, markTouched(fieldName: string): void}} - re-check now;
  *   remember that the user left a field (and re-check)
@@ -677,7 +681,8 @@ function wireLiveValidation(form, liveValidation) {
  *   `onSaved` gets the written record's address (uri) and fingerprint (cid), the record
  *   itself and whether it is a new event, so the app can show it before it is indexed.
  *   `confirmImpl` asks before discarding unsaved changes (deleting asks in the page).
- * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>, element: HTMLDialogElement}}
+ * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>,
+ *   element: HTMLDialogElement}} - the compose view: opens the form, deletes an event
  */
 export function createComposeView({
   getWriter,
@@ -728,7 +733,7 @@ export function createComposeView({
   /**
    * Connect the form's submit, Cancel, "Use my location" and Delete buttons.
    * @param {{form: HTMLFormElement, event: object|null, status: HTMLElement,
-   *   writeState: import('../eventPublisher.js').WriteState,
+   *   writeState: import('../records/eventPublisher.js').WriteState,
    *   guard: import('./unsavedChangesGuard.js').UnsavedChangesGuard,
    *   liveValidation: ReturnType<typeof createLiveValidation>}} formContext - the open
    *   form and everything its buttons need
@@ -781,10 +786,10 @@ export function createComposeView({
   /**
    * Validate the form and save the event (and its listener) in the host's account.
    * A failure is shown in the form with a Retry button; the typed input is kept.
-   * @param {HTMLFormElement} form
+   * @param {HTMLFormElement} form - the compose form
    * @param {object|null} event the event being edited, or null for a new one
    * @param {HTMLElement} status the form's status line
-   * @param {import('../eventPublisher.js').WriteState} writeState what this dialog
+   * @param {import('../records/eventPublisher.js').WriteState} writeState what this dialog
    *   has already written
    * @param {import('./unsavedChangesGuard.js').UnsavedChangesGuard} guard closes the
    *   dialog without the unsaved-changes warning once the event is saved

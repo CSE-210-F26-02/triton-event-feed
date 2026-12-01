@@ -15,7 +15,7 @@
  * stricter library resolver would not accept unchanged.
  * @module login/accountServerDiscovery
  */
-import { getXrpcJson } from "../atproto.js";
+import { getXrpcJson } from "../xrpc/xrpcRequests.js";
 
 /** "service" id suffix and type of the PDS entry in a DID document. */
 const PDS_SERVICE_ID_SUFFIX = "#atproto_pds";
@@ -160,7 +160,7 @@ export async function resolveHandle(
  * @param {string} loginName - a cleaned handle or DID (see normalizeLoginIdentifier)
  * @returns {Promise<string>} - the PDS URL, without a trailing "/"
  * @throws {TypeError} when loginName is empty
- * @throws {Error|import('../atproto.js').XrpcError} when a lookup fails or the DID
+ * @throws {Error|import('../xrpc/xrpcRequests.js').XrpcError} when a lookup fails or the DID
  *   document names no PDS
  */
 export async function findAccountPds(services, loginName) {

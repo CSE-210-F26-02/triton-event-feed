@@ -7,7 +7,7 @@
  * @module stubs/mockApi
  */
 import { describeGroup } from "../lexicon/eventView.js";
-import { buildAtUri } from "../atUri.js";
+import { buildAtUri } from "../records/recordIdentifiers.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { storageGet, storageSet, getStorage } from "../util.js";
 
@@ -19,19 +19,19 @@ const GROUP_NSID = "app.communitymap.group";
  * fixtures/event/valid/full.json. The mock never resolves it.
  */
 const MOCK_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy";
-const DEMO_DID_STORAGE_KEY = "cm:demo-did"; // same key devWriter uses, so you "own" one event
+const DEMO_DID_STORAGE_KEY = "cm:demo-did"; // same key records/devWriter.js uses, so you "own" one event
 
 /**
  * ISO timestamp `hours` from now (negative = in the past).
- * @param {number} hours
- * @returns {string}
+ * @param {number} hours - how far from now (negative: ago)
+ * @returns {string} - the ISO timestamp
  */
 const hoursFromNow = (hours) =>
   new Date(Date.now() + hours * 3600e3).toISOString();
 
 /**
  * Get (or create) the demo DID so one mock event is editable by you in Demo mode.
- * @returns {string}
+ * @returns {string} - the demo account's DID
  */
 function demoDid() {
   const storage = getStorage("localStorage");
@@ -48,7 +48,7 @@ function demoDid() {
  * `group` field.
  * @param {string} ownerDid DID of the group's owner
  * @param {string} groupRecordKey record key of the group (shown as the placeholder label, see #17)
- * @returns {{uri: string, cid: string}}
+ * @returns {{uri: string, cid: string}} - the link to the group record
  */
 const mockGroupRef = (ownerDid, groupRecordKey) => ({
   uri: buildAtUri(ownerDid, GROUP_NSID, groupRecordKey),
@@ -57,9 +57,10 @@ const mockGroupRef = (ownerDid, groupRecordKey) => ({
 
 /**
  * Build one mock EventView (lexicon record fields + AppView metadata).
- * @param {object} fields overrides; must include `authorDid` (the host's DID) and
- *   `recordKey` (the event record's key)
- * @returns {object}
+ * @param {object} fields - overrides; must include `authorDid` and `recordKey`
+ * @param {string} fields.authorDid - the host's DID
+ * @param {string} fields.recordKey - the event record's key
+ * @returns {object} - the EventView
  */
 function mockEvent({ authorDid, recordKey, ...fields }) {
   return {
@@ -82,7 +83,7 @@ function mockEvent({ authorDid, recordKey, ...fields }) {
  * The mock event set: one you host (edited, with announcements), one by someone else,
  * one whose record breaks the lexicon (no lat/lng, to preview the best-effort warning),
  * and one that has already ended.
- * @returns {object[]}
+ * @returns {object[]} - the mock EventViews
  */
 function mockEvents() {
   return [
@@ -165,8 +166,8 @@ function mockEvents() {
 
 /**
  * Count values for /api/tags and /api/groups.
- * @param {string[]} values
- * @returns {{value: string, count: number}[]}
+ * @param {string[]} values - every tag (or group) of every event, repeats included
+ * @returns {{value: string, count: number}[]} - each value with how often it occurs
  */
 function facetCounts(values) {
   const counts = new Map();
@@ -222,9 +223,9 @@ export function eventMatchesQuery(event, params) {
 
 /**
  * Minimal Response stand-in understood by createApi.
- * @param {any} body
- * @param {number} [status]
- * @returns {Response}
+ * @param {any} body - the JSON body (undefined: no body)
+ * @param {number} [status] - the HTTP status (default 200)
+ * @returns {Response} - the response
  */
 const respond = (body, status = 200) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
@@ -234,7 +235,7 @@ const respond = (body, status = 200) =>
 
 /**
  * Create a fetch replacement that answers /api/* from mock data (in memory, per page load).
- * @returns {(url: string, init?: RequestInit) => Promise<Response>}
+ * @returns {(url: string, init?: RequestInit) => Promise<Response>} - the fake fetch
  */
 export function createMockFetch() {
   const events = mockEvents();

@@ -21,8 +21,10 @@
  * - Only the XRPC calls the app makes are implemented.
  * @module stubs/mockPds
  */
-import { buildAtUri } from "../atUri.js";
-import { generateTimestampRecordKey } from "../recordKeys.js";
+import {
+  buildAtUri,
+  generateTimestampRecordKey,
+} from "../records/recordIdentifiers.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
 
 /** Origin of the fake PDS (never contacted: every request is answered in-page). */

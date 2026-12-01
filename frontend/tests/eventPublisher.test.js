@@ -5,11 +5,11 @@ import {
   publishEvent,
   saveErrorMessage,
   unpublishEvent,
-} from "../src/eventPublisher.js";
+} from "../src/records/eventPublisher.js";
 import {
   NOT_EVENT_AUTHOR_MESSAGES,
   NotEventAuthorError,
-} from "../src/eventOwnership.js";
+} from "../src/records/eventOwnership.js";
 import { NOT_LOGGED_IN_MESSAGE } from "../src/login/loginMethod.js";
 
 const HOST_DID = "did:plc:host";

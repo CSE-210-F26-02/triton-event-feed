@@ -11,7 +11,8 @@ docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md)
 
 The hashtag's maxLength is in UTF-8 bytes, as the lexicon spec defines it,
 not in characters: 64 ASCII letters fit, but only 32 "é". The frontend
-(frontend/src/records.js) applies the same limit, read from the same file.
+(frontend/src/records/listenerRecord.js) applies the same limit, read from
+the same file.
 
 Example:
     >>> from lexicon import validate_listener

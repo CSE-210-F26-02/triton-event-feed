@@ -27,7 +27,7 @@ Every login method implements one interface, `LoginMethod` (`frontend/src/login/
 
 | Class | What it does |
 |---|---|
-| `LoginMethod` | Abstract base: the contract (`id`, `form`, `loggedIn`/`did`/`handle`, `login`, `logout`, `restore`, and the `postXrpc`/`getXrpc` transport) (login methods know nothing about the app's records: `recordWriterFor(method)` in `frontend/src/repoRecords.js` adds the record operations, such as create an event or subscribe, on top of any method's transport) |
+| `LoginMethod` | Abstract base: the contract (`id`, `form`, `loggedIn`/`did`/`handle`, `login`, `logout`, `restore`, and the `postXrpc`/`getXrpc` transport) (login methods know nothing about the app's records: `recordWriterFor(method)` in `frontend/src/records/accountWriter.js` adds the record operations, such as create an event or subscribe, on top of any method's transport) |
 | `OAuthLogin` | "Log in with Bluesky"; runs the OAuth protocol through `OAuthClientAdapter` (`frontend/src/login/oauthClientAdapter.js`), a thin wrapper of `@atproto/oauth-client-browser` |
 | `AppPasswordLogin` | Handle + app password (`frontend/src/login/appPasswordLogin.js`): finds the account's PDS (`accountServerDiscovery.js`), then runs the session with `@atproto/lex-password-session` |
 | `LoginMethods` | The list of available methods (`frontend/src/login/loginMethods.js`): which one is in use, restoring sessions at startup |
@@ -97,7 +97,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 |---|---|
 | Curated feed: list view first, filters by tag, group and text, "near me" | `frontend/src/views/listView.js`, `filterBar.js`, `GET /api/events` |
 | Map of events/POIs (secondary tab, loaded on demand) | `frontend/src/views/mapView.js` (Leaflet + OSM; tile URL is configurable) |
-| Hosts post events with a time window and location | `recordWriterFor` (`frontend/src/repoRecords.js`) writes `app.communitymap.event` to the user's PDS through their login method |
+| Hosts post events with a time window and location | `recordWriterFor` (`frontend/src/records/accountWriter.js`) writes `app.communitymap.event` to the user's PDS through their login method |
 | Events expire gracefully | Badges show "Ending soon", subscribers get an "ended" notice, then `backend/jobs/expiry.py` removes the event |
 | Subscribe to an event and get notified when it changes | A subscription is an `app.communitymap.subscription` record in the subscriber's own account (`frontend/src/subscriptions.js`); the backend learns it from Jetstream (`backend/ingest/processor.py`) and notifies that account by its DID (`backend/notify/`, `/api/notifications?subscriberId=<DID>`, SSE stream, plus catch-up on reconnect) |
 | Only you can read your notifications | Every notification request carries an AT Protocol service auth token from the user's own PDS (`frontend/src/serviceAuth.js`); the backend checks its signature against the account's DID document (`backend/identity/`). The live stream opens with a one-time ticket, because `EventSource` cannot send headers |

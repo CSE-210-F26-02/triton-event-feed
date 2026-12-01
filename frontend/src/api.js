@@ -29,8 +29,8 @@ export class ApiError extends Error {
 
 /**
  * Serialize params; arrays become repeated keys, empty values are dropped.
- * @param {Record<string, any>} [params]
- * @returns {string} query string including leading "?" (or "")
+ * @param {Record<string, any>} [params] - the query parameters, by name
+ * @returns {string} - query string including leading "?" (or "")
  */
 export function toQueryString(params = {}) {
   const searchParams = new URLSearchParams();
@@ -314,7 +314,10 @@ export function createApi({
     timeoutMs,
   };
   return {
-    /** @returns {Promise<GetResult>} `{ok:true}` */
+    /**
+     * Whether the backend is up (never answered from the cache).
+     * @returns {Promise<GetResult>} - `{ok:true}`
+     */
     health: () => get(client, "/api/health", undefined, { useCache: false }),
     /**
      * The backend's public settings (backend/api/meta.py).
@@ -323,27 +326,44 @@ export function createApi({
      */
     config: () => get(client, "/api/config"),
     /**
+     * One page of events matching the filters.
      * @param {{tag?: string[], group?: string, q?: string, before?: string, after?: string,
-     *          limit?: number, cursor?: string}} [params]
-     * @returns {Promise<GetResult>} `{events, cursor}`
+     *          limit?: number, cursor?: string}} [params] - the filters and the page to read
+     * @returns {Promise<GetResult>} - `{events, cursor}`
      */
     listEvents: (params) => get(client, "/api/events", params),
-    /** @param {string} uri @returns {Promise<GetResult>} EventView & {updates} */
+    /**
+     * One event with its announcements.
+     * @param {string} uri - the event's AT URI
+     * @returns {Promise<GetResult>} - EventView & {updates}
+     */
     getEvent: (uri) => get(client, "/api/event", { uri }),
-    /** @returns {Promise<GetResult>} `[{value,count}]` */
+    /**
+     * Every tag in use, with how many events carry it.
+     * @returns {Promise<GetResult>} - `[{value,count}]`
+     */
     tags: () => get(client, "/api/tags"),
-    /** @returns {Promise<GetResult>} `[{value,count}]` */
+    /**
+     * Every group in use, with how many events belong to it.
+     * @returns {Promise<GetResult>} - `[{value,count}]`
+     */
     groups: () => get(client, "/api/groups"),
     // Subscriptions (#19) are app.communitymap.subscription records on the user's PDS
-    // (see atproto.js / subscriptions.js), so there are no subscription endpoints here.
+    // (see records/accountWriter.js and subscriptions.js), so there are no subscription
+    // endpoints here.
     ...notificationEndpoints(client),
-    /** @param {string} icalUrl @returns {Promise<{imported:number}>} */
+    /**
+     * Import the events of an iCal feed.
+     * @param {string} icalUrl - the feed's URL
+     * @returns {Promise<{imported:number}>} - how many events were imported
+     */
     importIcal: (icalUrl) =>
       send(client, "POST", "/api/import/ical", { url: icalUrl }),
     /**
      * Demo mode only: hand the backend a record change as if it came from the network.
-     * @param {object} commit a message shaped like a Jetstream commit (see devWriter.js)
-     * @returns {Promise<{ok:true}>}
+     * @param {object} commit - a message shaped like a Jetstream commit (see
+     *   records/devWriter.js)
+     * @returns {Promise<{ok:true}>} - the backend's acknowledgement
      */
     postDevRecord: (commit) => send(client, "POST", "/api/dev/records", commit),
   };

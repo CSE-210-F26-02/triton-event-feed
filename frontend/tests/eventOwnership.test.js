@@ -5,7 +5,7 @@ import {
   NotEventAuthorError,
   assertEventAuthor,
   isEventAuthor,
-} from "../src/eventOwnership.js";
+} from "../src/records/eventOwnership.js";
 
 const HOST_DID = "did:plc:host";
 const OTHER_DID = "did:plc:other";

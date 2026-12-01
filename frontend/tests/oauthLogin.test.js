@@ -4,10 +4,10 @@
  * requests and refreshes tokens). The OAuth provider and its session are fakes.
  */
 import { describe, expect, it, vi } from "vitest";
-import { saveErrorMessage } from "../src/eventPublisher.js";
-import { recordWriterFor } from "../src/repoRecords.js";
+import { saveErrorMessage } from "../src/records/eventPublisher.js";
+import { recordWriterFor } from "../src/records/accountWriter.js";
 import { TokenRefreshError } from "@atproto/oauth-client-browser";
-import { XrpcError } from "../src/atproto.js";
+import { XrpcError } from "../src/xrpc/xrpcRequests.js";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { SESSION_EXPIRED_ERROR } from "../src/login/loginMethod.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
