@@ -24,6 +24,11 @@ from app.models import (
     IndexedEvent,
     Listener,
     ListenerRecord,
+    GROUP_NSID,
+    IndexedGroup,
+    GroupRecord,
+    StrongRef,
+    group_key,
 )
 from app.notify.base import Notifier
 from app.store.base import EventStore, UpsertResult
@@ -104,6 +109,10 @@ def diff_events(old: EventRecord, new: EventRecord) -> list[str]:
         out.append(f"Tags changed: {_fmt_list(old.tags)} → {_fmt_list(new.tags)}")
     if old.group != new.group:
         out.append(f"Group changed: {old.group or 'none'} → {new.group or 'none'}")
+    if group_key(old.group) != group_key(new.group):
+        out.append(
+            f"Group changed: {group_key(old.group) or 'none'} → {group_key(new.group) or 'none'}"
+        )
     return out
 
 
@@ -164,10 +173,13 @@ class CommitProcessor:
             return
         if c.collection == EVENT_NSID:
             await self._event(c)
+        elif c.collection == GROUP_NSID:
+            await self._group(c)
         elif c.collection == LISTENER_NSID:
             await self._listener(c)
         elif c.collection == POST_NSID and c.operation == "create":
             await self._post(c)
+        
 
     # events
 
@@ -180,6 +192,15 @@ class CommitProcessor:
         except ValidationError as e:
             log.info("skipping invalid event %s: %s", c.uri, e.errors()[:3])
             return
+        if isinstance(record.group, StrongRef) and not record.group.uri.startswith(
+            f"at://{c.did}/{GROUP_NSID}/"
+        ):
+            log.info(
+                "stripping group %s from event %s: not owned by author",
+                record.group.uri,
+                c.uri,
+            )
+            record = record.model_copy(update={"group": None})
         existing = self.store.get_event(c.uri)
         now = self.clock()
         ev = IndexedEvent(
@@ -252,3 +273,30 @@ class CommitProcessor:
             )
             self.store.add_update(upd)
             await self.notifier.publish(subject, "announcement", text)
+
+    async def _group(self, c: Commit) -> None:
+        if c.operation == "delete":
+            self.store.delete_group(c.uri)
+            return
+        try:
+            record = GroupRecord.model_validate(c.record or {})
+        except ValidationError as e:
+            log.info("skipping invalid group %s: %s", c.uri, e.errors()[:3])
+            return
+        existing = self.store.get_group(c.uri)
+        now = self.clock()
+        handle = (
+            existing.author_handle
+            if existing is not None and existing.author_handle
+            else (await self.handle_resolver.resolve(c.did) if self.handle_resolver else None)
+        )
+        group = IndexedGroup(
+            uri=c.uri,
+            cid=c.cid,
+            author_did=c.did,
+            author_handle=handle,
+            record=record,
+            indexed_at=existing.indexed_at if existing is not None else now,
+            updated_at=now,
+        )
+        self.store.upsert_group(group)

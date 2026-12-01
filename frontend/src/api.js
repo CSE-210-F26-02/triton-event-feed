@@ -145,6 +145,11 @@ export function createApi({
     tags: () => get("/api/tags"),
     /** @returns {Promise<GetResult>} `[{value,count}]` */
     groups: () => get("/api/groups"),
+    /** @param {string|null} [author] @returns {Promise<GetResult>} `[GroupView]` */
+    listGroupRecords: (author) =>
+      get("/api/groups/records", author ? { author } : undefined),
+    /** @param {string} uri @returns {Promise<GetResult>} GroupView */
+    getGroup: (uri) => get("/api/group", { uri }),
     /** @param {string} subscriberId @param {string} eventUri */
     subscribe: (subscriberId, eventUri) =>
       send("POST", "/api/subscriptions", { subscriberId, eventUri }),

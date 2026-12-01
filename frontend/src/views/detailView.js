@@ -226,7 +226,22 @@ export function renderDetail(ev, opts = {}) {
     ),
     detailActions.length > 0 &&
       h("div", { class: "card__actions" }, ...detailActions),
-    ev.group && h("p", { class: "card__group" }, ev.group),
+    ev.group &&
+      h(
+        "p",
+        { class: "card__group" },
+        ev.groupUri
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "linklike card__group-link",
+                onclick: () => opts.onGroupClick?.(ev.groupUri),
+              },
+              ev.group,
+            )
+          : ev.group,
+      ),
     ev.authorHandle &&
       h("p", { class: "muted" }, `Posted by @${ev.authorHandle}`),
     ev.description && h("p", { class: "detail__desc" }, ev.description),
@@ -301,6 +316,7 @@ export function createDetailView({
   onDelete,
   onOpenUri,
   onClose,
+  onGroupClick,
 }) {
   const body = h("div", { class: "dialog__body" });
   const close = () => {
@@ -344,6 +360,10 @@ export function createDetailView({
           onDelete: (ev) => {
             close();
             onDelete?.(ev);
+          },
+          onGroupClick: (groupUri) => {
+            close();
+            onGroupClick?.(groupUri);
           },
         }).filter(Boolean),
       );

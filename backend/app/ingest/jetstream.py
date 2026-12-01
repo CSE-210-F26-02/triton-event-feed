@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 import websockets
 
 from app.ingest.processor import CommitProcessor
-from app.models import EVENT_NSID, LISTENER_NSID, POST_NSID
+from app.models import EVENT_NSID, LISTENER_NSID, POST_NSID, GROUP_NSID
 from app.store.base import EventStore
 
 log = logging.getLogger(__name__)
@@ -127,7 +127,7 @@ class JetstreamClient:
 
     async def run_forever(self) -> None:
         await asyncio.gather(
-            self.run_stream(self.cursor_name, [EVENT_NSID, LISTENER_NSID], []),
+            self.run_stream(self.cursor_name, [EVENT_NSID, GROUP_NSID, LISTENER_NSID], []),
             self._run_posts(),
         )
 

@@ -20,17 +20,18 @@ import { runInBackground } from "./util.js";
 import { createComposeView } from "./views/composeView.js";
 import { createDetailView } from "./views/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
+import { createGroupFormView } from "./views/groupFormView.js";
 import { createListView } from "./views/listView.js";
 import { createLoginView } from "./views/loginView.js";
 import { createMapView } from "./views/mapView.js";
 
 const $ = (sel) => document.querySelector(sel);
 
-function setEventUrl(uri) {
+function setUrlParam(key, val) {
   try {
     const u = new URL(window.location.href);
-    if (uri) u.searchParams.set("event", uri);
-    else u.searchParams.delete("event");
+    if (val) u.searchParams.set(key, val);
+    else u.searchParams.delete(key);
     history.replaceState(null, "", u.pathname + u.search + u.hash);
   } catch {
     /* non-http test environment */
@@ -60,6 +61,10 @@ export async function start({
     error: null,
     tags: [],
     groups: [],
+    groupRecords: [],
+    activeGroupError: null,
+    activeGroupUri: null,
+    activeGroup: null,
     subscribed: new Set(),
     locating: false,
     tab: "list",
@@ -73,11 +78,14 @@ export async function start({
   let seq = 0;
   async function loadEvents({ append = false } = {}) {
     const mine = ++seq;
-    const { filters, cursor, events } = store.get();
+    const { filters, cursor, events, activeGroupUri } = store.get();
+    const activeFilters = activeGroupUri
+      ? { ...EMPTY_FILTERS, group: activeGroupUri }
+      : filters;
     store.set({ loading: true, error: null });
     try {
       const { data, stale, savedAt } = await api.listEvents(
-        buildEventQuery(filters, { cursor: append ? cursor : null }),
+        buildEventQuery(activeFilters, { cursor: append ? cursor : null }),
       );
       if (mine !== seq) return;
       const merged = append ? dedupe([...events, ...data.events]) : data.events;
@@ -100,11 +108,62 @@ export async function start({
   }
 
   async function loadFacets() {
-    const [tags, groups] = await Promise.allSettled([api.tags(), api.groups()]);
+    const [tags, groups, groupRecords] = await Promise.allSettled([
+      api.tags(),
+      api.groups(),
+      api.listGroupRecords(),
+    ]);
     store.set({
       tags: tags.status === "fulfilled" ? tags.value.data : [],
       groups: groups.status === "fulfilled" ? groups.value.data : [],
+      groupRecords:
+        groupRecords.status === "fulfilled" ? groupRecords.value.data : [],
     });
+  }
+
+  // --- groups navigation ---
+  async function openGroup(uri, fallback = null) {
+    setUrlParam("group", uri);
+    store.set({
+      activeGroupUri: uri,
+      activeGroup:
+        fallback ?? store.get().groupRecords.find((g) => g.uri === uri) ?? null,
+      activeGroupError: null,
+      events: [],
+      cursor: null,
+      tab: "list",
+    });
+    runInBackground(loadEvents(), "Loading group events");
+    try {
+      const { data } = await api.getGroup(uri);
+      if (store.get().activeGroupUri === uri) {
+        store.set({ activeGroup: data, activeGroupError: null });
+      }
+    } catch (err) {
+      if (store.get().activeGroupUri !== uri) return;
+      if (fallback) {
+        store.set({ activeGroup: fallback });
+      } else {
+        store.set({
+          activeGroupError:
+            err?.status === 404
+              ? "Group not found."
+              : "Could not load this group.",
+        });
+      }
+    }
+  }
+
+  function closeGroup() {
+    setUrlParam("group", null);
+    store.set({
+      activeGroupUri: null,
+      activeGroup: null,
+      activeGroupError: null,
+      events: [],
+      cursor: null,
+    });
+    runInBackground(loadEvents(), "Reloading events");
   }
 
   // --- filters ---
@@ -127,8 +186,8 @@ export async function start({
   }
 
   const visibleEvents = () => {
-    const { events, filters } = store.get();
-    return filters.nearMe && geo.position
+    const { events, filters, activeGroupUri } = store.get();
+    return !activeGroupUri && filters.nearMe && geo.position
       ? sortByDistance(events, geo.position)
       : events;
   };
@@ -146,11 +205,14 @@ export async function start({
     toast,
     onEdit: (ev) => compose.open(ev),
     onDelete: (ev) => compose.remove(ev),
-    onOpenUri: (uri) => setEventUrl(uri),
-    onClose: () => setEventUrl(null),
+    onOpenUri: (uri) => setUrlParam("event", uri),
+    onClose: () => setUrlParam("event", null),
+    onGroupClick: (uri) => runInBackground(openGroup(uri), "Opening group"),
   });
   const compose = createComposeView({
     getWriter: writer,
+    getGroups: () =>
+      store.get().groupRecords.filter((g) => g.authorDid === writer()?.did),
     geo,
     toast,
     onSaved: () => {
@@ -163,6 +225,20 @@ export async function start({
     onDeleted: (uri) => {
       toast("Event deleted.");
       store.set({ events: store.get().events.filter((e) => e.uri !== uri) });
+    },
+  });
+  const groupForm = createGroupFormView({
+    getWriter: writer,
+    onCreated: (group) => {
+      toast(`Created group “${group.name}”.`);
+      store.set({
+        groupRecords: [
+          ...store.get().groupRecords.filter((g) => g.uri !== group.uri),
+          group,
+        ],
+      });
+      runInBackground(openGroup(group.uri, group), "Opening new group");
+      setTimeout(() => runInBackground(loadFacets(), "Reloading groups"), 1500);
     },
   });
   const login = createLoginView({
@@ -211,9 +287,41 @@ export async function start({
 
   function render() {
     const s = store.get();
+    const groupHeader = $("#group-header");
+    const filtersEl = $("#filters");
+    if (groupHeader) {
+      const inGroup = Boolean(s.activeGroupUri);
+      groupHeader.hidden = !inGroup;
+      if (filtersEl) filtersEl.hidden = inGroup;
+      if (inGroup) {
+        const g = s.activeGroup;
+        groupHeader.replaceChildren(
+          ...[
+            h(
+              "button",
+              {
+                type: "button",
+                class: "btn group-header__back",
+                onclick: closeGroup,
+              },
+              "← All events",
+            ),
+            h("h2", null, g?.name || s.activeGroupError || "Loading group…"),
+            g?.description && h("p", null, g.description),
+            g?.authorHandle &&
+              h("p", { class: "muted" }, `Created by @${g.authorHandle}`),
+          ].filter(Boolean),
+        );
+      }
+    }
+    const groupNames = new Map(s.groupRecords.map((g) => [g.uri, g.name]));
+    const labeledGroups = s.groups.map((g) => ({
+      ...g,
+      label: groupNames.get(g.value) ?? g.value,
+    }));
     filterBar.render(s.filters, {
       tags: s.tags,
-      groups: s.groups,
+      groups: labeledGroups,
       nearMeBusy: s.locating,
     });
     const shown = visibleEvents();
@@ -224,13 +332,30 @@ export async function start({
       stale: s.stale,
       savedAt: s.savedAt,
       error: s.error,
-      activeTags: s.filters.tags,
       subscribed: s.subscribed,
       onOpen: (uri) => detail.open(uri),
-      onTagClick: (tag) =>
-        changeFilters({ tags: toggleTag(store.get().filters.tags, tag) }),
       onToggleSubscribe: toggleSubscribe,
+      onGroupClick: (uri) => runInBackground(openGroup(uri), "Opening group"),
       sort: s.filters.sort,
+      emptyText: s.activeGroupUri
+        ? "No upcoming events in this group yet."
+        : undefined,
+      activeTags: s.activeGroupUri ? [] : s.filters.tags,
+      onTagClick: (tag) => {
+        if (store.get().activeGroupUri) {
+          setUrlParam("group", null);
+          store.set({
+            activeGroupUri: null,
+            activeGroup: null,
+            activeGroupError: null,
+            events: [],
+            cursor: null,
+          });
+          changeFilters({ ...EMPTY_FILTERS, tags: [tag] });
+          return;
+        }
+        changeFilters({ tags: toggleTag(store.get().filters.tags, tag) });
+      },
     });
     if (s.tab === "map") runInBackground(map.show(shown), "Showing the map");
   }
@@ -276,6 +401,11 @@ export async function start({
       items.push(
         h(
           "button",
+          { type: "button", class: "btn", onclick: () => groupForm.open() },
+          "New group",
+        ),
+        h(
+          "button",
           {
             type: "button",
             class: "btn btn--primary",
@@ -308,11 +438,18 @@ export async function start({
   }
   renderAccount();
   runInBackground(loadFacets(), "Loading tags and groups");
-  runInBackground(loadEvents(), "Loading events");
   runInBackground(subs.load(), "Loading subscriptions");
-  const directUri = new URLSearchParams(window.location.search).get("event");
-  if (directUri)
+  const params = new URLSearchParams(window.location.search);
+  const directGroupUri = params.get("group");
+  if (directGroupUri) {
+    runInBackground(openGroup(directGroupUri), "Opening the linked group");
+  } else {
+    runInBackground(loadEvents(), "Loading events");
+  }
+  const directUri = params.get("event");
+  if (directUri) {
     runInBackground(detail.open(directUri), "Opening the linked event");
+  }
   registerServiceWorker();
 }
 

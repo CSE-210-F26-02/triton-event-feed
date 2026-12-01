@@ -8,9 +8,9 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings
 from app.deps import get_app_settings, get_store
-from app.models import BoundingBox, EventQuery, SortOrder
+from app.models import BoundingBox, EventQuery, SortOrder, StrongRef
 from app.store.base import EventStore
-from app.views import event_view, update_view
+from app.views import event_view, update_view, group_view
 
 router = APIRouter(prefix="/api")
 
@@ -63,7 +63,7 @@ def list_events(
     settings: SettingsDep,
     tag: Annotated[list[str], Query(max_length=32)] = [],  # noqa: B006
     tags: Annotated[list[str], Query(max_length=400)] = [],  # noqa: B006
-    group: Annotated[str | None, Query(max_length=100)] = None,
+    group: Annotated[str | None, Query(max_length=500)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     before: datetime | None = None,
     after: datetime | None = None,
@@ -96,16 +96,19 @@ def list_events(
     except ValueError as e:
         raise HTTPException(status_code=400, detail="invalid cursor") from e
 
-    payload = {"events": [event_view(ev, now) for ev in page.events], "cursor": page.cursor}
+    names = _group_names(store)
+    payload = {"events": [_event_json(ev, now, names) for ev in page.events], "cursor": page.cursor}
     return _cached_json(request, payload)
 
 
 @router.get("/event")
 def get_event(uri: str, request: Request, store: Store) -> Response:
     ev = store.get_event(uri)
-    if ev is None:
-        raise HTTPException(status_code=404, detail="event not found")
-    view = event_view(ev, datetime.now(UTC))
+    group_name = None
+    if isinstance(ev.record.group, StrongRef):
+        grp = store.get_group(ev.record.group.uri)
+        group_name = grp.record.name if grp else None
+    view = event_view(ev, datetime.now(UTC), group_name=group_name)
     view["updates"] = [update_view(u) for u in store.list_updates(uri)]
     return _cached_json(request, view)
 
@@ -120,3 +123,37 @@ def list_tags(request: Request, store: Store, settings: SettingsDep) -> Response
 def list_groups(request: Request, store: Store, settings: SettingsDep) -> Response:
     cutoff = _visible_cutoff(datetime.now(UTC), settings)
     return _cached_json(request, [c.model_dump() for c in store.list_groups(cutoff)])
+
+
+@router.get("/groups/records")
+def list_group_records(
+    request: Request,
+    store: Store,
+    settings: SettingsDep,
+    author: Annotated[str | None, Query(max_length=200)] = None,
+) -> Response:
+    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    counts = {c.value: c.count for c in store.list_groups(cutoff)}
+    groups = store.list_group_records(author_did=author or None)
+    return _cached_json(
+        request, [group_view(g, event_count=counts.get(g.uri, 0)) for g in groups]
+    )
+
+
+@router.get("/group")
+def get_group(uri: str, request: Request, store: Store, settings: SettingsDep) -> Response:
+    group = store.get_group(uri)
+    if group is None:
+        raise HTTPException(status_code=404, detail="group not found")
+    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    counts = {c.value: c.count for c in store.list_groups(cutoff)}
+    return _cached_json(request, group_view(group, event_count=counts.get(group.uri, 0)))
+
+
+def _group_names(store: EventStore) -> dict[str, str]:
+    return {g.uri: g.record.name for g in store.list_group_records()}
+
+
+def _event_json(ev: Any, now: datetime, names: dict[str, str]) -> dict[str, Any]:
+    name = names.get(ev.record.group.uri) if isinstance(ev.record.group, StrongRef) else None
+    return event_view(ev, now, group_name=name)

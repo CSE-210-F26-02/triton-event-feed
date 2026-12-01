@@ -32,6 +32,9 @@
   }
 }
 
+[hidden] {
+  display: none !important;
+}
 *,
 *::before,
 *::after {
@@ -469,4 +472,27 @@ textarea {
 }
 .menu__item:hover {
   background: var(--surface);
+}
+
+/* Groups */
+.group-header {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  margin-bottom: var(--gap);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.group-header h2,
+.group-header p {
+  margin: 0;
+}
+.group-header__back {
+  justify-self: start;
+}
+.card__group-link {
+  min-height: auto;
+  color: var(--accent);
+  font-weight: 500;
 }

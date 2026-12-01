@@ -25,6 +25,9 @@ from app.models import (
     Notification,
     Page,
     SortOrder,
+    IndexedGroup,
+    GroupRecord,
+    group_key,
 )
 from app.store.base import UpsertResult
 
@@ -91,6 +94,18 @@ CREATE TABLE IF NOT EXISTS cursors (
     name TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS groups (
+    uri TEXT PRIMARY KEY,
+    cid TEXT,
+    author_did TEXT NOT NULL,
+    author_handle TEXT,
+    record TEXT NOT NULL,
+    name TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS groups_author ON groups (author_did);
+CREATE INDEX IF NOT EXISTS groups_name ON groups (name);
 """
 
 
@@ -200,7 +215,7 @@ class SqliteStore:
                     to_iso(rec.created_at),
                     lat,
                     lng,
-                    rec.group,
+                    group_key(rec.group),
                     indexed_at,
                     to_iso(ev.updated_at),
                 ),
@@ -421,6 +436,56 @@ class SqliteStore:
             c.execute("INSERT OR REPLACE INTO cursors (name, value) VALUES (?, ?)", (name, value))
 
 
+    # groups
+
+    def upsert_group(self, group: IndexedGroup) -> UpsertResult:
+        rec = group.record
+        rec_json = rec.model_dump_json(by_alias=True)
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT cid, record, indexed_at FROM groups WHERE uri = ?", (group.uri,)
+            ).fetchone()
+            if row is not None and row["cid"] == group.cid and row["record"] == rec_json:
+                return "unchanged"
+            indexed_at = row["indexed_at"] if row is not None else to_iso(group.indexed_at)
+            c.execute(
+                "INSERT OR REPLACE INTO groups"
+                " (uri, cid, author_did, author_handle, record, name, indexed_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    group.uri,
+                    group.cid,
+                    group.author_did,
+                    group.author_handle,
+                    rec_json,
+                    rec.name,
+                    indexed_at,
+                    to_iso(group.updated_at),
+                ),
+            )
+        return "created" if row is None else "updated"
+
+
+    def get_group(self, uri: str) -> IndexedGroup | None:
+        row = self._one("SELECT * FROM groups WHERE uri = ?", (uri,))
+        return _row_to_group(row) if row is not None else None
+
+
+    def delete_group(self, uri: str) -> bool:
+        with self._tx() as c:
+            return c.execute("DELETE FROM groups WHERE uri = ?", (uri,)).rowcount > 0
+
+
+    def list_group_records(self, author_did: str | None = None) -> list[IndexedGroup]:
+        if author_did:
+            rows = self._all(
+                "SELECT * FROM groups WHERE author_did = ? ORDER BY name, uri", (author_did,)
+            )
+        else:
+            rows = self._all("SELECT * FROM groups ORDER BY name, uri")
+        return [_row_to_group(r) for r in rows]
+
+
 def _purge(c: sqlite3.Connection, uris: list[str]) -> None:
     params = [(u,) for u in uris]
     for table, col in (
@@ -452,3 +517,16 @@ def _row_to_event(row: sqlite3.Row) -> IndexedEvent:
         indexed_at=from_iso(columns["indexed_at"]),
         updated_at=from_iso(columns["updated_at"]),
     )
+
+def _row_to_group(row: sqlite3.Row) -> IndexedGroup:
+    columns = dict(row)
+    return IndexedGroup(
+        uri=columns["uri"],
+        cid=columns["cid"],
+        author_did=columns["author_did"],
+        author_handle=columns["author_handle"],
+        record=GroupRecord.model_validate(json.loads(columns["record"])),
+        indexed_at=from_iso(columns["indexed_at"]),
+        updated_at=from_iso(columns["updated_at"]),
+    )
+

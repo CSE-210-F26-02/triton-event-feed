@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.alias_generators import to_camel
 
 EVENT_NSID = "app.communitymap.event"
+GROUP_NSID = "app.communitymap.group"
 LISTENER_NSID = "app.communitymap.listener"
 POST_NSID = "app.bsky.feed.post"
 
@@ -49,6 +50,18 @@ class EventRecord(_Camel):
     group: str | None = Field(default=None, max_length=100)
     source_url: str | None = None
     created_at: datetime
+    group: StrongRef | str | None = None
+
+    @field_validator("group")
+    @classmethod
+    def _check_group_str(cls, v: StrongRef | str | None) -> StrongRef | str | None:
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return None
+            if len(v) > 100:
+                raise ValueError("group must be at most 100 characters")
+        return v
 
     @field_validator("tags")
     @classmethod
@@ -174,3 +187,49 @@ class EventQuery(_Camel):
     sort: SortOrder = "soonest"
     limit: int = Field(default=20, ge=1, le=100)
     cursor: str | None = None  # opaque, from Page.cursor
+
+
+class StrongRef(_Camel):
+    uri: str = Field(min_length=1, max_length=500)
+    cid: str = Field(min_length=1, max_length=200)
+
+    @field_validator("uri")
+    @classmethod
+    def _at_uri(cls, v: str) -> str:
+        if not v.startswith("at://"):
+            raise ValueError("uri must start with at://")
+        return v
+
+
+def group_key(group: StrongRef | str | None) -> str | None:
+    if isinstance(group, StrongRef):
+        return group.uri
+    return group or None
+
+
+class GroupRecord(_Camel):
+    """Exactly the app.communitymap.group lexicon record."""
+
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=3000)
+    created_at: datetime
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be empty")
+        return v
+
+
+class IndexedGroup(_Camel):
+    """A group record as stored in our index (AppView)."""
+
+    uri: str  # at://did/app.communitymap.group/rkey
+    cid: str | None = None
+    author_did: str
+    author_handle: str | None = None
+    record: GroupRecord
+    indexed_at: datetime
+    updated_at: datetime

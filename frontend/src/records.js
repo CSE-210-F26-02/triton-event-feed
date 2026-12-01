@@ -4,6 +4,7 @@
  */
 
 export const EVENT_NSID = "app.communitymap.event";
+export const GROUP_NSID = "app.communitymap.group";
 export const LISTENER_NSID = "app.communitymap.listener";
 
 const bytes = (s) => new TextEncoder().encode(s).length; // lexicon maxLength = UTF-8 bytes
@@ -50,7 +51,16 @@ export function buildEventRecord(input) {
   if (str(input.description)) record.description = str(input.description);
   const tags = parseTags(input.tags || []);
   if (tags.length) record.tags = tags;
-  if (str(input.group)) record.group = str(input.group);
+  if (
+    input.group &&
+    typeof input.group === "object" &&
+    str(input.group.uri) &&
+    str(input.group.cid)
+  ) {
+    record.group = { uri: str(input.group.uri), cid: str(input.group.cid) };
+  } else if (str(input.group)) {
+    record.group = str(input.group);
+  }
   if (str(input.sourceUrl)) record.sourceUrl = str(input.sourceUrl);
   return record;
 }
@@ -105,7 +115,17 @@ export function validateEventRecord(r) {
   if (tags.length > 10) e.tags = "At most 10 tags.";
   else if (tags.some((t) => bytes(t) > 32))
     e.tags = "Each tag must be 32 characters or fewer.";
-  if (r.group && bytes(r.group) > 100) e.group = "Group is too long (max 100).";
+  if (r.group && typeof r.group === "object") {
+    if (
+      typeof r.group.uri !== "string" ||
+      !r.group.uri.startsWith("at://") ||
+      !r.group.cid
+    ) {
+      e.group = "Invalid group reference.";
+    }
+  } else if (r.group && bytes(r.group) > 100) {
+    e.group = "Group is too long (max 100).";
+  }
   return e;
 }
 
@@ -145,4 +165,40 @@ export function validateHashtag(tag) {
 export function parseAtUri(uri) {
   const m = /^at:\/\/([^/]+)\/([^/]+)\/([^/?#]+)$/.exec(uri || "");
   return m ? { did: m[1], collection: m[2], rkey: m[3] } : null;
+}
+
+/**
+ * Build an app.communitymap.group record.
+ * @param {{name: string, description?: string, createdAt?: string}} input
+ * @returns {object}
+ */
+export function buildGroupRecord(input) {
+  const str = (v) => (v == null ? "" : String(v).trim());
+  const record = {
+    $type: GROUP_NSID,
+    name: str(input.name),
+    createdAt: input.createdAt || new Date().toISOString(),
+  };
+  if (str(input.description)) record.description = str(input.description);
+  return record;
+}
+
+/**
+ * Validate a group record. Returns field → message (empty = valid).
+ * @param {object} r
+ * @returns {Record<string, string>}
+ */
+export function validateGroupRecord(r) {
+  const e = {};
+  if (!r.name) e.name = "Group name is required.";
+  else if (bytes(r.name) > 1000 || [...r.name].length > 100) {
+    e.name = "Group name is too long (max 100).";
+  }
+  if (
+    r.description &&
+    (bytes(r.description) > 30000 || [...r.description].length > 3000)
+  ) {
+    e.description = "Description is too long (max 3000).";
+  }
+  return e;
 }

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 
 from app.config import Settings
 from app.deps import get_app_settings
-from app.models import EVENT_NSID, LISTENER_NSID
+from app.models import EVENT_NSID, LISTENER_NSID, GROUP_NSID
 
 router = APIRouter(prefix="/api")
 
@@ -21,4 +21,5 @@ def config(settings: Annotated[Settings, Depends(get_app_settings)]) -> dict[str
         "jetstreamEnabled": settings.jetstream_enabled,
         "eventNsid": EVENT_NSID,
         "listenerNsid": LISTENER_NSID,
+        "groupNsid": GROUP_NSID,
     }

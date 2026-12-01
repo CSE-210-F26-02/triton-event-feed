@@ -29,6 +29,7 @@ export function renderCard(ev, opts = {}) {
     onOpen,
     onTagClick,
     onToggleSubscribe,
+    onGroupClick,
     activeTags = [],
     subscribed = new Set(),
   } = opts;
@@ -84,7 +85,23 @@ export function renderCard(ev, opts = {}) {
         : ev.location?.name,
       distance && h("span", { class: "card__dist" }, ` · ${distance}`),
     ),
-    ev.group && h("p", { class: "card__group" }, ev.group),
+    ev.group &&
+      h(
+        "p",
+        { class: "card__group" },
+        ev.groupUri
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "linklike card__group-link",
+                dataset: { focusKey: `group:${ev.uri}` },
+                onclick: () => onGroupClick?.(ev.groupUri),
+              },
+              ev.group,
+            )
+          : ev.group,
+      ),
     ev.tags?.length &&
       h(
         "ul",
@@ -198,13 +215,15 @@ export function createListView(
       );
 
     const events = state.events || [];
+
     if (!events.length) {
       if (!state.loading && !state.error) {
         nodes.push(
           h(
             "p",
             { class: "empty" },
-            "No events match your filters. Try clearing a tag or search.",
+            state.emptyText ||
+              "No events match your filters. Try clearing a tag or search.",
           ),
         );
       }

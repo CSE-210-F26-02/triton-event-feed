@@ -3,7 +3,12 @@
  * commits to POST /api/dev/records under a fake, locally persisted DID.
  * @module devWriter
  */
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
+import {
+  EVENT_NSID,
+  LISTENER_NSID,
+  GROUP_NSID,
+  buildListenerRecord,
+} from "./records.js";
 import { getStorage, randomId, storageGet, storageSet } from "./util.js";
 
 const DID_KEY = "cm:demo-did";
@@ -93,5 +98,11 @@ export function createDevWriter({ api, storage = getStorage("localStorage") }) {
         generateTid(),
         buildListenerRecord(eventUri, hashtag),
       ),
+    /** @param {object} record @returns {Promise<{uri: string, cid: string}>} */
+    createGroup: (record) =>
+      commit("create", GROUP_NSID, generateTid(), {
+        ...record,
+        $type: GROUP_NSID,
+      }),
   };
 }

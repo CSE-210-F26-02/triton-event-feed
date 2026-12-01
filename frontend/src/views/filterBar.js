@@ -88,7 +88,7 @@ export function createFilterBar(
     const opts = [
       h("option", { value: "" }, "All groups"),
       ...groups.map((g) =>
-        h("option", { value: g.value }, `${g.value} (${g.count})`),
+        h("option", { value: g.value }, `${g.label || g.value} (${g.count})`),
       ),
     ];
     if (selected && !groups.some((g) => g.value === selected))

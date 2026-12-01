@@ -1,0 +1,6 @@
+git ls-files --cached --others --exclude-standard frontend \
+  | grep -Ev '(package-lock\.json|\.svg$)' \
+  | while read -r f; do
+      printf '\n===== FILE: %s =====\n' "$f"
+      cat "$f"
+    done > frontend_code.txt

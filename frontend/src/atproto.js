@@ -3,7 +3,12 @@
  * user's own PDS. Session lives in memory + sessionStorage (cleared when the tab closes).
  * @module atproto
  */
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
+import {
+  EVENT_NSID,
+  LISTENER_NSID,
+  GROUP_NSID,
+  buildListenerRecord,
+} from "./records.js";
 import { getStorage, storageGet, storageSet } from "./util.js";
 
 const SESSION_KEY = "cm:atproto-session";
@@ -248,6 +253,17 @@ export function createAtprotoWriter({
         repo: session?.did,
         collection: LISTENER_NSID,
         record: buildListenerRecord(eventUri, hashtag),
+      });
+    },
+    /**
+     * @param {object} record app.communitymap.group record
+     * @returns {Promise<{uri: string, cid: string}>}
+     */
+    createGroup(record) {
+      return xrpcPost("com.atproto.repo.createRecord", {
+        repo: session?.did,
+        collection: GROUP_NSID,
+        record: { ...record, $type: GROUP_NSID },
       });
     },
   };

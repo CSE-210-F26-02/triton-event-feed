@@ -564,9 +564,9 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings
 from app.deps import get_app_settings, get_store
-from app.models import BoundingBox, EventQuery, SortOrder
+from app.models import BoundingBox, EventQuery, SortOrder, StrongRef
 from app.store.base import EventStore
-from app.views import event_view, update_view
+from app.views import event_view, update_view, group_view
 
 router = APIRouter(prefix="/api")
 
@@ -619,7 +619,7 @@ def list_events(
     settings: SettingsDep,
     tag: Annotated[list[str], Query(max_length=32)] = [],  # noqa: B006
     tags: Annotated[list[str], Query(max_length=400)] = [],  # noqa: B006
-    group: Annotated[str | None, Query(max_length=100)] = None,
+    group: Annotated[str | None, Query(max_length=500)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     before: datetime | None = None,
     after: datetime | None = None,
@@ -652,16 +652,19 @@ def list_events(
     except ValueError as e:
         raise HTTPException(status_code=400, detail="invalid cursor") from e
 
-    payload = {"events": [event_view(ev, now) for ev in page.events], "cursor": page.cursor}
+    names = _group_names(store)
+    payload = {"events": [_event_json(ev, now, names) for ev in page.events], "cursor": page.cursor}
     return _cached_json(request, payload)
 
 
 @router.get("/event")
 def get_event(uri: str, request: Request, store: Store) -> Response:
     ev = store.get_event(uri)
-    if ev is None:
-        raise HTTPException(status_code=404, detail="event not found")
-    view = event_view(ev, datetime.now(UTC))
+    group_name = None
+    if isinstance(ev.record.group, StrongRef):
+        grp = store.get_group(ev.record.group.uri)
+        group_name = grp.record.name if grp else None
+    view = event_view(ev, datetime.now(UTC), group_name=group_name)
     view["updates"] = [update_view(u) for u in store.list_updates(uri)]
     return _cached_json(request, view)
 
@@ -677,6 +680,39 @@ def list_groups(request: Request, store: Store, settings: SettingsDep) -> Respon
     cutoff = _visible_cutoff(datetime.now(UTC), settings)
     return _cached_json(request, [c.model_dump() for c in store.list_groups(cutoff)])
 
+
+@router.get("/groups/records")
+def list_group_records(
+    request: Request,
+    store: Store,
+    settings: SettingsDep,
+    author: Annotated[str | None, Query(max_length=200)] = None,
+) -> Response:
+    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    counts = {c.value: c.count for c in store.list_groups(cutoff)}
+    groups = store.list_group_records(author_did=author or None)
+    return _cached_json(
+        request, [group_view(g, event_count=counts.get(g.uri, 0)) for g in groups]
+    )
+
+
+@router.get("/group")
+def get_group(uri: str, request: Request, store: Store, settings: SettingsDep) -> Response:
+    group = store.get_group(uri)
+    if group is None:
+        raise HTTPException(status_code=404, detail="group not found")
+    cutoff = _visible_cutoff(datetime.now(UTC), settings)
+    counts = {c.value: c.count for c in store.list_groups(cutoff)}
+    return _cached_json(request, group_view(group, event_count=counts.get(group.uri, 0)))
+
+
+def _group_names(store: EventStore) -> dict[str, str]:
+    return {g.uri: g.record.name for g in store.list_group_records()}
+
+
+def _event_json(ev: Any, now: datetime, names: dict[str, str]) -> dict[str, Any]:
+    name = names.get(ev.record.group.uri) if isinstance(ev.record.group, StrongRef) else None
+    return event_view(ev, now, group_name=name)
 ===== FILE: backend/app/api/imports.py =====
 """POST /api/import/ical: import events from an iCalendar feed on demand."""
 
@@ -749,7 +785,7 @@ from fastapi import APIRouter, Depends
 
 from app.config import Settings
 from app.deps import get_app_settings
-from app.models import EVENT_NSID, LISTENER_NSID
+from app.models import EVENT_NSID, LISTENER_NSID, GROUP_NSID
 
 router = APIRouter(prefix="/api")
 
@@ -766,6 +802,7 @@ def config(settings: Annotated[Settings, Depends(get_app_settings)]) -> dict[str
         "jetstreamEnabled": settings.jetstream_enabled,
         "eventNsid": EVENT_NSID,
         "listenerNsid": LISTENER_NSID,
+        "groupNsid": GROUP_NSID,
     }
 
 ===== FILE: backend/app/api/subscriptions.py =====
@@ -1284,7 +1321,7 @@ from urllib.parse import urlencode
 import websockets
 
 from app.ingest.processor import CommitProcessor
-from app.models import EVENT_NSID, LISTENER_NSID, POST_NSID
+from app.models import EVENT_NSID, LISTENER_NSID, POST_NSID, GROUP_NSID
 from app.store.base import EventStore
 
 log = logging.getLogger(__name__)
@@ -1389,7 +1426,7 @@ class JetstreamClient:
 
     async def run_forever(self) -> None:
         await asyncio.gather(
-            self.run_stream(self.cursor_name, [EVENT_NSID, LISTENER_NSID], []),
+            self.run_stream(self.cursor_name, [EVENT_NSID, GROUP_NSID, LISTENER_NSID], []),
             self._run_posts(),
         )
 
@@ -1495,6 +1532,11 @@ from app.models import (
     IndexedEvent,
     Listener,
     ListenerRecord,
+    GROUP_NSID,
+    IndexedGroup,
+    GroupRecord,
+    StrongRef,
+    group_key,
 )
 from app.notify.base import Notifier
 from app.store.base import EventStore, UpsertResult
@@ -1575,6 +1617,10 @@ def diff_events(old: EventRecord, new: EventRecord) -> list[str]:
         out.append(f"Tags changed: {_fmt_list(old.tags)} → {_fmt_list(new.tags)}")
     if old.group != new.group:
         out.append(f"Group changed: {old.group or 'none'} → {new.group or 'none'}")
+    if group_key(old.group) != group_key(new.group):
+        out.append(
+            f"Group changed: {group_key(old.group) or 'none'} → {group_key(new.group) or 'none'}"
+        )
     return out
 
 
@@ -1635,10 +1681,13 @@ class CommitProcessor:
             return
         if c.collection == EVENT_NSID:
             await self._event(c)
+        elif c.collection == GROUP_NSID:
+            await self._group(c)
         elif c.collection == LISTENER_NSID:
             await self._listener(c)
         elif c.collection == POST_NSID and c.operation == "create":
             await self._post(c)
+        
 
     # events
 
@@ -1651,6 +1700,15 @@ class CommitProcessor:
         except ValidationError as e:
             log.info("skipping invalid event %s: %s", c.uri, e.errors()[:3])
             return
+        if isinstance(record.group, StrongRef) and not record.group.uri.startswith(
+            f"at://{c.did}/{GROUP_NSID}/"
+        ):
+            log.info(
+                "stripping group %s from event %s: not owned by author",
+                record.group.uri,
+                c.uri,
+            )
+            record = record.model_copy(update={"group": None})
         existing = self.store.get_event(c.uri)
         now = self.clock()
         ev = IndexedEvent(
@@ -1723,6 +1781,33 @@ class CommitProcessor:
             )
             self.store.add_update(upd)
             await self.notifier.publish(subject, "announcement", text)
+
+    async def _group(self, c: Commit) -> None:
+        if c.operation == "delete":
+            self.store.delete_group(c.uri)
+            return
+        try:
+            record = GroupRecord.model_validate(c.record or {})
+        except ValidationError as e:
+            log.info("skipping invalid group %s: %s", c.uri, e.errors()[:3])
+            return
+        existing = self.store.get_group(c.uri)
+        now = self.clock()
+        handle = (
+            existing.author_handle
+            if existing is not None and existing.author_handle
+            else (await self.handle_resolver.resolve(c.did) if self.handle_resolver else None)
+        )
+        group = IndexedGroup(
+            uri=c.uri,
+            cid=c.cid,
+            author_did=c.did,
+            author_handle=handle,
+            record=record,
+            indexed_at=existing.indexed_at if existing is not None else now,
+            updated_at=now,
+        )
+        self.store.upsert_group(group)
 
 ===== FILE: backend/app/main.py =====
 """Composition root: builds the store, notifier and ingest pipeline and mounts the routers."""
@@ -1823,6 +1908,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.alias_generators import to_camel
 
 EVENT_NSID = "app.communitymap.event"
+GROUP_NSID = "app.communitymap.group"
 LISTENER_NSID = "app.communitymap.listener"
 POST_NSID = "app.bsky.feed.post"
 
@@ -1857,6 +1943,18 @@ class EventRecord(_Camel):
     group: str | None = Field(default=None, max_length=100)
     source_url: str | None = None
     created_at: datetime
+    group: StrongRef | str | None = None
+
+    @field_validator("group")
+    @classmethod
+    def _check_group_str(cls, v: StrongRef | str | None) -> StrongRef | str | None:
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return None
+            if len(v) > 100:
+                raise ValueError("group must be at most 100 characters")
+        return v
 
     @field_validator("tags")
     @classmethod
@@ -1982,6 +2080,52 @@ class EventQuery(_Camel):
     sort: SortOrder = "soonest"
     limit: int = Field(default=20, ge=1, le=100)
     cursor: str | None = None  # opaque, from Page.cursor
+
+
+class StrongRef(_Camel):
+    uri: str = Field(min_length=1, max_length=500)
+    cid: str = Field(min_length=1, max_length=200)
+
+    @field_validator("uri")
+    @classmethod
+    def _at_uri(cls, v: str) -> str:
+        if not v.startswith("at://"):
+            raise ValueError("uri must start with at://")
+        return v
+
+
+def group_key(group: StrongRef | str | None) -> str | None:
+    if isinstance(group, StrongRef):
+        return group.uri
+    return group or None
+
+
+class GroupRecord(_Camel):
+    """Exactly the app.communitymap.group lexicon record."""
+
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=3000)
+    created_at: datetime
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be empty")
+        return v
+
+
+class IndexedGroup(_Camel):
+    """A group record as stored in our index (AppView)."""
+
+    uri: str  # at://did/app.communitymap.group/rkey
+    cid: str | None = None
+    author_did: str
+    author_handle: str | None = None
+    record: GroupRecord
+    indexed_at: datetime
+    updated_at: datetime
 
 ===== FILE: backend/app/notify/__init__.py =====
 
@@ -2306,6 +2450,7 @@ from app.models import (
     Listener,
     Notification,
     Page,
+    IndexedGroup
 )
 
 UpsertResult = Literal["created", "updated", "unchanged"]
@@ -2355,6 +2500,12 @@ class EventStore(Protocol):
     def get_cursor(self, name: str) -> int | None: ...
     def set_cursor(self, name: str, value: int) -> None: ...
 
+    # groups
+    def upsert_group(self, group: IndexedGroup) -> UpsertResult: ...
+    def get_group(self, uri: str) -> IndexedGroup | None: ...
+    def delete_group(self, uri: str) -> bool: ...
+    def list_group_records(self, author_did: str | None = None) -> list[IndexedGroup]: ...
+
 ===== FILE: backend/app/store/sqlite.py =====
 """SQLite implementation of EventStore (stdlib sqlite3, single shared connection)."""
 
@@ -2383,6 +2534,9 @@ from app.models import (
     Notification,
     Page,
     SortOrder,
+    IndexedGroup,
+    GroupRecord,
+    group_key,
 )
 from app.store.base import UpsertResult
 
@@ -2449,6 +2603,18 @@ CREATE TABLE IF NOT EXISTS cursors (
     name TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS groups (
+    uri TEXT PRIMARY KEY,
+    cid TEXT,
+    author_did TEXT NOT NULL,
+    author_handle TEXT,
+    record TEXT NOT NULL,
+    name TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS groups_author ON groups (author_did);
+CREATE INDEX IF NOT EXISTS groups_name ON groups (name);
 """
 
 
@@ -2558,7 +2724,7 @@ class SqliteStore:
                     to_iso(rec.created_at),
                     lat,
                     lng,
-                    rec.group,
+                    group_key(rec.group),
                     indexed_at,
                     to_iso(ev.updated_at),
                 ),
@@ -2779,6 +2945,56 @@ class SqliteStore:
             c.execute("INSERT OR REPLACE INTO cursors (name, value) VALUES (?, ?)", (name, value))
 
 
+    # groups
+
+    def upsert_group(self, group: IndexedGroup) -> UpsertResult:
+        rec = group.record
+        rec_json = rec.model_dump_json(by_alias=True)
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT cid, record, indexed_at FROM groups WHERE uri = ?", (group.uri,)
+            ).fetchone()
+            if row is not None and row["cid"] == group.cid and row["record"] == rec_json:
+                return "unchanged"
+            indexed_at = row["indexed_at"] if row is not None else to_iso(group.indexed_at)
+            c.execute(
+                "INSERT OR REPLACE INTO groups"
+                " (uri, cid, author_did, author_handle, record, name, indexed_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    group.uri,
+                    group.cid,
+                    group.author_did,
+                    group.author_handle,
+                    rec_json,
+                    rec.name,
+                    indexed_at,
+                    to_iso(group.updated_at),
+                ),
+            )
+        return "created" if row is None else "updated"
+
+
+    def get_group(self, uri: str) -> IndexedGroup | None:
+        row = self._one("SELECT * FROM groups WHERE uri = ?", (uri,))
+        return _row_to_group(row) if row is not None else None
+
+
+    def delete_group(self, uri: str) -> bool:
+        with self._tx() as c:
+            return c.execute("DELETE FROM groups WHERE uri = ?", (uri,)).rowcount > 0
+
+
+    def list_group_records(self, author_did: str | None = None) -> list[IndexedGroup]:
+        if author_did:
+            rows = self._all(
+                "SELECT * FROM groups WHERE author_did = ? ORDER BY name, uri", (author_did,)
+            )
+        else:
+            rows = self._all("SELECT * FROM groups ORDER BY name, uri")
+        return [_row_to_group(r) for r in rows]
+
+
 def _purge(c: sqlite3.Connection, uris: list[str]) -> None:
     params = [(u,) for u in uris]
     for table, col in (
@@ -2811,6 +3027,19 @@ def _row_to_event(row: sqlite3.Row) -> IndexedEvent:
         updated_at=from_iso(columns["updated_at"]),
     )
 
+def _row_to_group(row: sqlite3.Row) -> IndexedGroup:
+    columns = dict(row)
+    return IndexedGroup(
+        uri=columns["uri"],
+        cid=columns["cid"],
+        author_did=columns["author_did"],
+        author_handle=columns["author_handle"],
+        record=GroupRecord.model_validate(json.loads(columns["record"])),
+        indexed_at=from_iso(columns["indexed_at"]),
+        updated_at=from_iso(columns["updated_at"]),
+    )
+
+
 ===== FILE: backend/app/views.py =====
 """JSON views returned by the HTTP API (see docs/CONTRACTS.md, EventView)."""
 
@@ -2819,7 +3048,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from app.models import EventUpdate, IndexedEvent
+from app.models import EventUpdate, IndexedEvent, IndexedGroup, StrongRef
 
 ENDING_SOON = timedelta(hours=1)
 
@@ -2841,14 +3070,26 @@ def event_status(ev: IndexedEvent, now: datetime) -> Status:
     return "live"
 
 
-def event_view(ev: IndexedEvent, now: datetime) -> dict[str, Any]:
+def event_view(
+    ev: IndexedEvent, now: datetime, *, group_name: str | None = None
+) -> dict[str, Any]:
     record = ev.record.model_dump(mode="json", by_alias=True)
     meta = ev.model_dump(mode="json", by_alias=True, exclude={"record"})
-    return {**meta, **record, "status": event_status(ev, now)}
+    group_uri: str | None = None
+    if isinstance(ev.record.group, StrongRef):
+        group_uri = ev.record.group.uri
+        record["group"] = group_name or ev.record.group.uri
+    return {**meta, **record, "groupUri": group_uri, "status": event_status(ev, now)}
 
 
 def update_view(upd: EventUpdate) -> dict[str, Any]:
     return upd.model_dump(mode="json", by_alias=True, include={"text", "source_uri", "created_at"})
+
+
+def group_view(group: IndexedGroup, *, event_count: int = 0) -> dict[str, Any]:
+    record = group.record.model_dump(mode="json", by_alias=True)
+    meta = group.model_dump(mode="json", by_alias=True, exclude={"record"})
+    return {**meta, **record, "eventCount": event_count}
 
 ===== FILE: backend/lexicon/__init__.py =====
 """Validators for this app's AT Protocol lexicons (record schemas)."""
@@ -6912,6 +7153,13 @@ test('feed still loads from cache when the network drops', async ({ page, contex
   await expect(page.locator('.notice--stale')).toBeVisible();
 });
 
+===== FILE: exportcodebase.txt =====
+git ls-files \
+  | grep -Ev '(uv\.lock|package-lock\.json|\.svg$)' \
+  | while read -r f; do
+      printf '\n===== FILE: %s =====\n' "$f"
+      cat "$f"
+    done > codebase.txt
 ===== FILE: exportissues.py =====
 
 import json
@@ -7294,6 +7542,9 @@ export default defineConfig([
     </header>
 
     <main id="main" tabindex="-1">
+
+      <section id="group-header" class="group-header" hidden></section>
+
       <section
         id="filters"
         class="filters"
@@ -7546,6 +7797,11 @@ export function createApi({
     tags: () => get("/api/tags"),
     /** @returns {Promise<GetResult>} `[{value,count}]` */
     groups: () => get("/api/groups"),
+    /** @param {string|null} [author] @returns {Promise<GetResult>} `[GroupView]` */
+    listGroupRecords: (author) =>
+      get("/api/groups/records", author ? { author } : undefined),
+    /** @param {string} uri @returns {Promise<GetResult>} GroupView */
+    getGroup: (uri) => get("/api/group", { uri }),
     /** @param {string} subscriberId @param {string} eventUri */
     subscribe: (subscriberId, eventUri) =>
       send("POST", "/api/subscriptions", { subscriberId, eventUri }),
@@ -7594,17 +7850,18 @@ import { runInBackground } from "./util.js";
 import { createComposeView } from "./views/composeView.js";
 import { createDetailView } from "./views/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
+import { createGroupFormView } from "./views/groupFormView.js";
 import { createListView } from "./views/listView.js";
 import { createLoginView } from "./views/loginView.js";
 import { createMapView } from "./views/mapView.js";
 
 const $ = (sel) => document.querySelector(sel);
 
-function setEventUrl(uri) {
+function setUrlParam(key, val) {
   try {
     const u = new URL(window.location.href);
-    if (uri) u.searchParams.set("event", uri);
-    else u.searchParams.delete("event");
+    if (val) u.searchParams.set(key, val);
+    else u.searchParams.delete(key);
     history.replaceState(null, "", u.pathname + u.search + u.hash);
   } catch {
     /* non-http test environment */
@@ -7634,6 +7891,9 @@ export async function start({
     error: null,
     tags: [],
     groups: [],
+    groupRecords: [],
+    activeGroupUri: null,
+    activeGroup: null,
     subscribed: new Set(),
     locating: false,
     tab: "list",
@@ -7647,11 +7907,14 @@ export async function start({
   let seq = 0;
   async function loadEvents({ append = false } = {}) {
     const mine = ++seq;
-    const { filters, cursor, events } = store.get();
+    const { filters, cursor, events, activeGroupUri } = store.get();
+    const activeFilters = activeGroupUri
+      ? { ...EMPTY_FILTERS, group: activeGroupUri }
+      : filters;
     store.set({ loading: true, error: null });
     try {
       const { data, stale, savedAt } = await api.listEvents(
-        buildEventQuery(filters, { cursor: append ? cursor : null }),
+        buildEventQuery(activeFilters, { cursor: append ? cursor : null }),
       );
       if (mine !== seq) return;
       const merged = append ? dedupe([...events, ...data.events]) : data.events;
@@ -7674,11 +7937,45 @@ export async function start({
   }
 
   async function loadFacets() {
-    const [tags, groups] = await Promise.allSettled([api.tags(), api.groups()]);
+    const [tags, groups, groupRecords] = await Promise.allSettled([
+      api.tags(),
+      api.groups(),
+      api.listGroupRecords(),
+    ]);
     store.set({
       tags: tags.status === "fulfilled" ? tags.value.data : [],
       groups: groups.status === "fulfilled" ? groups.value.data : [],
+      groupRecords:
+        groupRecords.status === "fulfilled" ? groupRecords.value.data : [],
     });
+  }
+
+  // --- groups navigation ---
+  async function openGroup(uri, fallback = null) {
+    setUrlParam("group", uri);
+    store.set({
+      activeGroupUri: uri,
+      activeGroup:
+        fallback ??
+        store.get().groupRecords.find((g) => g.uri === uri) ??
+        null,
+      tab: "list",
+    });
+    runInBackground(loadEvents(), "Loading group events");
+    try {
+      const { data } = await api.getGroup(uri);
+      if (store.get().activeGroupUri === uri) store.set({ activeGroup: data });
+    } catch {
+      if (fallback && store.get().activeGroupUri === uri) {
+        store.set({ activeGroup: fallback });
+      }
+    }
+  }
+
+  function closeGroup() {
+    setUrlParam("group", null);
+    store.set({ activeGroupUri: null, activeGroup: null });
+    runInBackground(loadEvents(), "Reloading events");
   }
 
   // --- filters ---
@@ -7717,13 +8014,17 @@ export async function start({
   const detail = createDetailView({
     api,
     canEdit,
+    toast,
     onEdit: (ev) => compose.open(ev),
     onDelete: (ev) => compose.remove(ev),
-    onOpenUri: (uri) => setEventUrl(uri),
-    onClose: () => setEventUrl(null),
+    onOpenUri: (uri) => setUrlParam("event", uri),
+    onClose: () => setUrlParam("event", null),
+    onGroupClick: (uri) => runInBackground(openGroup(uri), "Opening group"),
   });
   const compose = createComposeView({
     getWriter: writer,
+    getGroups: () =>
+      store.get().groupRecords.filter((g) => g.authorDid === writer()?.did),
     geo,
     toast,
     onSaved: () => {
@@ -7736,6 +8037,20 @@ export async function start({
     onDeleted: (uri) => {
       toast("Event deleted.");
       store.set({ events: store.get().events.filter((e) => e.uri !== uri) });
+    },
+  });
+  const groupForm = createGroupFormView({
+    getWriter: writer,
+    onCreated: (group) => {
+      toast(`Created group “${group.name}”.`);
+      store.set({
+        groupRecords: [
+          ...store.get().groupRecords.filter((g) => g.uri !== group.uri),
+          group,
+        ],
+      });
+      runInBackground(openGroup(group.uri, group), "Opening new group");
+      setTimeout(() => runInBackground(loadFacets(), "Reloading groups"), 1500);
     },
   });
   const login = createLoginView({
@@ -7784,9 +8099,41 @@ export async function start({
 
   function render() {
     const s = store.get();
+    const groupHeader = $("#group-header");
+    const filtersEl = $("#filters");
+    if (groupHeader) {
+      const inGroup = Boolean(s.activeGroupUri);
+      groupHeader.hidden = !inGroup;
+      if (filtersEl) filtersEl.hidden = inGroup;
+      if (inGroup) {
+        const g = s.activeGroup;
+        groupHeader.replaceChildren(
+          ...[
+            h(
+              "button",
+              {
+                type: "button",
+                class: "btn group-header__back",
+                onclick: closeGroup,
+              },
+              "← All events",
+            ),
+            h("h2", null, g?.name || "Loading group…"),
+            g?.description && h("p", null, g.description),
+            g?.authorHandle &&
+              h("p", { class: "muted" }, `Created by @${g.authorHandle}`),
+          ].filter(Boolean),
+        );
+      }
+    }
+    const groupNames = new Map(s.groupRecords.map((g) => [g.uri, g.name]));
+    const labeledGroups = s.groups.map((g) => ({
+      ...g,
+      label: groupNames.get(g.value) ?? g.value,
+    }));
     filterBar.render(s.filters, {
       tags: s.tags,
-      groups: s.groups,
+      groups: labeledGroups,
       nearMeBusy: s.locating,
     });
     const shown = visibleEvents();
@@ -7803,7 +8150,11 @@ export async function start({
       onTagClick: (tag) =>
         changeFilters({ tags: toggleTag(store.get().filters.tags, tag) }),
       onToggleSubscribe: toggleSubscribe,
+      onGroupClick: (uri) => runInBackground(openGroup(uri), "Opening group"),
       sort: s.filters.sort,
+      emptyText: s.activeGroupUri
+        ? "No upcoming events in this group yet."
+        : undefined,
     });
     if (s.tab === "map") runInBackground(map.show(shown), "Showing the map");
   }
@@ -7849,6 +8200,11 @@ export async function start({
       items.push(
         h(
           "button",
+          { type: "button", class: "btn", onclick: () => groupForm.open() },
+          "New group",
+        ),
+        h(
+          "button",
           {
             type: "button",
             class: "btn btn--primary",
@@ -7881,11 +8237,18 @@ export async function start({
   }
   renderAccount();
   runInBackground(loadFacets(), "Loading tags and groups");
-  runInBackground(loadEvents(), "Loading events");
   runInBackground(subs.load(), "Loading subscriptions");
-  const directUri = new URLSearchParams(window.location.search).get("event");
-  if (directUri)
+  const params = new URLSearchParams(window.location.search);
+  const directGroupUri = params.get("group");
+  if (directGroupUri) {
+    runInBackground(openGroup(directGroupUri), "Opening the linked group");
+  } else {
+    runInBackground(loadEvents(), "Loading events");
+  }
+  const directUri = params.get("event");
+  if (directUri) {
     runInBackground(detail.open(directUri), "Opening the linked event");
+  }
   registerServiceWorker();
 }
 
@@ -7931,14 +8294,13 @@ if (
 ) {
   runInBackground(start(), "Starting the app");
 }
-
 ===== FILE: frontend/src/atproto.js =====
 /**
  * Minimal AT Protocol client (no SDK): login via app password and write records to the
  * user's own PDS. Session lives in memory + sessionStorage (cleared when the tab closes).
  * @module atproto
  */
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
+import { EVENT_NSID, LISTENER_NSID, GROUP_NSID, buildListenerRecord } from "./records.js";
 import { getStorage, storageGet, storageSet } from "./util.js";
 
 const SESSION_KEY = "cm:atproto-session";
@@ -8185,8 +8547,21 @@ export function createAtprotoWriter({
         record: buildListenerRecord(eventUri, hashtag),
       });
     },
+    /**
+     * @param {object} record app.communitymap.group record
+     * @returns {Promise<{uri: string, cid: string}>}
+     */
+    createGroup(record) {
+      return xrpcPost("com.atproto.repo.createRecord", {
+        repo: session?.did,
+        collection: GROUP_NSID,
+        record: { ...record, $type: GROUP_NSID },
+      });
+    },
   };
 }
+
+
 
 ===== FILE: frontend/src/cache.js =====
 /**
@@ -8255,7 +8630,7 @@ export function createCache({
  * commits to POST /api/dev/records under a fake, locally persisted DID.
  * @module devWriter
  */
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
+import { EVENT_NSID, LISTENER_NSID, GROUP_NSID, buildListenerRecord } from "./records.js";
 import { getStorage, randomId, storageGet, storageSet } from "./util.js";
 
 const DID_KEY = "cm:demo-did";
@@ -8345,8 +8720,16 @@ export function createDevWriter({ api, storage = getStorage("localStorage") }) {
         generateTid(),
         buildListenerRecord(eventUri, hashtag),
       ),
+    /** @param {object} record @returns {Promise<{uri: string, cid: string}>} */
+    createGroup: (record) =>
+      commit("create", GROUP_NSID, generateTid(), {
+        ...record,
+        $type: GROUP_NSID,
+      }),
   };
 }
+
+
 
 ===== FILE: frontend/src/dom.js =====
 /**
@@ -8731,6 +9114,144 @@ export function statusBadges(status) {
   return [];
 }
 
+/**
+ * Build a shareable URL back to this event's detail view.
+ * @param {{uri?: string}} event
+ * @param {string} [origin]
+ * @returns {string|null}
+ */
+export function eventPageUrl(
+  event,
+  origin = globalThis.window?.location?.origin ?? "",
+) {
+  if (!event?.uri || !origin || origin === "null") return null;
+  return `${origin.replace(/\/$/, "")}/?event=${encodeURIComponent(event.uri)}`;
+}
+
+/**
+ * Format an ISO timestamp as UTC iCalendar date-time: YYYYMMDDTHHMMSSZ.
+ * @param {string} iso
+ * @returns {string}
+ */
+export function toIcsUtc(iso) {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  return (
+    `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}` +
+    `T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcs(text) {
+  return String(text || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+}
+
+function locationText(event) {
+  return [event?.location?.name, event?.location?.address]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/**
+ * Generate an RFC 5545 .ics calendar file string for one event (UTC times).
+ * @param {object} event
+ * @param {{now?: Date, origin?: string}} [opts]
+ * @returns {string}
+ */
+export function buildIcs(event, { now = new Date(), origin } = {}) {
+  const pageUrl = eventPageUrl(event, origin);
+  const loc = locationText(event);
+  const descParts = [event.description, pageUrl].filter(Boolean);
+  const uid = `${(event.uri || event.name || "event").replace(/[^A-Za-z0-9@._-]/g, "-")}@communitymap`;
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Community Map//UCSD Events//EN",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    `DTSTAMP:${toIcsUtc(now.toISOString())}`,
+    `DTSTART:${toIcsUtc(event.startsAt)}`,
+    `DTEND:${toIcsUtc(event.endsAt)}`,
+    `SUMMARY:${escapeIcs(event.name)}`,
+  ];
+  if (loc) lines.push(`LOCATION:${escapeIcs(loc)}`);
+  if (descParts.length)
+    lines.push(`DESCRIPTION:${escapeIcs(descParts.join("\n\n"))}`);
+  if (pageUrl) lines.push(`URL:${pageUrl}`);
+  lines.push("END:VEVENT", "END:VCALENDAR", "");
+  return lines.join("\r\n");
+}
+
+/**
+ * Safe .ics filename derived from the event title.
+ * @param {{name?: string}} event
+ * @returns {string}
+ */
+export function icsFilename(event) {
+  const slug = String(event?.name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60);
+  return `${slug || "event"}.ics`;
+}
+
+/**
+ * Pre-filled Google Calendar event creation URL.
+ * @param {object} event
+ * @param {{origin?: string}} [opts]
+ * @returns {string}
+ */
+export function googleCalendarUrl(event, { origin } = {}) {
+  const pageUrl = eventPageUrl(event, origin);
+  const details = [event.description, pageUrl].filter(Boolean).join("\n\n");
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: event.name || "",
+    dates: `${toIcsUtc(event.startsAt)}/${toIcsUtc(event.endsAt)}`,
+  });
+  if (details) params.set("details", details);
+  const loc = locationText(event);
+  if (loc) params.set("location", loc);
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/**
+ * External map app URLs and formatted coordinates for an event.
+ * Uses universal links so mobile OSes open native map apps when installed.
+ * @param {object} event
+ * @returns {{googleMaps: string|null, appleMaps: string|null, osm: string|null, coordsText: string|null}}
+ */
+export function directionLinks(event) {
+  const c = coordsOf(event);
+  const loc = locationText(event);
+  if (c) {
+    const pair = `${c.lat},${c.lng}`;
+    const label = event?.location?.name || pair;
+    return {
+      googleMaps: `https://www.google.com/maps/search/?api=1&query=${pair}`,
+      appleMaps: `https://maps.apple.com/?ll=${pair}&q=${encodeURIComponent(label)}`,
+      osm: osmUrl(event),
+      coordsText: `${c.lat}, ${c.lng}`,
+    };
+  }
+  if (!loc) {
+    return { googleMaps: null, appleMaps: null, osm: null, coordsText: null };
+  }
+  const q = encodeURIComponent(loc);
+  return {
+    googleMaps: `https://www.google.com/maps/search/?api=1&query=${q}`,
+    appleMaps: `https://maps.apple.com/?q=${q}`,
+    osm: osmUrl(event),
+    coordsText: null,
+  };
+}
+
 ===== FILE: frontend/src/geo.js =====
 /**
  * Opt-in geolocation. The position lives only in memory and is never sent anywhere.
@@ -9050,6 +9571,7 @@ describe("EVENT_LIMITS", () => {
  */
 
 export const EVENT_NSID = "app.communitymap.event";
+export const GROUP_NSID = "app.communitymap.group";
 export const LISTENER_NSID = "app.communitymap.listener";
 
 const bytes = (s) => new TextEncoder().encode(s).length; // lexicon maxLength = UTF-8 bytes
@@ -9096,7 +9618,16 @@ export function buildEventRecord(input) {
   if (str(input.description)) record.description = str(input.description);
   const tags = parseTags(input.tags || []);
   if (tags.length) record.tags = tags;
-  if (str(input.group)) record.group = str(input.group);
+  if (
+    input.group &&
+    typeof input.group === "object" &&
+    str(input.group.uri) &&
+    str(input.group.cid)
+  ) {
+    record.group = { uri: str(input.group.uri), cid: str(input.group.cid) };
+  } else if (str(input.group)) {
+    record.group = str(input.group);
+  }
   if (str(input.sourceUrl)) record.sourceUrl = str(input.sourceUrl);
   return record;
 }
@@ -9151,7 +9682,17 @@ export function validateEventRecord(r) {
   if (tags.length > 10) e.tags = "At most 10 tags.";
   else if (tags.some((t) => bytes(t) > 32))
     e.tags = "Each tag must be 32 characters or fewer.";
-  if (r.group && bytes(r.group) > 100) e.group = "Group is too long (max 100).";
+  if (r.group && typeof r.group === "object") {
+    if (
+      typeof r.group.uri !== "string" ||
+      !r.group.uri.startsWith("at://") ||
+      !r.group.cid
+    ) {
+      e.group = "Invalid group reference.";
+    }
+  } else if (r.group && bytes(r.group) > 100) {
+    e.group = "Group is too long (max 100).";
+  }
   return e;
 }
 
@@ -9193,6 +9734,42 @@ export function parseAtUri(uri) {
   return m ? { did: m[1], collection: m[2], rkey: m[3] } : null;
 }
 
+
+/**
+ * Build an app.communitymap.group record.
+ * @param {{name: string, description?: string, createdAt?: string}} input
+ * @returns {object}
+ */
+export function buildGroupRecord(input) {
+  const str = (v) => (v == null ? "" : String(v).trim());
+  const record = {
+    $type: GROUP_NSID,
+    name: str(input.name),
+    createdAt: input.createdAt || new Date().toISOString(),
+  };
+  if (str(input.description)) record.description = str(input.description);
+  return record;
+}
+
+/**
+ * Validate a group record. Returns field → message (empty = valid).
+ * @param {object} r
+ * @returns {Record<string, string>}
+ */
+export function validateGroupRecord(r) {
+  const e = {};
+  if (!r.name) e.name = "Group name is required.";
+  else if (bytes(r.name) > 1000 || [...r.name].length > 100) {
+    e.name = "Group name is too long (max 100).";
+  }
+  if (
+    r.description &&
+    (bytes(r.description) > 30000 || [...r.description].length > 3000)
+  ) {
+    e.description = "Description is too long (max 3000).";
+  }
+  return e;
+}
 ===== FILE: frontend/src/store.js =====
 /**
  * Tiny observable state store — the app's entire "framework".
@@ -9713,9 +10290,21 @@ export function showErrors(form, errors) {
  * @param {object|null} ev EventView being edited, or null for a new event
  * @returns {HTMLFormElement}
  */
-export function buildForm(ev) {
+export function buildForm(ev, ownedGroups = []) {
   const loc = ev?.location || {};
   const input = (attrs) => h("input", attrs);
+  const currentGroup = ev?.groupUri ?? ev?.group ?? "";
+  const groupOpts = [
+    h("option", { value: "" }, "None"),
+    ...ownedGroups.map((g) => h("option", { value: g.uri }, g.name)),
+  ];
+  if (currentGroup && !ownedGroups.some((g) => g.uri === currentGroup)) {
+    groupOpts.push(
+      h("option", { value: currentGroup }, ev?.group || currentGroup),
+    );
+  }
+  const groupSelect = h("select", null, ...groupOpts);
+  groupSelect.value = currentGroup;
   return h(
     "form",
     { class: "compose", novalidate: true },
@@ -9794,11 +10383,7 @@ export function buildForm(ev) {
       }),
       "Comma-separated, up to 10.",
     ),
-    field(
-      "group",
-      "Group / org (optional)",
-      input({ maxlength: 100, value: ev?.group ?? "" }),
-    ),
+    field("group", "Group / org (optional)", groupSelect),
     field(
       "hashtag",
       "Sync from Bluesky hashtag (optional)",
@@ -9842,6 +10427,7 @@ export function buildForm(ev) {
  */
 export function createComposeView({
   getWriter,
+  getGroups = () => [],
   geo,
   onSaved,
   onDeleted,
@@ -9854,11 +10440,12 @@ export function createComposeView({
   });
 
   function open(ev = null) {
-    const form = buildForm(ev);
+    const ownedGroups = getGroups();
+    const form = buildForm(ev, ownedGroups);
     const status = form.querySelector(".form-status");
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      runInBackground(submit(form, ev, status), "Saving the event");
+      runInBackground(submit(form, ev, status, ownedGroups), "Saving the event");
     });
     form.querySelector("[data-action=cancel]").onclick = () =>
       closeDialog(dialog);
@@ -9883,10 +10470,16 @@ export function createComposeView({
     }
   }
 
-  async function submit(form, ev, status) {
+  async function submit(form, ev, status, ownedGroups) {
     const values = readForm(form);
+    const chosenGroup = ownedGroups.find((g) => g.uri === values.group);
     const { record, errors } = validateForm(
-      values,
+      {
+        ...values,
+        group: chosenGroup
+          ? { uri: chosenGroup.uri, cid: chosenGroup.cid }
+          : values.group,
+      },
       ev
         ? { createdAt: ev.createdAt ?? ev.indexedAt, sourceUrl: ev.sourceUrl }
         : {},
@@ -9930,22 +10523,177 @@ export function createComposeView({
 
 ===== FILE: frontend/src/views/detailView.js =====
 /**
- * Event detail <dialog>: full description and the announcement list from GET /api/event.
+ * Event detail <dialog>: full description, calendar/map actions, and updates from GET /api/event.
  * @module views/detailView
  */
 import { closeDialog, h, openDialog, safeHttpUrl } from "../dom.js";
 import { isUpdated } from "../filters.js";
 import {
+  buildIcs,
+  directionLinks,
   formatDateTime,
   formatTimeWindow,
+  googleCalendarUrl,
+  icsFilename,
   osmUrl,
   statusBadges,
 } from "../format.js";
+import { runInBackground } from "../util.js";
+
+function downloadIcs(ev) {
+  const blob = new Blob([buildIcs(ev)], {
+    type: "text/calendar;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: icsFilename(ev), hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Accessible dropdown menu triggered by a button.
+ * @param {string} label
+ * @param {HTMLElement[]} items
+ * @returns {HTMLElement}
+ */
+function actionMenu(label, items) {
+  const panel = h("div", { class: "menu__panel", role: "menu", hidden: true });
+  const trigger = h(
+    "button",
+    {
+      type: "button",
+      class: "btn",
+      "aria-haspopup": "menu",
+      "aria-expanded": "false",
+      onclick: () => {
+        const open = panel.hidden;
+        panel.hidden = !open;
+        trigger.setAttribute("aria-expanded", String(open));
+      },
+    },
+    label,
+  );
+  const close = () => {
+    panel.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.addEventListener("click", close);
+    panel.append(item);
+  }
+  return h("div", { class: "menu" }, trigger, panel);
+}
+
+function buildDirectionsMenu(ev, { toast = () => {}, clipboard } = {}) {
+  const links = directionLinks(ev);
+  const items = [];
+  if (links.googleMaps) {
+    items.push(
+      h(
+        "a",
+        {
+          class: "menu__item",
+          href: links.googleMaps,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "Google Maps",
+      ),
+    );
+  }
+  if (links.appleMaps) {
+    items.push(
+      h(
+        "a",
+        {
+          class: "menu__item",
+          href: links.appleMaps,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "Apple Maps",
+      ),
+    );
+  }
+  if (links.osm) {
+    items.push(
+      h(
+        "a",
+        {
+          class: "menu__item",
+          href: links.osm,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+        "OpenStreetMap",
+      ),
+    );
+  }
+  if (links.coordsText) {
+    items.push(
+      h(
+        "button",
+        {
+          type: "button",
+          class: "menu__item",
+          onclick: () => {
+            const clip = clipboard ?? globalThis.navigator?.clipboard;
+            if (!clip?.writeText) {
+              toast("Could not copy coordinates.", { kind: "error" });
+              return;
+            }
+            runInBackground(
+              clip
+                .writeText(links.coordsText)
+                .then(() => toast("Copied coordinates"))
+                .catch(() =>
+                  toast("Could not copy coordinates.", { kind: "error" }),
+                ),
+              "Copying coordinates",
+            );
+          },
+        },
+        "Copy coordinates",
+      ),
+    );
+  }
+  return items.length ? actionMenu("Get directions", items) : null;
+}
+
+function buildCalendarMenu(ev, { onDownloadIcs = downloadIcs } = {}) {
+  if (ev.status === "ended") return null;
+  return actionMenu("Add to calendar", [
+    h(
+      "button",
+      {
+        type: "button",
+        class: "menu__item",
+        onclick: () => onDownloadIcs(ev),
+      },
+      "Download .ics",
+    ),
+    h(
+      "a",
+      {
+        class: "menu__item",
+        href: googleCalendarUrl(ev),
+        target: "_blank",
+        rel: "noopener noreferrer",
+      },
+      "Google Calendar",
+    ),
+  ]);
+}
 
 /**
  * Render the dialog body for an event.
  * @param {object} ev EventView & {updates}
  * @param {{canEdit?: boolean, onEdit?: (ev: object) => void, onDelete?: (ev: object) => void,
+ *   onDownloadIcs?: (ev: object) => void, toast?: (msg: string, o?: object) => void,
+ *   clipboard?: {writeText(s: string): Promise<void>},
  *   stale?: boolean, locale?: string, timeZone?: string}} [opts]
  * @returns {HTMLElement[]}
  */
@@ -9956,6 +10704,11 @@ export function renderDetail(ev, opts = {}) {
   const updates = [...(ev.updates || [])].sort(
     (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
   );
+  const detailActions = [
+    buildDirectionsMenu(ev, opts),
+    buildCalendarMenu(ev, opts),
+  ].filter(Boolean);
+
   return [
     h("h2", { id: "detail-title" }, ev.name),
     h(
@@ -9995,7 +10748,24 @@ export function renderDetail(ev, opts = {}) {
       ev.location?.address &&
         h("span", { class: "muted" }, ` — ${ev.location.address}`),
     ),
-    ev.group && h("p", { class: "card__group" }, ev.group),
+    detailActions.length > 0 &&
+      h("div", { class: "card__actions" }, ...detailActions),
+    ev.group &&
+    h(
+      "p",
+      { class: "card__group" },
+      ev.groupUri
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "linklike card__group-link",
+              onclick: () => opts.onGroupClick?.(ev.groupUri),
+            },
+            ev.group,
+          )
+        : ev.group,
+    ),
     ev.authorHandle &&
       h("p", { class: "muted" }, `Posted by @${ev.authorHandle}`),
     ev.description && h("p", { class: "detail__desc" }, ev.description),
@@ -10057,12 +10827,15 @@ export function renderDetail(ev, opts = {}) {
 /**
  * Create the detail dialog controller.
  * @param {{api: {getEvent(uri: string): Promise<{data: object, stale: boolean}>},
- *   canEdit?: (ev: object) => boolean, onEdit?: (ev: object) => void, onDelete?: (ev: object) => void}} deps
+ *   canEdit?: (ev: object) => boolean, toast?: (msg: string, o?: object) => void,
+ *   onEdit?: (ev: object) => void, onDelete?: (ev: object) => void,
+ *   onOpenUri?: (uri: string) => void, onClose?: () => void}} deps
  * @returns {{open(uri: string): Promise<void>, close(): void, element: HTMLDialogElement}}
  */
 export function createDetailView({
   api,
   canEdit = () => false,
+  toast = () => {},
   onEdit,
   onDelete,
   onOpenUri,
@@ -10101,6 +10874,7 @@ export function createDetailView({
       body.replaceChildren(
         ...renderDetail(data, {
           stale,
+          toast,
           canEdit: canEdit(data),
           onEdit: (ev) => {
             close();
@@ -10110,6 +10884,7 @@ export function createDetailView({
             close();
             onDelete?.(ev);
           },
+          onGroupClick: (groupUri) => { close(); onGroupClick?.(groupUri); },
         }).filter(Boolean),
       );
     } catch (err) {
@@ -10215,7 +10990,7 @@ export function createFilterBar(
     const opts = [
       h("option", { value: "" }, "All groups"),
       ...groups.map((g) =>
-        h("option", { value: g.value }, `${g.value} (${g.count})`),
+        h("option", { value: g.value }, `${g.label || g.value} (${g.count})`),
       ),
     ];
     if (selected && !groups.some((g) => g.value === selected))
@@ -10342,7 +11117,23 @@ export function renderCard(ev, opts = {}) {
         : ev.location?.name,
       distance && h("span", { class: "card__dist" }, ` · ${distance}`),
     ),
-    ev.group && h("p", { class: "card__group" }, ev.group),
+    ev.group &&
+    h(
+      "p",
+      { class: "card__group" },
+      ev.groupUri
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "linklike card__group-link",
+              dataset: { focusKey: `group:${ev.uri}` },
+              onclick: () => onGroupClick?.(ev.groupUri),
+            },
+            ev.group,
+          )
+        : ev.group,
+    ),
     ev.tags?.length &&
       h(
         "ul",
@@ -11227,13 +12018,74 @@ textarea {
   border-left-color: var(--muted);
 }
 
+.menu {
+  position: relative;
+}
+.menu__panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  display: grid;
+  gap: 0.125rem;
+}
+.menu__panel[hidden] {
+  display: none;
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu__item:hover {
+  background: var(--surface);
+}
+
+
+/* Groups */
+.group-header {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  margin-bottom: var(--gap);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.group-header h2,
+.group-header p {
+  margin: 0;
+}
+.group-header__back {
+  justify-self: start;
+}
+.card__group-link {
+  min-height: auto;
+  color: var(--accent);
+  font-weight: 500;
+}
 ===== FILE: frontend/sw.js =====
 /* Community Map service worker (classic script).
  * - App shell: cache-first.
  * - GET /api/*: network-first, falling back to the cached copy (marked with x-cm-stale: 1).
  * - Never cached: non-GET requests and the SSE notification stream.
  */
-const VERSION = "v3";
+const VERSION = "v4";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
 const SHELL = [
@@ -11262,6 +12114,7 @@ const SHELL = [
   "./src/views/listView.js",
   "./src/views/loginView.js",
   "./src/views/mapView.js",
+  "./src/views/groupFormView.js",
 ];
 
 self.addEventListener("install", (event) => {

@@ -78,36 +78,6 @@ export function createMapView(
   root,
   { onOpen, config = {}, load = loadLeaflet } = {},
 ) {
-  const cfg = { ...MAP_CONFIG, ...config };
-  let map = null;
-  let layer = null;
-
-  async function ensureMap() {
-    if (map) return map;
-    root.replaceChildren(h("p", { role: "status" }, "Loading map…"));
-    const L = await load(cfg);
-    const el = h("div", {
-      class: "map",
-      role: "region",
-      "aria-label": "Event map",
-    });
-    root.replaceChildren(
-      el,
-      h(
-        "p",
-        { class: "muted" },
-        "The list view has every event and is fully keyboard accessible.",
-      ),
-    );
-    map = L.map(el).setView(cfg.center, cfg.zoom);
-    L.tileLayer(cfg.tileUrl, {
-      maxZoom: cfg.maxZoom,
-      attribution: cfg.attribution,
-    }).addTo(map);
-    layer = L.layerGroup().addTo(map);
-    return map;
-  }
-
   function popup(m) {
     return h(
       "div",
@@ -124,7 +94,49 @@ export function createMapView(
     );
   }
 
+  const cfg = { ...MAP_CONFIG, ...config };
+  let map = null;
+  let layer = null;
+  let mapPromise = null;
+  let latestEvents = [];
+
+  async function ensureMap() {
+    if (map) return map;
+    if (mapPromise) return mapPromise;
+    mapPromise = (async () => {
+      root.replaceChildren(h("p", { role: "status" }, "Loading map…"));
+      const L = await load(cfg);
+      const el = h("div", {
+        class: "map",
+        role: "region",
+        "aria-label": "Event map",
+      });
+      root.replaceChildren(
+        el,
+        h(
+          "p",
+          { class: "muted" },
+          "The list view has every event and is fully keyboard accessible.",
+        ),
+      );
+      map = L.map(el).setView(cfg.center, cfg.zoom);
+      L.tileLayer(cfg.tileUrl, {
+        maxZoom: cfg.maxZoom,
+        attribution: cfg.attribution,
+      }).addTo(map);
+      layer = L.layerGroup().addTo(map);
+      return map;
+    })();
+    try {
+      return await mapPromise;
+    } catch (err) {
+      mapPromise = null;
+      throw err;
+    }
+  }
+
   async function show(events) {
+    latestEvents = events || [];
     try {
       await ensureMap();
     } catch {
@@ -139,7 +151,7 @@ export function createMapView(
     }
     const L = globalThis.L;
     layer.clearLayers();
-    const markers = buildMarkers(events);
+    const markers = buildMarkers(latestEvents);
     for (const m of markers)
       L.marker([m.lat, m.lng], { title: m.title })
         .bindPopup(popup(m))

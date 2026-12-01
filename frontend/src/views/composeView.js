@@ -126,9 +126,21 @@ export function showErrors(form, errors) {
  * @param {object|null} ev EventView being edited, or null for a new event
  * @returns {HTMLFormElement}
  */
-export function buildForm(ev) {
+export function buildForm(ev, ownedGroups = []) {
   const loc = ev?.location || {};
   const input = (attrs) => h("input", attrs);
+  const currentGroup = ev?.groupUri ?? ev?.group ?? "";
+  const groupOpts = [
+    h("option", { value: "" }, "None"),
+    ...ownedGroups.map((g) => h("option", { value: g.uri }, g.name)),
+  ];
+  if (currentGroup && !ownedGroups.some((g) => g.uri === currentGroup)) {
+    groupOpts.push(
+      h("option", { value: currentGroup }, ev?.group || currentGroup),
+    );
+  }
+  const groupSelect = h("select", null, ...groupOpts);
+  groupSelect.value = currentGroup;
   return h(
     "form",
     { class: "compose", novalidate: true },
@@ -207,11 +219,7 @@ export function buildForm(ev) {
       }),
       "Comma-separated, up to 10.",
     ),
-    field(
-      "group",
-      "Group / org (optional)",
-      input({ maxlength: 100, value: ev?.group ?? "" }),
-    ),
+    field("group", "Group / org (optional)", groupSelect),
     field(
       "hashtag",
       "Sync from Bluesky hashtag (optional)",
@@ -255,6 +263,7 @@ export function buildForm(ev) {
  */
 export function createComposeView({
   getWriter,
+  getGroups = () => [],
   geo,
   onSaved,
   onDeleted,
@@ -267,11 +276,15 @@ export function createComposeView({
   });
 
   function open(ev = null) {
-    const form = buildForm(ev);
+    const ownedGroups = getGroups();
+    const form = buildForm(ev, ownedGroups);
     const status = form.querySelector(".form-status");
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      runInBackground(submit(form, ev, status), "Saving the event");
+      runInBackground(
+        submit(form, ev, status, ownedGroups),
+        "Saving the event",
+      );
     });
     form.querySelector("[data-action=cancel]").onclick = () =>
       closeDialog(dialog);
@@ -296,10 +309,16 @@ export function createComposeView({
     }
   }
 
-  async function submit(form, ev, status) {
+  async function submit(form, ev, status, ownedGroups) {
     const values = readForm(form);
+    const chosenGroup = ownedGroups.find((g) => g.uri === values.group);
     const { record, errors } = validateForm(
-      values,
+      {
+        ...values,
+        group: chosenGroup
+          ? { uri: chosenGroup.uri, cid: chosenGroup.cid }
+          : values.group,
+      },
       ev
         ? { createdAt: ev.createdAt ?? ev.indexedAt, sourceUrl: ev.sourceUrl }
         : {},
