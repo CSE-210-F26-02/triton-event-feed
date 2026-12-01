@@ -5,7 +5,7 @@
  * input, checks it and shows the outcome.
  *
  * The form (#6) lets a host enter start and end times in Pacific, Central or Eastern
- * time (src/eventTimeZones.js), counts the description's characters as they type,
+ * time (src/events/eventTimeZones.js), counts the description's characters as they type,
  * shows each field's problem inline once the field has been visited (and announces it
  * to screen readers), and warns before unsaved changes are lost
  * (views/unsavedChangesGuard.js).
@@ -26,7 +26,7 @@ import {
   isEventTimeZone,
   isoToLocalInput,
   localInputToIso,
-} from "../eventTimeZones.js";
+} from "../events/eventTimeZones.js";
 import { EVENT_LIMITS, countGraphemes } from "../lexicon/eventSchema.js";
 import { LISTENER_LIMITS } from "../lexicon/listenerSchema.js";
 import { buildEventRecord } from "../records/eventRecord.js";

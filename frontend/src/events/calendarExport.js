@@ -7,11 +7,11 @@
  * and the parts of RFC 5545 that matter for that (UTC date-times, text escaping, folding
  * lines longer than 75 octets) fit in this module and are covered by its tests. The team
  * chose not to add a library (and its runtime dependencies) for that.
- * @module calendarExport
+ * @module events/calendarExport
  */
 
-import { safeHttpUrl } from "./dom.js";
-import { PRODUCT_NAME } from "./productName.js";
+import { safeHttpUrl } from "../dom.js";
+import { PRODUCT_NAME } from "../productName.js";
 
 /** MIME type of the downloaded file. */
 export const ICS_MIME_TYPE = "text/calendar;charset=utf-8";

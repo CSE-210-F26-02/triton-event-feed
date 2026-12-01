@@ -12,7 +12,7 @@
  *    (src/signal.js), subscribed here once both sides exist; the router is given its
  *    route handler in `start(...)` only after the panes it shows are built.
  *
- * The logic itself lives in the modules: what to list (eventsController.js), who may
+ * The logic itself lives in the modules: what to list (events/eventsController.js), who may
  * write (writers.js), how to draw (appRenderer.js, routeLayout.js, views/), logins
  * (login/), subscriptions (subscriptions.js, subscriptionController.js).
  *
@@ -29,11 +29,11 @@ import { createApi } from "./api.js";
 import { createDevWriter } from "./records/devWriter.js";
 import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
-import { copyCoordinates } from "./directions.js";
-import { copyEventLink } from "./eventLinks.js";
-import { pendingEventView, upsertEvent } from "./eventList.js";
-import { createEventsController } from "./eventsController.js";
-import { EMPTY_FILTERS } from "./filters.js";
+import { copyCoordinates } from "./events/directions.js";
+import { copyEventLink } from "./events/eventLinks.js";
+import { pendingEventView, upsertEvent } from "./events/eventList.js";
+import { createEventsController } from "./events/eventsController.js";
+import { EMPTY_FILTERS } from "./events/eventQuery.js";
 import { createGeo } from "./geo.js";
 import {
   VIEW_UNAVAILABLE_MESSAGE,

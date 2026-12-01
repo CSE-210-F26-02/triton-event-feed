@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_EVENT_TIME_ZONE,
+  EVENT_DISPLAY_TIME_ZONE,
   EVENT_TIME_ZONE_CHOICES,
   isEventTimeZone,
   isoToLocalInput,
   localInputToIso,
-} from "../src/eventTimeZones.js";
+} from "../src/events/eventTimeZones.js";
 
 describe("eventTimeZones choices", () => {
   it("offers Pacific, Central and Eastern time, defaulting to Pacific", () => {
@@ -105,5 +106,11 @@ describe("isoToLocalInput", () => {
       expect(
         localInputToIso(isoToLocalInput(instant, timeZone), timeZone),
       ).toBe(instant);
+  });
+});
+
+describe("EVENT_DISPLAY_TIME_ZONE", () => {
+  it("shows and groups events in U.S. Pacific Time", () => {
+    expect(EVENT_DISPLAY_TIME_ZONE).toBe("America/Los_Angeles");
   });
 });

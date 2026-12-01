@@ -1,16 +1,29 @@
 /**
- * The time zones a host can enter an event's start and end in, and conversion between
- * an ISO timestamp and the wall-clock value of an <input type="datetime-local"> in one
- * of those zones (#6). The site itself always shows event times in U.S. Pacific Time
- * (filters.js EVENT_DISPLAY_TIME_ZONE); a host elsewhere can still type local times.
+ * The time zones event times are entered and shown in, and conversion between an ISO
+ * timestamp and a wall-clock time in one of them (#6). The site always shows event
+ * times in U.S. Pacific Time (EVENT_DISPLAY_TIME_ZONE); a host elsewhere can still type
+ * local times in the compose form (an <input type="datetime-local"> in one of
+ * EVENT_TIME_ZONE_CHOICES). events/eventDays.js uses the same conversion to find where a
+ * Pacific calendar day starts, for the date filter's server-side range.
  *
  * Why there is no date library here: the browser's built-in Intl.DateTimeFormat already
  * knows every zone's daylight saving rules, and the conversion below is a few lines on
  * top of it. The team chose to keep this over adding a dependency (decided while merging
- * PR #43). When the Temporal API ships in every supported browser, it can replace this.
- * @module eventTimeZones
+ * PR #43), and a re-evaluation confirmed it (Vite production build, minified / gzip):
+ * this whole module is 1.79 / 0.89 kB; @date-fns/tz 1.5's TZDate alone is 6.09 / 2.01 kB
+ * and its tzOffset alone 4.41 / 1.59 kB; date-fns-tz 3.2 (fromZonedTime and
+ * formatInTimeZone, with date-fns 4) is 38.81 / 9.54 kB. None of them reports a time
+ * skipped by a daylight saving change or an impossible date such as February 30 (they
+ * roll it over, as Date does), so the wall-clock check below would still be needed.
+ * When the Temporal API ships in every supported browser, it can replace this.
+ * @module events/eventTimeZones
  */
-import { EVENT_DISPLAY_TIME_ZONE } from "./filters.js";
+
+/**
+ * The time zone event times are shown and grouped in: U.S. Pacific (UC San Diego).
+ * Hosts may enter times in another zone, but the site always displays Pacific time.
+ */
+export const EVENT_DISPLAY_TIME_ZONE = "America/Los_Angeles";
 
 /**
  * The zones offered in the compose form, in the order shown. Frozen so no caller can
@@ -19,7 +32,7 @@ import { EVENT_DISPLAY_TIME_ZONE } from "./filters.js";
  */
 export const EVENT_TIME_ZONE_CHOICES = Object.freeze([
   Object.freeze({
-    timeZone: "America/Los_Angeles",
+    timeZone: EVENT_DISPLAY_TIME_ZONE,
     label: "Pacific Time (US)",
   }),
   Object.freeze({ timeZone: "America/Chicago", label: "Central Time (US)" }),

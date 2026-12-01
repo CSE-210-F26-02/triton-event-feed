@@ -21,7 +21,7 @@ const ONE_HOUR_MS = 3_600_000;
 /** ISO string `hours` from now. */
 export const inHours = (hours) => new Date(Date.now() + hours * ONE_HOUR_MS).toISOString();
 
-/** The time zone the compose form defaults to (see frontend/src/filters.js EVENT_DISPLAY_TIME_ZONE). */
+/** The time zone the compose form defaults to (see frontend/src/events/eventTimeZones.js EVENT_DISPLAY_TIME_ZONE). */
 const PACIFIC_TIME_ZONE = 'America/Los_Angeles';
 
 /** Formats an instant as Pacific wall-clock parts, for building datetime-local values. */

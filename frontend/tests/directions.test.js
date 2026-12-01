@@ -4,7 +4,7 @@ import {
   COORDINATES_COPY_FAILED_MESSAGE,
   copyCoordinates,
   directionLinks,
-} from "../src/directions.js";
+} from "../src/events/directions.js";
 
 /**
  * An event location, with fields replaced by overrides.

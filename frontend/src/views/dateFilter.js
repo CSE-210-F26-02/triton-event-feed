@@ -3,7 +3,7 @@
  *
  * The user edits a draft selection in the calendar; Apply hands it to the app
  * (onChange) and Clear removes the filter. Which days are selected, and how a
- * selection is described, is decided in src/dateSelection.js; this view only draws
+ * selection is described, is decided in src/events/dateSelection.js; this view only draws
  * the calendar and turns clicks into calls to it.
  * @module views/dateFilter
  */
@@ -23,8 +23,8 @@ import {
   monthToShow,
   selectDay,
   shiftMonth,
-} from "../dateSelection.js";
-import { eventDayKey } from "../filters.js";
+} from "../events/dateSelection.js";
+import { eventDayKey } from "../events/eventDays.js";
 
 /** The calendar button's label while no date filter is applied. */
 const NO_FILTER_LABEL = "Choose event dates";
@@ -60,8 +60,8 @@ const NEXT_MONTH_LABEL = "Next month";
 
 /**
  * @typedef {object} DateFilterView
- * @property {{month: Date, draft: import('../dateSelection.js').DateSelection,
- *   applied: import('../dateSelection.js').DateSelection|null, isOpen: boolean}} state -
+ * @property {{month: Date, draft: import('../events/dateSelection.js').DateSelection,
+ *   applied: import('../events/dateSelection.js').DateSelection|null, isOpen: boolean}} state -
  *   the month shown, the selection being edited, the applied one, and visibility
  * @property {HTMLButtonElement} triggerButton - the calendar button
  * @property {HTMLElement} picker - the pop-over

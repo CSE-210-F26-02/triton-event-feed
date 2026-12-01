@@ -3,7 +3,7 @@
  * state changes; each view decides itself what actually needs updating.
  * @module appRenderer
  */
-import { toggleTag } from "./filters.js";
+import { toggleTag } from "./events/eventQuery.js";
 import { runInBackground } from "./util.js";
 
 /**
@@ -19,7 +19,7 @@ import { runInBackground } from "./util.js";
 /**
  * Create the renderer.
  * @param {{store: import('./store.js').Store<object>,
- *   events: ReturnType<typeof import('./eventsController.js').createEventsController>,
+ *   events: ReturnType<typeof import('./events/eventsController.js').createEventsController>,
  *   views: RenderedViews, openEvent: (uri: string) => void,
  *   toggleSubscribe: (event: object) => void}} dependencies - the state, the events
  *   controller, the views to draw, and what clicking an event or Subscribe does

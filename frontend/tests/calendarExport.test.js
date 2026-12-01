@@ -10,7 +10,7 @@ import {
   googleCalendarUrl,
   icsFilename,
   toIcsUtc,
-} from "../src/calendarExport.js";
+} from "../src/events/calendarExport.js";
 
 const PAGE_URL = "https://feed.example/#/event/did:plc:abc/3kabc";
 const EXPORTED_AT = new Date("2026-11-30T12:00:00Z");

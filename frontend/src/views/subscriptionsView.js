@@ -11,7 +11,7 @@
  * @module views/subscriptionsView
  */
 import { createElementTree } from "../dom.js";
-import { isEnded } from "../eventStatus.js";
+import { isEnded } from "../events/eventStatus.js";
 import { isPlainObject } from "../lexicon/eventView.js";
 import { renderCard } from "./listView.js";
 import { renderPrivacyNote } from "./subscribeButton.js";
@@ -40,9 +40,9 @@ export const UNAVAILABLE_TITLE = "Unavailable events";
  * Pure: split subscribed URIs into upcoming events (soonest first), unavailable URIs
  * (gone or failed), and how many are still loading. Ended events are dropped.
  * @param {Iterable<string>} uris subscribed event URIs
- * @param {Map<string, LoadedEntry>} loaded
- * @param {Date} now
- * @returns {{upcoming: object[], unavailable: string[], loading: number}}
+ * @param {Map<string, LoadedEntry>} loaded - the fetched events (or failures), by URI
+ * @param {Date} now - the current time, to drop ended events
+ * @returns {{upcoming: object[], unavailable: string[], loading: number}} - the parts
  */
 export function partitionSubscriptions(uris, loaded, now) {
   const upcoming = [];
@@ -65,10 +65,11 @@ export function partitionSubscriptions(uris, loaded, now) {
 
 /**
  * Load one subscribed event: the feed copy if present, else GET /api/event.
- * @param {string} uri
+ * @param {string} uri - the subscribed event's AT URI
  * @param {{api: {getEvent(uri: string): Promise<{data: any}>},
- *   findEvent: (uri: string) => object|null}} deps
- * @returns {Promise<LoadedEntry>}
+ *   findEvent: (uri: string) => object|null}} deps - the AppView client, and a lookup
+ *   in the events already listed
+ * @returns {Promise<LoadedEntry>} - the event, or why it is unavailable
  */
 export async function loadSubscribedEvent(uri, { api, findEvent }) {
   const cached = findEvent(uri);
@@ -90,9 +91,10 @@ export async function loadSubscribedEvent(uri, { api, findEvent }) {
 
 /**
  * One unavailable subscription: a link to the event page plus an Unsubscribe button.
- * @param {string} uri
+ * @param {string} uri - the subscribed event's AT URI
  * @param {{onOpen: (uri: string) => void, onUnsubscribe: (uri: string) => void}} dependencies
- * @returns {HTMLElement}
+ *   - opens the event page; removes the subscription
+ * @returns {HTMLElement} - the list item
  */
 const renderUnavailable = (uri, dependencies) =>
   createElementTree(
@@ -121,11 +123,12 @@ const renderUnavailable = (uri, dependencies) =>
 
 /**
  * The list (or empty / loading state) for a logged-in user.
- * @param {{upcoming: object[], unavailable: string[], loading: number}} partition
- * @param {Set<string>} subscribed
+ * @param {{upcoming: object[], unavailable: string[], loading: number}} partition - the
+ *   subscriptions, split by partitionSubscriptions
+ * @param {Set<string>} subscribed - the subscribed event URIs
  * @param {object} dependencies view deps
- * @param {Date} now
- * @returns {(HTMLElement|false)[]}
+ * @param {Date} now - the current time, for the cards' status badges
+ * @returns {(HTMLElement|false)[]} - the page content (false entries are skipped)
  */
 function renderSubscribedContent(partition, subscribed, dependencies, now) {
   const { upcoming, unavailable, loading } = partition;
@@ -168,8 +171,9 @@ function renderSubscribedContent(partition, subscribed, dependencies, now) {
 /**
  * Render the whole page.
  * @param {{loggedIn: boolean, parts?: object, subscribed?: Set<string>, now: Date}} state
+ *   - whether someone is logged in, their subscriptions split up, and the current time
  * @param {object} dependencies view deps
- * @returns {HTMLElement}
+ * @returns {HTMLElement} - the page
  */
 export function renderSubscriptionsPage(state, dependencies) {
   const body = state.loggedIn
@@ -217,10 +221,11 @@ export function renderSubscriptionsPage(state, dependencies) {
 /**
  * Fetch the subscribed events that are neither loaded nor already in flight, marking
  * them in flight meanwhile so overlapping refreshes don't fetch them twice.
- * @param {Iterable<string>} subscribed
- * @param {Map<string, LoadedEntry>} loaded
+ * @param {Iterable<string>} subscribed - the subscribed event URIs
+ * @param {Map<string, LoadedEntry>} loaded - the events fetched so far
  * @param {Set<string>} inFlight mutated while fetching
- * @param {Parameters<typeof loadSubscribedEvent>[1]} loadDeps
+ * @param {Parameters<typeof loadSubscribedEvent>[1]} loadDeps - passed to
+ *   loadSubscribedEvent
  * @returns {Promise<Map<string, LoadedEntry>>} what was fetched (empty if nothing was)
  */
 async function fetchMissing(subscribed, loaded, inFlight, loadDeps) {
@@ -237,10 +242,11 @@ async function fetchMissing(subscribed, loaded, inFlight, loadDeps) {
 
 /**
  * Render the page into `root` from current state, keeping focus on the title if it had it.
- * @param {HTMLElement} root
- * @param {SubscriptionsViewDeps} dependencies
- * @param {Map<string, LoadedEntry>} loaded
- * @param {Date} now
+ * @param {HTMLElement} root - the element the page is drawn in
+ * @param {SubscriptionsViewDeps} dependencies - the view's services and callbacks
+ * @param {Map<string, LoadedEntry>} loaded - the events fetched so far
+ * @param {Date} now - the current time
+ * @returns {void} - nothing; the page is redrawn in place
  */
 function paintPage(root, dependencies, loaded, now) {
   const hadFocus = document.activeElement?.id === "subscriptions-title";
@@ -274,10 +280,10 @@ function paintPage(root, dependencies, loaded, now) {
 
 /**
  * Create the My subscriptions controller.
- * @param {HTMLElement} root
- * @param {SubscriptionsViewDeps} dependencies
+ * @param {HTMLElement} root - the element the page is drawn in
+ * @param {SubscriptionsViewDeps} dependencies - the view's services and callbacks
  * @returns {{open(): Promise<void>, refresh(): Promise<void>, close(): void,
- *   readonly isOpen: boolean}}
+ *   readonly isOpen: boolean}} - the controller
  */
 export function createSubscriptionsView(root, dependencies) {
   const { findEvent = () => null, now = () => new Date() } = dependencies;

@@ -8,9 +8,9 @@
  * account (their PDS), but our backend (the AppView) only lists it once Jetstream has
  * delivered it, a few seconds later. Until then the app shows a local "pending" copy.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
- * @module eventList
+ * @module events/eventList
  */
-import { EVENT_STATUS } from "./format.js";
+import { EVENT_STATUS } from "./eventStatus.js";
 
 /**
  * How long a just-posted event stays listed while the AppView has not returned it yet.

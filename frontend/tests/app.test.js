@@ -9,13 +9,13 @@ import {
   sampleEvent,
   testConfig,
 } from "./helpers.js";
-import { eventDayKey } from "../src/filters.js";
+import { eventDayKey } from "../src/events/eventDays.js";
 import { eventHash } from "../src/router.js";
 import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
 
 const { start, INDEXER_RECONCILE_DELAY_MS } = await import("../src/app.js");
 const { pendingEventView, upsertEvent, keepPending } =
-  await import("../src/eventList.js");
+  await import("../src/events/eventList.js");
 const { reportStartupFailure } = await import("../src/startupProblems.js");
 const {
   reportRestoredLogins,

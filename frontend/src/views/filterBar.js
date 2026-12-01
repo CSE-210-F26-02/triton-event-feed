@@ -9,7 +9,7 @@ import {
   SORT_ORDERS,
   normalizeSortOrder,
   toggleTag,
-} from "../filters.js";
+} from "../events/eventQuery.js";
 import { debounce } from "../util.js";
 
 /** Sort select options, in display order. */
@@ -20,8 +20,8 @@ export const SORT_OPTIONS = Object.freeze([
 
 /**
  * Sort order `<select>`; reports a change as onChange({sort}).
- * @param {(patch: {sort: string}) => void} onChange
- * @returns {HTMLSelectElement}
+ * @param {(patch: {sort: string}) => void} onChange - called with the chosen order
+ * @returns {HTMLSelectElement} - the select, with one option per SORT_OPTIONS entry
  */
 function createSortSelect(onChange) {
   return createElementTree(
@@ -55,12 +55,15 @@ const groupLabel = (groupFacet) =>
   groupFacet.label || groupFacet.value.split(URI_PATH_SEPARATOR).pop();
 
 /**
- * @param {HTMLElement} root
- * @param {{onChange: (patch: Partial<import('../filters.js').FilterState>) => void,
- *   debounceMs?: number, geoSupported?: boolean}} opts
- * @returns {{render(state: import('../filters.js').FilterState,
+ * Create the filter bar inside `root`.
+ * @param {HTMLElement} root - the element the bar is drawn in (its children are replaced)
+ * @param {{onChange: (patch: Partial<import('../events/eventQuery.js').FilterState>) => void,
+ *   debounceMs?: number, geoSupported?: boolean}} opts - onChange receives each change;
+ *   debounceMs is the search box's typing delay; geoSupported shows "Near me"
+ * @returns {{render(state: import('../events/eventQuery.js').FilterState,
  *   options: {tags: {value: string, count: number}[], groups: {value: string, count: number, label?: string}[],
- *   nearMeBusy?: boolean}): void}}
+ *   nearMeBusy?: boolean}): void}} - the bar; render draws a filter state and the
+ *   available tags and groups
  */
 export function createFilterBar(
   root,
@@ -136,6 +139,15 @@ export function createFilterBar(
     ),
   );
 
+  /**
+   * Draw a filter state and the tag and group choices.
+   * @param {import('../events/eventQuery.js').FilterState} filterState - the filters to show
+   * @param {{tags?: {value: string, count: number}[],
+   *   groups?: {value: string, count: number, label?: string}[],
+   *   nearMeBusy?: boolean}} [choices] - the available tags and groups, and whether
+   *   the location is being looked up
+   * @returns {void} - nothing; the bar is updated in place
+   */
   function render(
     filterState,
     { tags = [], groups = [], nearMeBusy = false } = {},
@@ -153,6 +165,12 @@ export function createFilterBar(
     renderChips(tags, filterState.tags);
   }
 
+  /**
+   * Fill the group select. A selected group missing from the list is still offered.
+   * @param {{value: string, count: number, label?: string}[]} groups - /api/groups entries
+   * @param {string} selected - the selected group, or "" for all
+   * @returns {void} - nothing; the select is updated in place
+   */
   function renderGroups(groups, selected) {
     const options = [
       createElementTree("option", { value: "" }, "All groups"),
@@ -176,6 +194,12 @@ export function createFilterBar(
     group.value = selected || "";
   }
 
+  /**
+   * Draw one toggle chip per tag (selected tags first), keeping keyboard focus.
+   * @param {{value: string, count: number}[]} tags - /api/tags entries
+   * @param {string[]} active - the selected tags
+   * @returns {void} - nothing; the chip list is updated in place
+   */
   function renderChips(tags, active) {
     const focused = document.activeElement?.dataset?.tag;
     const values = [

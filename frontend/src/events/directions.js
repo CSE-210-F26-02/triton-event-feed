@@ -3,12 +3,17 @@
  * has, so they can plan the route there. We never route ourselves and need no API keys.
  *
  * The Google Maps and Apple Maps links are "universal links": on a phone with the app
- * installed they open the app, elsewhere they open the website.
- * @module directions
+ * installed they open the app, elsewhere they open the website. The OpenStreetMap link
+ * (osmUrl) is also the place link on the event card and the detail pane.
+ * @module events/directions
  */
 
-import { coordsOf } from "./filters.js";
-import { osmUrl } from "./format.js";
+import { coordsOf } from "./eventDistance.js";
+
+/** OpenStreetMap, for the place link (no app or API key needed). */
+const OPEN_STREET_MAP_URL = "https://www.openstreetmap.org/";
+/** OpenStreetMap zoom level for an exact pin (street level). */
+const OPEN_STREET_MAP_PIN_ZOOM = 18;
 
 /** Google Maps directions to a destination (Maps URLs API, no key needed). */
 const GOOGLE_MAPS_DIRECTIONS_URL = "https://www.google.com/maps/dir/";
@@ -35,6 +40,22 @@ const NO_DIRECTION_LINKS = Object.freeze({
   openStreetMap: null,
   coordinatesText: null,
 });
+
+/**
+ * OpenStreetMap link: exact pin when lat/lng exist, else an address search, else null.
+ * @param {{location?: {lat?: string, lng?: string, address?: string}}} event - a
+ *   display event (untrusted values are checked)
+ * @returns {string|null} - the link, or null when the event cannot be located
+ */
+export function osmUrl(event) {
+  const coordinates = coordsOf(event);
+  if (coordinates)
+    return `${OPEN_STREET_MAP_URL}?mlat=${coordinates.lat}&mlon=${coordinates.lng}#map=${OPEN_STREET_MAP_PIN_ZOOM}/${coordinates.lat}/${coordinates.lng}`;
+  const address = event?.location?.address;
+  return address
+    ? `${OPEN_STREET_MAP_URL}search?query=${encodeURIComponent(address)}`
+    : null;
+}
 
 /**
  * Links for an event at a known map position; Apple Maps labels the pin with its name.

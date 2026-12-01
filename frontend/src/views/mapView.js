@@ -16,8 +16,8 @@ import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { createElementTree } from "../dom.js";
 import { INTEGRITY_CROSS_ORIGIN_MODE } from "../subresourceIntegrity.js";
-import { coordsOf } from "../filters.js";
-import { formatTimeWindow } from "../format.js";
+import { coordsOf } from "../events/eventDistance.js";
+import { formatTimeWindow } from "../events/eventFormat.js";
 
 /**
  * @typedef {import('../config.js').MapConfig} MapConfig
@@ -39,8 +39,8 @@ const MAP_CONFIG_FIELDS = Object.freeze([
 /**
  * Check a map config has every field, so a missing setting fails loudly at startup
  * instead of as a blank map.
- * @param {unknown} config
- * @returns {MapConfig}
+ * @param {unknown} config - the map settings from the app config (untrusted)
+ * @returns {MapConfig} - the same config, typed
  * @throws {TypeError} naming the missing fields
  */
 export function assertMapConfig(config) {
@@ -54,9 +54,11 @@ export function assertMapConfig(config) {
 
 /**
  * Pure: events → marker descriptors (only events with valid coordinates).
- * @param {object[]} events
- * @param {{locale?: string, timeZone?: string}} [options]
+ * @param {object[]} events - the EventViews to pin
+ * @param {{locale?: string, timeZone?: string}} [options] - how to format each
+ *   marker's time window
  * @returns {{uri: string, lat: number, lng: number, title: string, subtitle: string}[]}
+ *   - one marker per event with a valid position
  */
 export function buildMarkers(events, options = {}) {
   return (events || []).flatMap((event) => {
@@ -238,8 +240,8 @@ let leafletPromise = null;
 /**
  * Inject Leaflet's CSS + script once and resolve with the library (Leaflet defines
  * itself as the global `window.L`; that name is the library's, not ours).
- * @param {MapConfig} config
- * @returns {Promise<any>}
+ * @param {MapConfig} config - where to load Leaflet from (URLs and integrity hashes)
+ * @returns {Promise<any>} - the Leaflet library (`window.L`)
  */
 export function loadLeaflet(config) {
   if (globalThis.L) return Promise.resolve(globalThis.L);
@@ -376,14 +378,14 @@ function markerPopup(markerInfo, onOpen) {
  * Create the map view. The map (Leaflet and its tiles) loads only once it comes onto
  * the screen: right away on wide screens, after scrolling down on phones, where it is
  * below the list. A placeholder holds its place meanwhile.
- * @param {HTMLElement} root
+ * @param {HTMLElement} root - the element the map is drawn in (its children are replaced)
  * @param {{config: MapConfig, onOpen?: (uri: string) => void,
  *   load?: (mapConfig: MapConfig) => Promise<any>,
  *   loadClustering?: () => Promise<void>,
  *   waitUntilOnScreen?: (element: Element) => Promise<void>}} opts - `load` loads
  *   Leaflet, `loadClustering` its clustering plugin, and `waitUntilOnScreen` waits for
  *   the map to be scrolled to (all injected for tests)
- * @returns {{show(events: object[]): Promise<void>}}
+ * @returns {{show(events: object[]): Promise<void>}} - the view; show pins the events
  * @throws {TypeError} when the map config is incomplete
  */
 export function createMapView(
@@ -407,6 +409,10 @@ export function createMapView(
   // identical pins (and re-fitting the view each time) makes the map jump.
   let shownFingerprint = null;
 
+  /**
+   * Load Leaflet and create the map once it is on screen (only the first call does).
+   * @returns {Promise<object>} - the Leaflet map
+   */
   async function ensureMap() {
     if (map) return map;
     if (!initializing) {
@@ -438,6 +444,11 @@ export function createMapView(
     return initializing;
   }
 
+  /**
+   * Pin the events, loading the map first when needed (an error notice if it cannot).
+   * @param {object[]} events - the EventViews to pin
+   * @returns {Promise<void>} - resolves once the pins are drawn
+   */
   async function show(events) {
     const sequence = ++renderSequence;
     try {
@@ -476,7 +487,8 @@ export function createMapView(
  * (and therefore the browser's tile cache) with the main map.
  * @param {HTMLElement} root container; must be in the document before show() resolves
  * @param {{config: MapConfig, load?: (mapConfig: MapConfig) => Promise<any>}} options
- * @returns {{show(event: object): Promise<void>, destroy(): void}}
+ *   - the map settings, and the Leaflet loader (injected for tests)
+ * @returns {{show(event: object): Promise<void>, destroy(): void}} - the pin map
  * @throws {TypeError} when the map config is incomplete
  */
 export function createPinMap(root, { config, load = loadLeaflet }) {
@@ -484,7 +496,11 @@ export function createPinMap(root, { config, load = loadLeaflet }) {
   let pinMap = null;
   let destroyed = false;
 
-  /** Render the pin for `event` (or a notice when it has no coordinates). */
+  /**
+   * Render the pin for `event` (or a notice when it has no coordinates).
+   * @param {object} event - the EventView to pin
+   * @returns {Promise<void>} - resolves once the pin is drawn
+   */
   async function show(event) {
     const coords = coordsOf(event);
     if (!coords) {

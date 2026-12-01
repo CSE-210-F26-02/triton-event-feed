@@ -13,17 +13,12 @@ import {
   canAddToCalendar,
   downloadIcsFile,
   googleCalendarUrl,
-} from "../calendarExport.js";
-import { directionLinks } from "../directions.js";
+} from "../events/calendarExport.js";
+import { directionLinks, osmUrl } from "../events/directions.js";
 import { createElementTree, safeHttpUrl } from "../dom.js";
-import { isEnded, isUpdated } from "../eventStatus.js";
-import {
-  blueskyProfileUrl,
-  displayStatus,
-  formatDateTime,
-  formatEventWhen,
-  osmUrl,
-} from "../format.js";
+import { blueskyProfileUrl } from "../events/eventLinks.js";
+import { formatDateTime, formatEventWhen } from "../events/eventFormat.js";
+import { displayStatus, isEnded, isUpdated } from "../events/eventStatus.js";
 import {
   isEventUri,
   isPlainObject,
@@ -102,8 +97,9 @@ const NOT_FOUND_STATUSES = new Set([400, 404]);
 /**
  * Default handler for records that break the lexicon: log them so developers can see
  * which field is wrong, while users still get the best-effort page.
- * @param {string} uri
- * @param {import('../lexicon/eventView.js').ValidationIssue[]} issues
+ * @param {string} uri - the event's AT URI
+ * @param {import('../lexicon/eventView.js').ValidationIssue[]} issues - what the record check found wrong
+ * @returns {void} - nothing; the issues are logged
  */
 const warnInvalidRecord = (uri, issues) =>
   console.warn(`Event ${uri} does not match the lexicon:`, issues);
@@ -134,9 +130,9 @@ const CALENDAR_MENU_ID = "detail-calendar-menu";
 
 /**
  * Toolbar with "Back" and (optionally) "Copy link".
- * @param {{onClose?: () => void, onCopyLink?: (uri: string) => void}} handlers
+ * @param {{onClose?: () => void, onCopyLink?: (uri: string) => void}} handlers - close the pane; copy the event's link
  * @param {string} [eventUri] omitted on the not-found page
- * @returns {HTMLElement}
+ * @returns {HTMLElement} - the toolbar
  */
 function renderToolbar({ onClose, onCopyLink }, eventUri) {
   return createElementTree(
@@ -161,10 +157,10 @@ function renderToolbar({ onClose, onCopyLink }, eventUri) {
  * Notices under the title: "This event has ended", the "still publishing" note for an
  * event this browser just posted, the lexicon warning, and "Updated <time>" (only when
  * the event was edited).
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @param {DetailOpts} options
- * @param {boolean} ended
- * @returns {(HTMLElement|false)[]}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @param {DetailOpts} options - the pane's options and callbacks
+ * @param {boolean} ended - whether the event is over
+ * @returns {(HTMLElement|false)[]} - the notices (false entries are skipped)
  */
 const renderHeaderNotices = (event, options, ended) => [
   ended &&
@@ -195,9 +191,9 @@ const renderHeaderNotices = (event, options, ended) => [
 
 /**
  * Header: status badges, title, and the notices from renderHeaderNotices.
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @param {DetailOpts} options
- * @returns {HTMLElement}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @param {DetailOpts} options - the pane's options and callbacks
+ * @returns {HTMLElement} - the header: title, status badges and notices
  */
 function renderHeader(event, options) {
   const ended = isEnded(event, options.now);
@@ -223,9 +219,9 @@ function renderHeader(event, options) {
 /**
  * "When" value in local time. Falls back gracefully when the record's times are unusable:
  * no start → TIME_NOT_SPECIFIED; a start but no end → just the start.
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @param {DetailOpts} options
- * @returns {HTMLElement}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @param {DetailOpts} options - the pane's options and callbacks
+ * @returns {HTMLElement} - the time line
  */
 function renderWhen(event, options) {
   if (!event.startsAt)
@@ -246,8 +242,8 @@ function renderWhen(event, options) {
 
 /**
  * Location: name (linked to OpenStreetMap when possible) and address on its own line.
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @returns {HTMLElement[]}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @returns {HTMLElement[]} - the place name, address and map link
  */
 function renderLocation(event) {
   const href = osmUrl(event);
@@ -272,8 +268,8 @@ function renderLocation(event) {
 /**
  * Group label. For lexicon strongRefs the group record's URI is kept on the element
  * (data-group-uri) so #17 can swap the placeholder label for the group's real name.
- * @param {import('../lexicon/eventView.js').DisplayGroup} group
- * @returns {HTMLElement}
+ * @param {import('../lexicon/eventView.js').DisplayGroup} group - the event's group
+ * @returns {HTMLElement} - the group line
  */
 const renderGroup = (group) =>
   createElementTree(
@@ -287,8 +283,8 @@ const renderGroup = (group) =>
 
 /**
  * Host handle linked to their Bluesky profile.
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @returns {HTMLElement|string}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @returns {HTMLElement|string} - a link to the host's Bluesky profile, or plain text
  */
 function renderHost(event) {
   const label = event.authorHandle
@@ -311,9 +307,9 @@ function renderHost(event) {
 
 /**
  * Definition list of the key facts (when / where / group / host).
- * @param {import('../lexicon/eventView.js').DisplayEvent} event
- * @param {DetailOpts} options
- * @returns {HTMLElement}
+ * @param {import('../lexicon/eventView.js').DisplayEvent} event - the event shown (sanitized display copy)
+ * @param {DetailOpts} options - the pane's options and callbacks
+ * @returns {HTMLElement} - the facts list (when, where, group, host)
  */
 function renderFacts(event, options) {
   const fact = (term, ...value) => [
@@ -332,8 +328,8 @@ function renderFacts(event, options) {
 
 /**
  * Read-only tag list.
- * @param {string[]} [tags]
- * @returns {HTMLElement|null}
+ * @param {string[]} [tags] - the event's tags
+ * @returns {HTMLElement|null} - the tag list, or null when there are none
  */
 const renderTags = (tags) =>
   tags?.length
@@ -350,8 +346,8 @@ const renderTags = (tags) =>
  * Subscribe slot (#19): the shared toggle (views/subscribeButton.js), or a disabled
  * placeholder when no handler is wired. Hidden for ended events unless already subscribed.
  * @param {object} event EventView (handed to the handler, so the subscription gets its cid)
- * @param {ActionOpts} options
- * @returns {HTMLElement|null}
+ * @param {ActionOpts} options - the subscription state and toggle callback
+ * @returns {HTMLElement|null} - the button, or null when hidden
  */
 function renderSubscribe(event, options) {
   if (options.ended && !options.subscribed) return null;
@@ -483,9 +479,9 @@ function renderHostActions(event, options) {
 
 /**
  * All action buttons for an event, in slot order.
- * @param {object} event
- * @param {ActionOpts} [options]
- * @returns {HTMLElement[]}
+ * @param {object} event - the EventView (handed to the callbacks)
+ * @param {ActionOpts} [options] - the action options and callbacks
+ * @returns {HTMLElement[]} - the action buttons and menus
  */
 export const renderActions = (event, options = {}) =>
   [
@@ -496,9 +492,9 @@ export const renderActions = (event, options = {}) =>
 
 /**
  * Announcements, newest first.
- * @param {{text: string, createdAt: string}[]} [updates]
- * @param {DetailOpts} options
- * @returns {HTMLElement}
+ * @param {{text: string, createdAt: string}[]} [updates] - the host's announcements
+ * @param {DetailOpts} options - the pane's options and callbacks
+ * @returns {HTMLElement} - the announcements section
  */
 function renderUpdates(updates = [], options = {}) {
   const sorted = [...updates].sort(
@@ -533,8 +529,8 @@ function renderUpdates(updates = [], options = {}) {
  * display event; the action buttons receive the original EventView, so Edit / Delete
  * hand the host's real record to the compose modal.
  * @param {object} event EventView & {updates}
- * @param {DetailOpts} [options]
- * @returns {HTMLElement}
+ * @param {DetailOpts} [options] - the pane's options and callbacks
+ * @returns {HTMLElement} - the article
  */
 export function renderDetail(event, options = {}) {
   const view = toDisplayEvent(event);
@@ -605,8 +601,8 @@ export function applyLexiconIssues(article, issues) {
 
 /**
  * Friendly page for unknown / deleted / malformed event links.
- * @param {{onClose?: () => void}} [options]
- * @returns {HTMLElement}
+ * @param {{onClose?: () => void}} [options] - closes the pane
+ * @returns {HTMLElement} - the not-found page
  */
 export const renderNotFound = (options = {}) =>
   createElementTree(
@@ -636,8 +632,8 @@ export const renderNotFound = (options = {}) =>
 
 /**
  * Error page for failures other than "not found" (offline, server error).
- * @param {{onClose?: () => void, onRetry?: () => void}} options
- * @returns {HTMLElement}
+ * @param {{onClose?: () => void, onRetry?: () => void}} options - closes the pane; retries the load
+ * @returns {HTMLElement} - the error page
  */
 const renderLoadError = (options) =>
   createElementTree(
@@ -683,9 +679,9 @@ const renderLoadError = (options) =>
 /**
  * Make sure a fetched EventView carries a URI: when the AppView leaves `uri` off, fall
  * back to the URI that was requested, so "Copy link" and subscriptions keep working.
- * @param {object} eventView
- * @param {string} requestedUri
- * @returns {object}
+ * @param {object} eventView - the EventView the AppView returned
+ * @param {string} requestedUri - the AT URI that was asked for
+ * @returns {object} - the EventView, carrying the requested URI
  */
 const withRequestedUri = (eventView, requestedUri) =>
   typeof eventView.uri === "string"
@@ -704,10 +700,10 @@ const withRequestedUri = (eventView, requestedUri) =>
  * "Event not found" without a request. An event is shown first and checked against the
  * lexicon after (the check loads on demand); records that break it get a notice, are
  * reported to `onInvalidRecord` (default: console.warn), and stay rendered best-effort.
- * @param {HTMLElement} root
- * @param {DetailDeps} dependencies
+ * @param {HTMLElement} root - the pane the event is drawn in
+ * @param {DetailDeps} dependencies - the view's services and callbacks
  * @returns {{open(uri: string|null): Promise<void>, close(): void, refreshActions(): void,
- *   readonly currentUri: string|null, readonly currentEvent: object|null}}
+ *   readonly currentUri: string|null, readonly currentEvent: object|null}} - the view
  */
 export function createDetailView(root, dependencies) {
   const {
@@ -723,7 +719,11 @@ export function createDetailView(root, dependencies) {
   let pinMap = null;
   let loadSequence = 0;
 
-  /** Per-render action options derived from the latest app state. */
+  /**
+   * Per-render action options derived from the latest app state.
+   * @param {object} event - the EventView shown
+   * @returns {ActionOpts} - its edit rights, subscription state and callbacks
+   */
   const actionOpts = (event) => ({
     canEdit: Boolean(dependencies.canEdit?.(event)),
     subscribed: Boolean(dependencies.isSubscribed?.(event.uri)),
@@ -736,7 +736,12 @@ export function createDetailView(root, dependencies) {
     pageUrlFor: dependencies.pageUrlFor,
   });
 
-  /** Swap the pane content, releasing the old pin map; optionally focus the title. */
+  /**
+   * Swap the pane content, releasing the old pin map; optionally focus the title.
+   * @param {HTMLElement} node - the new content
+   * @param {{focus?: boolean}} [mountOptions] - focus: move focus to the title (default)
+   * @returns {void} - nothing; the pane is replaced in place
+   */
   function mount(node, { focus = true } = {}) {
     pinMap?.destroy();
     pinMap = null;
@@ -765,6 +770,9 @@ export function createDetailView(root, dependencies) {
 
   /**
    * Render an event (and its pin map), then check its record.
+   * @param {object} event - the EventView to show
+   * @param {boolean} stale - true when it came from the offline cache
+   * @param {{focus?: boolean}} options - focus: move focus to the title
    * @returns {Promise<void>} - resolves once the record check is done
    */
   function showEvent(event, stale, options) {
@@ -789,7 +797,14 @@ export function createDetailView(root, dependencies) {
     mount(renderNotFound({ onClose: dependencies.onClose }));
   };
 
-  /** Apply the GET /api/event result (or failure) for the current open() call. */
+  /**
+   * Apply the GET /api/event result (or failure) for the current open() call.
+   * @param {{data?: object, stale?: boolean, error?: {status?: number}}} [result] - the
+   *   response, or the error it failed with
+   * @param {string} uri - the AT URI that was opened
+   * @param {object|null} cached - the feed's copy of the event, if any
+   * @returns {Promise<void>|void} - the record check of a shown event, if one started
+   */
   function settle({ data: fetchedEvent, stale, error } = {}, uri, cached) {
     const notFound = NOT_FOUND_STATUSES.has(error?.status);
     // An event this browser just posted is not indexed yet, so the AppView answers 404:
@@ -819,7 +834,8 @@ export function createDetailView(root, dependencies) {
   /**
    * Open an event by AT URI. `null` (a malformed link) or a URI that is not an
    * app.communitymap.event record shows "Event not found".
-   * @param {string|null} uri
+   * @param {string|null} uri - the event's AT URI, or null for a malformed link
+   * @returns {Promise<void>} - resolves once the event (or a notice) is shown
    */
   async function open(uri) {
     const sequence = ++loadSequence;

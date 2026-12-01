@@ -76,7 +76,7 @@ export const UNTITLED_EVENT_NAME = "Untitled event";
  * @property {string|null} sourceUrl
  * @property {DisplayUpdate[]} updates Only well-formed announcements.
  * @property {boolean} pending True for an event this browser just posted that the
- *   AppView has not indexed yet (see pendingEventView in eventList.js).
+ *   AppView has not indexed yet (see pendingEventView in events/eventList.js).
  */
 
 /**

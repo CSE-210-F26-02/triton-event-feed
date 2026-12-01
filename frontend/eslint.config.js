@@ -24,17 +24,10 @@ const ABBREVIATIONS = JSON.parse(
 const JSDOC_BACKLOG = [
   "src/config.js",
   "src/dom.js",
-  "src/filters.js",
-  "src/format.js",
   "src/notifications.js",
   "src/subscriptionController.js",
   "src/util.js",
-  "src/views/detailView.js",
-  "src/views/filterBar.js",
-  "src/views/listView.js",
   "src/views/loginView.js",
-  "src/views/mapView.js",
-  "src/views/subscriptionsView.js",
 ];
 
 /**

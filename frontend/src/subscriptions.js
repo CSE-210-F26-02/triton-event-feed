@@ -18,7 +18,7 @@
  * needed, which is only once someone is logged in.
  * @module subscriptions
  */
-import { isEnded } from "./eventStatus.js";
+import { isEnded } from "./events/eventStatus.js";
 import { isPlainObject } from "./lexicon/eventView.js";
 import { buildSubscriptionRecord } from "./lexicon/subscriptionSchema.js";
 import { parseAtUri } from "./records/recordIdentifiers.js";

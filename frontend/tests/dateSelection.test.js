@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SELECTION_MODES,
   copySelection,
+  dayKey,
   daysOfMonth,
   describeAppliedSelection,
   describeDraft,
@@ -11,7 +12,7 @@ import {
   monthToShow,
   selectDay,
   shiftMonth,
-} from "../src/dateSelection.js";
+} from "../src/events/dateSelection.js";
 
 const range = (start, end) => ({
   ...emptySelection(SELECTION_MODES.range),
@@ -104,5 +105,12 @@ describe("dateSelection helpers", () => {
     expect(days).toHaveLength(29);
     expect(days[0]).toBe("2028-02-01");
     expect(days.at(-1)).toBe("2028-02-29");
+  });
+});
+
+describe("dayKey", () => {
+  it("keys a date by the viewer's own calendar, zero-padded", () => {
+    expect(dayKey(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+    expect(dayKey(new Date(2026, 10, 21))).toBe("2026-11-21");
   });
 });

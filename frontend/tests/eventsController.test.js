@@ -3,8 +3,8 @@ import {
   LOAD_EVENTS_FAILED_MESSAGE,
   OFFLINE_NO_EVENTS_MESSAGE,
   createEventsController,
-} from "../src/eventsController.js";
-import { EMPTY_FILTERS } from "../src/filters.js";
+} from "../src/events/eventsController.js";
+import { EMPTY_FILTERS } from "../src/events/eventQuery.js";
 import { createStore } from "../src/store.js";
 
 const eventAt = (key) => ({
@@ -33,9 +33,10 @@ function fakeApi(pages = [{ events: [], cursor: null }]) {
  * A controller wired to a real store and fake services.
  * @param {object} api - the fake API
  * @param {object} [state] - extra starting state
+ * @param {() => Date} [now] - the controller's clock (the real one by default)
  * @returns {{controller: object, store: object, geo: object, toast: Function}} - parts
  */
-function setup(api, state = {}) {
+function setup(api, state = {}, now = undefined) {
   const store = createStore({
     filters: { ...EMPTY_FILTERS },
     events: [],
@@ -45,7 +46,7 @@ function setup(api, state = {}) {
   });
   const geo = { position: null, request: vi.fn(), clear: vi.fn() };
   const toast = vi.fn();
-  const controller = createEventsController({ api, store, geo, toast });
+  const controller = createEventsController({ api, store, geo, toast, now });
   return { controller, store, geo, toast };
 }
 
@@ -120,6 +121,62 @@ describe("eventsController.loadEvents", () => {
     finishSlowLoad({ data: { events: [eventAt(1)] }, stale: false });
     await slowLoad;
     expect(store.get().events).toEqual([eventAt(2)]);
+  });
+});
+
+describe("eventsController date filter range", () => {
+  const twoDays = { mode: "multiple", dates: ["2026-11-21", "2026-11-23"] };
+
+  it("asks the server only for the selection's time range, on every page", async () => {
+    const api = fakeApi([
+      { events: [eventAt(1)], cursor: "a" },
+      { events: [eventAt(2)], cursor: null },
+    ]);
+    const beforeTheDays = () => new Date("2026-11-20T12:00:00-08:00");
+    const { controller } = setup(api, { dateFilter: twoDays }, beforeTheDays);
+    await controller.loadEvents();
+    for (const [params] of api.listEvents.mock.calls)
+      expect(params).toMatchObject({
+        after: "2026-11-21T08:00:00.000Z",
+        before: "2026-11-24T08:00:00.000Z",
+      });
+    expect(api.listEvents.mock.calls[1][0].cursor).toBe("a");
+  });
+
+  it("leaves the ended-event cutoff to the server once the first day has begun", async () => {
+    const api = fakeApi();
+    const duringTheDays = () => new Date("2026-11-22T12:00:00-08:00");
+    const { controller } = setup(api, { dateFilter: twoDays }, duringTheDays);
+    await controller.loadEvents();
+    const [params] = api.listEvents.mock.calls[0];
+    expect(params).not.toHaveProperty("after");
+    expect(params.before).toBe("2026-11-24T08:00:00.000Z");
+  });
+
+  it("sends no time range without a date filter", async () => {
+    const api = fakeApi();
+    const { controller } = setup(api);
+    await controller.loadEvents();
+    const [params] = api.listEvents.mock.calls[0];
+    expect(params).not.toHaveProperty("after");
+    expect(params).not.toHaveProperty("before");
+  });
+
+  it("still shows only the selected days' events", async () => {
+    const onTheDay = {
+      ...eventAt(1),
+      startsAt: "2026-11-21T10:00:00-08:00",
+      endsAt: "2026-11-21T11:00:00-08:00",
+    };
+    const inBetween = {
+      ...eventAt(2),
+      startsAt: "2026-11-22T10:00:00-08:00",
+      endsAt: "2026-11-22T11:00:00-08:00",
+    };
+    const api = fakeApi([{ events: [onTheDay, inBetween], cursor: null }]);
+    const { controller } = setup(api, { dateFilter: twoDays });
+    await controller.loadEvents();
+    expect(controller.visibleEvents()).toEqual([onTheDay]);
   });
 });
 

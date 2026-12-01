@@ -24,7 +24,8 @@ import { PENDING_EVENT_NOTICE, renderDetail } from "../src/views/detailView.js";
 import { SUBSCRIBE_LABEL } from "../src/views/subscribeButton.js";
 import { memoryStorage, testMockConfig } from "./helpers.js";
 
-const { keepPending, pendingEventView } = await import("../src/eventList.js");
+const { keepPending, pendingEventView } =
+  await import("../src/events/eventList.js");
 
 /** Fake token prefixes, from the shared test env (frontend/.env in the app). */
 const TOKENS = (await testMockConfig()).tokenPrefixes;

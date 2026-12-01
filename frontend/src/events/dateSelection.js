@@ -4,12 +4,11 @@
  *
  * A selection is either several separate days (mode "multiple") or one continuous
  * range (mode "range", from `start` to `end`). Days are `YYYY-MM-DD` keys (see
- * filters.js dayKey), so they compare correctly as plain strings.
- * views/dateFilter.js draws the calendar; filters.js applies the selection to events.
- * @module dateSelection
+ * dayKey), so they compare correctly as plain strings.
+ * views/dateFilter.js draws the calendar; events/eventDays.js applies the selection to
+ * events.
+ * @module events/dateSelection
  */
-import { dayKey } from "./filters.js";
-
 /** The two selection modes. */
 export const SELECTION_MODES = Object.freeze({
   multiple: "multiple",
@@ -33,6 +32,16 @@ const DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
  * @property {string} start - the range's first day, or "" (mode "range")
  * @property {string} end - the range's last day, or "" (mode "range")
  */
+
+/**
+ * Local-date key of a calendar cell "YYYY-MM-DD" (the viewer's own calendar, for the calendar grid).
+ * @param {Date} date - any moment of the day
+ * @returns {string} - the day key, e.g. "2026-11-21"
+ */
+export function dayKey(date) {
+  const padToTwoDigits = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${padToTwoDigits(date.getMonth() + 1)}-${padToTwoDigits(date.getDate())}`;
+}
 
 /**
  * A selection with nothing picked.

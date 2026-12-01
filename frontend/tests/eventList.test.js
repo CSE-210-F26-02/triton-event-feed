@@ -4,7 +4,7 @@ import {
   removeEvent,
   replaceEvent,
   upsertEvent,
-} from "../src/eventList.js";
+} from "../src/events/eventList.js";
 
 const firstEvent = {
   uri: "at://did:plc:a/app.communitymap.event/1",

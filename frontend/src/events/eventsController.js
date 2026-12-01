@@ -5,20 +5,18 @@
  * (the AppView), the filter bar's choices, "near me" sorting, the date filter, and
  * applying live notifications (an event was edited, cancelled or expired). Views only
  * read the store and call these functions; they never call the API for the list.
- * @module eventsController
+ * @module events/eventsController
  */
-import {
-  buildEventQuery,
-  filterEventsByDate,
-  sortByDistance,
-} from "./filters.js";
+import { eventQueryDateRange, filterEventsByDate } from "./eventDays.js";
+import { sortByDistance } from "./eventDistance.js";
+import { buildEventQuery } from "./eventQuery.js";
 import {
   dedupeEvents,
   keepPending,
   removeEvent,
   replaceEvent,
 } from "./eventList.js";
-import { runInBackground } from "./util.js";
+import { runInBackground } from "../util.js";
 
 /** Shown in the list when events cannot be loaded. */
 export const OFFLINE_NO_EVENTS_MESSAGE =
@@ -35,20 +33,52 @@ const UPDATED_NOTIFICATION_KIND = "updated";
 
 /**
  * @typedef {object} EventsContext
- * @property {ReturnType<typeof import('./api.js').createApi>} api - the AppView client
- * @property {import('./store.js').Store<object>} store - the app state
- * @property {ReturnType<typeof import('./geo.js').createGeo>} geo - the user's location
+ * @property {ReturnType<typeof import('../api.js').createApi>} api - the AppView client
+ * @property {import('../store.js').Store<object>} store - the app state
+ * @property {ReturnType<typeof import('../geo.js').createGeo>} geo - the user's location
  * @property {(message: string, options?: {kind?: string}) => void} toast - shows a message
+ * @property {() => Date} now - the current time (injected for tests)
  * @property {{latest: number}} loadSequence - numbers each load, so only the newest
  *   one writes its result (an older, slower response is dropped)
  */
 
 /**
- * Fetch one page, or every page when followAllPages() says so (the date filter needs
- * the whole range, because it filters on the client).
+ * @typedef {object} PageRequest
+ * @property {object} filters - the filter bar's state
+ * @property {object|null} dateFilter - the applied date selection, or null for none
+ * @property {import('./eventQuery.js').EventDateRange|null} dateRange - the time range
+ *   the server narrows a date-filtered list to (null: not narrowed)
+ * @property {string|null} cursor - the page to start at (null: the first page)
+ * @property {object[]} events - the events already listed, which the pages are added to
+ * @property {() => boolean} isCurrent - whether this load still counts
+ */
+
+/**
+ * What a load asks for: the current filters, and where to start.
  * @param {EventsContext} context - the controller's dependencies
- * @param {{filters: object, cursor: string|null, events: object[],
- *   isCurrent: () => boolean}} start - where to start, and whether this load still counts
+ * @param {boolean} append - true for "Load more" (continue after the listed events)
+ * @param {() => boolean} isCurrent - whether this load still counts
+ * @returns {PageRequest} - the request for fetchEventPages
+ */
+function pageRequestFor(context, append, isCurrent) {
+  const { filters, cursor, events, dateFilter } = context.store.get();
+  return {
+    filters,
+    dateFilter,
+    dateRange: eventQueryDateRange(dateFilter, context.now()),
+    cursor: append ? cursor : null,
+    events: append ? events : [],
+    isCurrent,
+  };
+}
+
+/**
+ * Fetch one page, or every page while a date filter is on: the server narrows the list
+ * to the selection's overall time range, and the exact days are then filtered on the
+ * client (filterEventsByDate), so every page of that range is needed.
+ * @param {EventsContext} context - the controller's dependencies
+ * @param {PageRequest} start - what to ask for, where to start, and whether this load
+ *   still counts
  * @returns {Promise<{events: object[], cursor: string|null, stale: boolean,
  *   savedAt: number|null}|null>} - the merged pages, or null when a newer load started
  * @throws {Error} when the API fails or returns the same cursor twice
@@ -63,14 +93,17 @@ async function fetchEventPages(context, start) {
   };
   do {
     const response = await context.api.listEvents(
-      buildEventQuery(start.filters, { cursor: page.cursor }),
+      buildEventQuery(start.filters, {
+        cursor: page.cursor,
+        dateRange: start.dateRange,
+      }),
     );
     if (!start.isCurrent()) return null;
     page.events = dedupeEvents([...page.events, ...response.data.events]);
     page.cursor = response.data.cursor ?? null;
     page.stale ||= response.stale;
     page.savedAt = response.savedAt ?? page.savedAt;
-    if (!context.store.get().dateFilter || !page.cursor) break;
+    if (!start.dateFilter || !page.cursor) break;
     if (seenCursors.has(page.cursor)) throw new Error("Repeated event cursor");
     seenCursors.add(page.cursor);
   } while (page.cursor);
@@ -88,15 +121,10 @@ async function loadEvents(context, { append = false } = {}) {
   const { store } = context;
   const thisLoad = ++context.loadSequence.latest;
   const isCurrent = () => thisLoad === context.loadSequence.latest;
-  const { filters, cursor, events } = store.get();
+  const pageRequest = pageRequestFor(context, append, isCurrent);
   store.set({ loading: true, error: null });
   try {
-    const page = await fetchEventPages(context, {
-      filters,
-      cursor: append ? cursor : null,
-      events: append ? events : [],
-      isCurrent,
-    });
+    const page = await fetchEventPages(context, pageRequest);
     if (!page) return;
     store.set({
       events: append
@@ -198,16 +226,23 @@ async function applyNotification({ api, store }, notification) {
 /**
  * Create the events controller.
  * @param {{api: EventsContext['api'], store: EventsContext['store'],
- *   geo: EventsContext['geo'], toast: EventsContext['toast']}} dependencies - the
- *   services it reads from and writes to
+ *   geo: EventsContext['geo'], toast: EventsContext['toast'],
+ *   now?: EventsContext['now']}} dependencies - the services it reads from and writes
+ *   to, and the clock (the real one by default)
  * @returns {{loadEvents(options?: {append?: boolean}): Promise<void>,
  *   loadFacets(): Promise<void>, changeFilters(patch: object): Promise<void>,
  *   visibleEvents(): object[], findEvent(uri: string): object|null,
  *   applyNotification(notification: object): Promise<void>,
  *   removeEvent(uri: string): void}} - the controller
  */
-export function createEventsController({ api, store, geo, toast }) {
-  const context = { api, store, geo, toast, loadSequence: { latest: 0 } };
+export function createEventsController({
+  api,
+  store,
+  geo,
+  toast,
+  now = () => new Date(),
+}) {
+  const context = { api, store, geo, toast, now, loadSequence: { latest: 0 } };
   return {
     loadEvents: (options) => loadEvents(context, options),
     loadFacets: () => loadFacets(context),

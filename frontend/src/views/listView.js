@@ -4,17 +4,14 @@
  * @module views/listView
  */
 import { createElementTree } from "../dom.js";
-import { isEnded, isUpdated } from "../eventStatus.js";
-import { SORT_ORDERS, groupByDay, normalizeSortOrder } from "../filters.js";
+import { groupByDay } from "../events/eventDayGroups.js";
+import { osmUrl } from "../events/directions.js";
+import { formatDistance, formatTimeWindow } from "../events/eventFormat.js";
+import { SORT_ORDERS, normalizeSortOrder } from "../events/eventQuery.js";
+import { displayStatus, isEnded, isUpdated } from "../events/eventStatus.js";
 import { describeGroup } from "../lexicon/eventView.js";
 import { renderStatusBadges } from "./statusBadges.js";
 import { renderSubscribeButton } from "./subscribeButton.js";
-import {
-  displayStatus,
-  formatDistance,
-  formatTimeWindow,
-  osmUrl,
-} from "../format.js";
 
 /** Heading (and its element id) of the single section used by the "newest" order. */
 export const NEWEST_SECTION_TITLE = "Newest";
@@ -39,8 +36,8 @@ export const CARD_ID_PREFIX = "ev";
 /**
  * Group line on a card. Lexicon strongRef groups keep their record URI on the element
  * (data-group-uri) so #17 can replace the placeholder label with the group's name.
- * @param {import('../lexicon/eventView.js').DisplayGroup} group
- * @returns {HTMLElement}
+ * @param {import('../lexicon/eventView.js').DisplayGroup} group - the event's group
+ * @returns {HTMLElement} - the group line
  */
 const renderCardGroup = (group) =>
   createElementTree(
@@ -54,9 +51,9 @@ const renderCardGroup = (group) =>
 
 /**
  * Render one event card.
- * @param {object} event EventView
- * @param {CardOpts} [options]
- * @returns {HTMLElement}
+ * @param {object} event - an EventView
+ * @param {CardOpts} [options] - the current time, locale and subscription details
+ * @returns {HTMLElement} - the card
  */
 export function renderCard(event, options = {}) {
   const {
@@ -163,8 +160,8 @@ export function renderCard(event, options = {}) {
  * @param {string} sectionId id of the section heading
  * @param {string} title heading text
  * @param {object[]} events EventViews
- * @param {CardOpts} options
- * @returns {HTMLElement}
+ * @param {CardOpts} options - passed on to every card
+ * @returns {HTMLElement} - the section, with its heading and cards
  */
 function renderEventSection(sectionId, title, events, options) {
   return createElementTree(
@@ -183,8 +180,8 @@ function renderEventSection(sectionId, title, events, options) {
  * Sections for the list. "newest" keeps the AppView's order in a single section (day
  * headings would repeat out of order); every other order groups cards by day.
  * @param {object[]} events EventViews, in the order to show them
- * @param {ListState} state
- * @returns {HTMLElement[]}
+ * @param {ListState} state - the list state (its sort order and card options)
+ * @returns {HTMLElement[]} - the sections, in display order
  */
 export function renderEventSections(events, state) {
   if (normalizeSortOrder(state.sort) === SORT_ORDERS.NEWEST) {
@@ -231,14 +228,17 @@ export function hashId(value) {
 /**
  * @typedef {{events: object[], hasMore?: boolean, loading?: boolean, stale?: boolean,
  *   savedAt?: number, error?: string|null, now?: Date, sort?: string} & CardOpts} ListState
- * `sort` is a filters.SORT_ORDERS value (missing / unknown means the default order).
+ * `sort` is a events/eventQuery.js SORT_ORDERS value (missing / unknown means the default order).
  */
 
 /**
  * Create the list view.
- * @param {HTMLElement} root
+ * @param {HTMLElement} root - the element the list is drawn in (its children are replaced)
  * @param {{onLoadMore?: () => void, IntersectionObserverImpl?: typeof IntersectionObserver|null}} [options]
- * @returns {{render(state: ListState): void, destroy(): void}}
+ *   - onLoadMore asks for the next page; the IntersectionObserver class (injected for
+ *   tests; null loads more only on click)
+ * @returns {{render(state: ListState): void, destroy(): void}} - the view; render draws
+ *   a list state, destroy stops watching the "Load more" button
  */
 export function createListView(
   root,
@@ -259,6 +259,11 @@ export function createListView(
       )
     : null;
 
+  /**
+   * Draw a list state, keeping keyboard focus and watching the "Load more" button.
+   * @param {ListState} state - what to show
+   * @returns {void} - nothing; the list is updated in place
+   */
   function render(state) {
     loading = Boolean(state.loading);
     hasMore = Boolean(state.hasMore);
@@ -274,6 +279,11 @@ export function createListView(
     if (sentinel && observer) observer.observe(sentinel);
   }
 
+  /**
+   * The list's content for a state: notices, the event sections, loading and "Load more".
+   * @param {ListState} state - what to show
+   * @returns {HTMLElement[]} - the elements, in display order
+   */
   function listContent(state) {
     const nodes = [];
     if (state.stale) nodes.push(staleBanner(state.savedAt));
@@ -318,6 +328,11 @@ export function createListView(
     return nodes;
   }
 
+  /**
+   * The notice shown while the list comes from the offline cache.
+   * @param {number|null} savedAt - when the copy was saved (milliseconds), or null
+   * @returns {HTMLElement} - the notice
+   */
   function staleBanner(savedAt) {
     const when = savedAt
       ? ` from ${new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
