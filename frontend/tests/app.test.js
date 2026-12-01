@@ -686,7 +686,8 @@ describe("reportStartupFailure (#8)", () => {
 });
 
 /**
- * A fake AuthProvider (the OAuth side of auth.js) for app-level tests.
+ * A fake OAuth provider (see OAuthProvider in src/login/oauthLogin.js) for app-level
+ * tests.
  * @param {{loggedIn?: boolean, loginFailure?: unknown, returnTo?: string|null,
  *   answer?: (pathname: string) => Promise<Response>}} [options]
  * @returns {object}

@@ -9,19 +9,20 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module login/loginMethodsFactory
  */
-import { AuthProvider } from "../../auth/auth.js";
 import { AppPasswordLogin } from "./appPasswordLogin.js";
 import { LoginMethods } from "./loginMethods.js";
+import { OAuthClientAdapter } from "./oauthClientAdapter.js";
 import { OAuthLogin } from "./oauthLogin.js";
 
 /**
- * Create the real OAuth AuthProvider from the app config (?mock mode uses the mock
- * one from stubs/mockOAuth.js instead).
+ * Create the real OAuth provider from the app config (?mock mode uses the mock one
+ * from stubs/mockOAuth.js instead). The first configured handle resolver is the one
+ * the OAuth client asks.
  * @param {import('../config.js').AppConfig} appConfig - the validated frontend config
- * @returns {AuthProvider} - the OAuth client wrapper
+ * @returns {OAuthClientAdapter} - the OAuth client wrapper
  */
-export const createDefaultAuthProvider = (appConfig) =>
-  new AuthProvider({
+export const createDefaultOAuthProvider = (appConfig) =>
+  new OAuthClientAdapter({
     handleResolver: appConfig.atproto.resolverBases[0],
     plcDirectoryUrl: appConfig.atproto.plcBase,
   });
@@ -29,26 +30,33 @@ export const createDefaultAuthProvider = (appConfig) =>
 /**
  * Build the app's login methods, in login-dialog tab order (the first is the default):
  * Bluesky OAuth, then app password. Both are offered everywhere; in ?mock mode the
- * OAuth provider is the mock one (stubs/mockOAuth.js) and both use the fake PDS.
+ * OAuth provider is the mock one (stubs/mockOAuth.js) and both use the fake PDS
+ * (mockSetup.atproto.fetchImpl reaches AppPasswordLogin).
  * @param {{appConfig: import('../config.js').AppConfig,
  *   mockSetup: import('../mockMode.js').MockSetup,
- *   createAuthProvider?: ((appConfig: object) => (AuthProvider|null))|null,
+ *   createAuthProvider?: ((appConfig: object) =>
+ *     (import('./oauthLogin.js').OAuthProvider|null))|null,
  *   onSessionExpired: () => void}} options - the config, the ?mock overrides, the OAuth
  *   factory (returning null turns OAuth off; left out, the real one is used) and what
  *   to do when a session expires
  * @returns {LoginMethods} - the registry of login methods
+ * @throws {TypeError} when the config has no AT Protocol services or mockSetup is missing
  */
 export function createLoginMethods({
   appConfig,
   mockSetup,
   createAuthProvider,
   onSessionExpired,
-}) {
+} = {}) {
+  if (!appConfig?.atproto)
+    throw new TypeError("createLoginMethods needs appConfig.atproto");
+  if (!mockSetup)
+    throw new TypeError("createLoginMethods needs mockSetup (see mockMode.js)");
   const methods = [];
   const authProviderFactory =
     mockSetup.createAuthProvider ??
     createAuthProvider ??
-    createDefaultAuthProvider;
+    createDefaultOAuthProvider;
   const authProvider = authProviderFactory(appConfig);
   if (authProvider)
     methods.push(new OAuthLogin({ authProvider, onSessionExpired }));

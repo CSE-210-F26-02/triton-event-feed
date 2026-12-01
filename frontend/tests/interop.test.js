@@ -7,8 +7,8 @@
  *     account that points at one exact version of an event (a strongRef: uri + cid);
  * and the detail pane (#14) that shows both.
  *
- * Everything runs against the real account writer (src/atproto.js) talking to the
- * in-browser fake PDS (src/stubs/mockPds.js), so no network is used.
+ * Everything runs against the real app-password login (src/login/appPasswordLogin.js)
+ * talking to the in-browser fake PDS (src/stubs/mockPds.js), so no network is used.
  */
 import { describe, expect, it, vi } from "vitest";
 import { recordWriterFor } from "../src/repoRecords.js";

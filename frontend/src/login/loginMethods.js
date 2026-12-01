@@ -26,7 +26,8 @@ export class LoginMethods {
   #methods;
 
   /**
-   * @param {LoginMethod[]} methods every available method, default first
+   * Keep the list of login methods, after checking it.
+   * @param {LoginMethod[]} methods - every available method, default first
    * @throws {TypeError} when the list is empty, holds something that is not a
    *   LoginMethod, or two methods share an id
    */
@@ -44,14 +45,17 @@ export class LoginMethods {
     this.#methods = [...methods];
   }
 
-  /** @returns {LoginMethod[]} every method, in tab order (default first) */
+  /**
+   * Every method, in tab order.
+   * @returns {LoginMethod[]} - a copy of the list (default first)
+   */
   get all() {
     return [...this.#methods];
   }
 
   /**
    * The method the user is logged in with, or null while logged out.
-   * @returns {LoginMethod|null}
+   * @returns {LoginMethod|null} - the logged-in method
    */
   get active() {
     return this.#methods.find((method) => method.loggedIn) ?? null;
@@ -59,8 +63,8 @@ export class LoginMethods {
 
   /**
    * Find a method by its id.
-   * @param {string} id e.g. "oauth"
-   * @returns {LoginMethod|null}
+   * @param {string} id - e.g. "oauth"
+   * @returns {LoginMethod|null} - the method, or null when no method has that id
    */
   byId(id) {
     return this.#methods.find((method) => method.id === id) ?? null;
@@ -70,7 +74,7 @@ export class LoginMethods {
    * At startup: let every method restore its session or finish a login that left the
    * page. A method that cannot start (e.g. offline) is reported, not fatal: the others
    * still work.
-   * @returns {Promise<RestoreSummary>}
+   * @returns {Promise<RestoreSummary>} - what every method found
    */
   async restoreAll() {
     const summary = {
@@ -97,7 +101,7 @@ export class LoginMethods {
 
   /**
    * Log out of the active method, if any.
-   * @returns {Promise<void>}
+   * @returns {Promise<void>} - resolves once logged out
    */
   async logout() {
     await this.active?.logout();

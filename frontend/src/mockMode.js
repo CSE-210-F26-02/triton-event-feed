@@ -14,8 +14,11 @@ import { configOrReport } from "./startupProblems.js";
 /** The query parameter that turns mock mode on. */
 export const MOCK_QUERY_PARAMETER = "mock";
 
-/** Options that change nothing (mock mode off). */
-const REAL_SERVICES = Object.freeze({
+/**
+ * Options that change nothing (mock mode off). Exported for pages that never use mock
+ * mode, such as the login demo (auth/demo/).
+ */
+export const REAL_SERVICES = Object.freeze({
   api: {},
   atproto: {},
   createAuthProvider: null,

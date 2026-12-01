@@ -1,14 +1,14 @@
 /**
- * TEST INFRASTRUCTURE (permanent): a stand-in for the OAuth AuthProvider
- * (frontend/auth/auth.js), so the "Log in with Bluesky" tab works in `?mock` mode too,
- * next to the app-password tab.
+ * TEST INFRASTRUCTURE (permanent): a stand-in for the OAuth provider
+ * (OAuthClientAdapter, src/login/oauthClientAdapter.js), so the "Log in with Bluesky"
+ * tab works in `?mock` mode too, next to the app-password tab.
  *
  * Real OAuth sends the user to their account server's sign-in page and back. In mock
  * mode there is no such page, so startOAuthLogin remembers the request and reloads the
  * page, which stands for the trip there and back; on the way back, oAuthRestore logs
  * the account in on the fake PDS (stubs/mockPds.js) and reports where the login
- * started (returnTo), exactly like the real provider. It implements only the members
- * OAuthLogin (src/login/oauthLogin.js) uses. Any handle is approved.
+ * started (returnTo), exactly like the real provider. It implements the OAuthProvider
+ * members OAuthLogin (src/login/oauthLogin.js) uses. Any handle is approved.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module stubs/mockOAuth
  */
@@ -93,13 +93,13 @@ const sessionView = (savedSession, pdsFetch) => ({
 });
 
 /**
- * Create the mock AuthProvider.
+ * Create the mock OAuth provider.
  * @param {{pdsFetch: (url: string, init?: RequestInit) => Promise<Response>,
  *   storage?: Storage|null, pendingStorage?: Storage|null, reload?: () => void}}
  *   dependencies - the fake PDS, where the session and the in-flight login are kept
  *   (both sessionStorage), and how to "leave" the page (injected for tests)
  * @returns {object} - oAuthSession, oAuthRestore, startOAuthLogin, logout,
- *   invalidateSession: the AuthProvider members OAuthLogin uses
+ *   invalidateSession: the OAuthProvider members OAuthLogin uses
  */
 export function createMockAuthProvider({
   pdsFetch,

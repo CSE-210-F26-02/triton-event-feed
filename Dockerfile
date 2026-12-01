@@ -9,7 +9,7 @@ COPY frontend/package.json frontend/package-lock.json frontend/
 RUN cd frontend && npm ci --ignore-scripts
 COPY frontend frontend
 # The frontend bundles the shared record schemas (src/lexicon/registry.js) and the
-# OAuth client metadata template (auth/auth.js reads its scope).
+# OAuth client metadata template (src/login/oauthClientAdapter.js reads its scope).
 COPY lexicons lexicons
 COPY shared shared
 # Vite bakes the VITE_* settings into the bundle at build time. .env files never enter

@@ -16,7 +16,7 @@ import {
 } from "../src/login/loginMethod.js";
 import { LoginMethods } from "../src/login/loginMethods.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../src/repoRecords.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../src/login/loginMethod.js";
 import { memoryStorage } from "./helpers.js";
 
 const ABSTRACT_GETTERS = ["id", "form", "loggedIn", "did", "handle"];
@@ -30,7 +30,7 @@ const RECORD_OPERATIONS = [
   ["listSubscriptions", []],
 ];
 
-/** A logged-out AuthProvider stand-in, enough for OAuthLogin's contract. */
+/** A logged-out OAuth provider stand-in, enough for OAuthLogin's contract. */
 const loggedOutAuthProvider = () => ({
   oAuthSession: null,
   lastLoginFailure: null,
@@ -89,6 +89,18 @@ function transportOnlyMethod() {
 describe("LoginMethod (the interface)", () => {
   it("is abstract", () => {
     expect(() => new LoginMethod()).toThrow(TypeError);
+  });
+
+  it("refuses an onSessionExpired hook that is not a function", () => {
+    class Minimal extends LoginMethod {}
+    expect(() => new Minimal({ onSessionExpired: "toast" })).toThrow(
+      "onSessionExpired must be a function",
+    );
+    expect(new Minimal().onSessionExpired).toBeTypeOf("function");
+  });
+
+  it("owns the not-logged-in message the record operations throw", () => {
+    expect(NOT_LOGGED_IN_MESSAGE).toBe("Not logged in");
   });
 
   it("names every member a subclass forgot to implement", async () => {

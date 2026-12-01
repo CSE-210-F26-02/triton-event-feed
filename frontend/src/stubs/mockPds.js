@@ -9,7 +9,9 @@
  *   - handle and DID resolution: turning a username (handle, e.g. you.demo.test) into a
  *     permanent account id (DID) and finding which server stores that account.
  * It answers the same XRPC requests (HTTP calls to /xrpc/<method name>) a real one does,
- * so src/atproto.js runs unchanged against it.
+ * so the login code (src/login/: account-server discovery, @atproto/lex-password-session
+ * and the ?mock OAuth stand-in) runs unchanged against it. Request headers are read
+ * whether they come as a plain object or as a Headers instance (the library's form).
  *
  * - Any handle logs in with any non-empty password ("app password"); the mock OAuth
  *   sign-in (stubs/mockOAuth.js) uses the same session call behind the scenes.
@@ -40,8 +42,8 @@ const DEFAULT_LIST_LIMIT = 50;
 
 /**
  * Deterministic fake DID for a handle, e.g. "you.demo.test" → "did:plc:mock-you-demo-test".
- * @param {string} handle
- * @returns {string}
+ * @param {string} handle - the account's username
+ * @returns {string} - the fake did:plc id for it
  */
 export const mockDidForHandle = (handle) =>
   `did:plc:mock-${String(handle)
@@ -51,9 +53,42 @@ export const mockDidForHandle = (handle) =>
 /** HTTP Authorization scheme used by the atproto client. */
 const BEARER_PREFIX = "Bearer ";
 
+/** Name of the request header carrying the login token (case-insensitive). */
+const AUTHORIZATION_HEADER = "Authorization";
+
+/**
+ * The Authorization header of a request, whether its headers are a plain object (the
+ * app's own requests) or a Headers instance (@atproto/lex-password-session's).
+ * @param {RequestInit} [requestInit] - the request
+ * @returns {string} - the header's value, "" when absent
+ */
+export function authorizationHeaderOf(requestInit) {
+  try {
+    return new Headers(requestInit?.headers).get(AUTHORIZATION_HEADER) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The bearer token a request carries.
+ * @param {RequestInit} [requestInit] - the request
+ * @returns {string|null} - the token, or null when there is no Bearer header
+ */
+function bearerTokenOf(requestInit) {
+  const header = authorizationHeaderOf(requestInit);
+  return header.startsWith(BEARER_PREFIX)
+    ? header.slice(BEARER_PREFIX.length)
+    : null;
+}
+
 /**
  * Issues and checks the mock PDS's fake tokens (prefix + DID).
- * @param {{accessTokenPrefix: string, refreshTokenPrefix: string}} prefixes from .env
+ * @param {{accessTokenPrefix: string, refreshTokenPrefix: string}} prefixes - the
+ *   token prefixes from .env (loadMockConfig)
+ * @returns {{sessionFor: (accountDid: string) => object,
+ *   isAccessFor: (requestInit: RequestInit, repoDid: string) => boolean,
+ *   didFromRefresh: (requestInit: RequestInit) => (string|null)}} - the issuer
  * @throws {TypeError} when a prefix is missing
  */
 export function createTokenIssuer(prefixes) {
@@ -62,26 +97,34 @@ export function createTokenIssuer(prefixes) {
     throw new TypeError(
       "Mock PDS needs accessTokenPrefix and refreshTokenPrefix (see loadMockConfig)",
     );
-  const bearer = (requestInit) => {
-    const header = requestInit?.headers?.Authorization;
-    return typeof header === "string" && header.startsWith(BEARER_PREFIX)
-      ? header.slice(BEARER_PREFIX.length)
-      : null;
-  };
   return {
-    /** Tokens for a new or refreshed session. */
+    /**
+     * Tokens for a new or refreshed session.
+     * @param {string} accountDid - the account
+     * @returns {{did: string, accessJwt: string, refreshJwt: string}} - its tokens
+     */
     sessionFor: (accountDid) => ({
       did: accountDid,
       accessJwt: `${accessTokenPrefix}${accountDid}`,
       refreshJwt: `${refreshTokenPrefix}${accountDid}`,
     }),
-    /** True when the request carries the access token for `did`. */
+    /**
+     * Check a request carries the access token of an account.
+     * @param {RequestInit} requestInit - the request
+     * @param {string} repoDid - the account it writes to
+     * @returns {boolean} - true when the request carries that account's access token
+     */
     isAccessFor: (requestInit, repoDid) =>
       Boolean(repoDid) &&
-      bearer(requestInit) === `${accessTokenPrefix}${repoDid}`,
-    /** DID inside a refresh token, or null when it is not one of ours. */
+      bearerTokenOf(requestInit) === `${accessTokenPrefix}${repoDid}`,
+    /**
+     * The account a refresh token belongs to.
+     * @param {RequestInit} requestInit - the refreshSession request
+     * @returns {string|null} - the DID inside the refresh token, or null when it is
+     *   not one of ours
+     */
     didFromRefresh(requestInit) {
-      const token = bearer(requestInit);
+      const token = bearerTokenOf(requestInit);
       if (!token?.startsWith(refreshTokenPrefix)) return null;
       return token.slice(refreshTokenPrefix.length) || null;
     },
@@ -90,8 +133,9 @@ export function createTokenIssuer(prefixes) {
 
 /**
  * JSON Response understood by the atproto client.
- * @param {any} body @param {number} [status]
- * @returns {Response}
+ * @param {any} body - the reply's JSON content
+ * @param {number} [status] - HTTP status (default 200)
+ * @returns {Response} - the response
  */
 const respond = (body, status = 200) =>
   new Response(JSON.stringify(body ?? {}), {
@@ -99,14 +143,22 @@ const respond = (body, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-/** Error Response shaped like a real PDS's: {error: name, message: explanation}. */
+/**
+ * Error Response shaped like a real PDS's: {error: name, message: explanation}.
+ * @param {number} status - HTTP status
+ * @param {string} error - machine-readable error name, e.g. "AuthenticationRequired"
+ * @param {string} message - human-readable explanation
+ * @returns {Response} - the error response
+ */
 const xrpcError = (status, error, message) =>
   respond({ error, message }, status);
 
 /**
  * Read / write every mock account's records, saved in localStorage as
  * {[account DID]: {[record type NSID]: {[record key]: {cid, value}}}}.
- * @param {Storage|null} storage
+ * @param {Storage|null} storage - where the records are saved
+ * @returns {{collection: Function, put: Function, remove: Function}} - the store:
+ *   read one record type of an account, save a record, delete a record
  */
 function createRepoStore(storage) {
   const read = () => {
@@ -167,8 +219,8 @@ function createHandleBook(storage) {
 
 /**
  * Parse a request body as JSON (empty object when absent or malformed).
- * @param {RequestInit} [requestInit]
- * @returns {object}
+ * @param {RequestInit} [requestInit] - the request
+ * @returns {object} - the decoded body
  */
 function bodyOf(requestInit) {
   try {
@@ -199,8 +251,7 @@ function sessionHandlers(tokens, handles) {
     // A token stand-in: the ?mock API never checks it (stubs/mockApi.js), so it only
     // has to be a non-empty string tied to the logged-in account.
     "com.atproto.server.getServiceAuth": (url, requestInit) => {
-      const bearerToken = requestInit?.headers?.Authorization ?? "";
-      const accessToken = bearerToken.replace(/^Bearer /, "");
+      const accessToken = bearerTokenOf(requestInit);
       if (!accessToken)
         return xrpcError(401, "AuthenticationRequired", "Log in first");
       return respond({
@@ -218,8 +269,9 @@ function sessionHandlers(tokens, handles) {
       const refreshedDid = tokens.didFromRefresh(requestInit);
       if (!refreshedDid)
         return xrpcError(401, "InvalidToken", "Bad refresh token");
-      // No handle in the reply: the client keeps the one it has.
-      return respond(tokens.sessionFor(refreshedDid));
+      // Like a real PDS: the handle is part of the reply (the lexicon requires it).
+      const handle = handles.handleOf(refreshedDid);
+      return respond({ ...tokens.sessionFor(refreshedDid), handle });
     },
     "com.atproto.server.deleteSession": () => respond({}),
   };
@@ -228,9 +280,9 @@ function sessionHandlers(tokens, handles) {
 /**
  * Record handlers (save new, replace, delete, list): createRecord / putRecord /
  * deleteRecord / listRecords.
- * @param {ReturnType<typeof createRepoStore>} store
- * @param {ReturnType<typeof createTokenIssuer>} tokens
- * @returns {Record<string, (url: URL, init?: RequestInit) => Response>}
+ * @param {ReturnType<typeof createRepoStore>} store - every account's records
+ * @param {ReturnType<typeof createTokenIssuer>} tokens - checks the access tokens
+ * @returns {Record<string, (url: URL, init?: RequestInit) => Response>} - by method
  */
 function repoHandlers(store, tokens) {
   const write = (requestInit, chooseRecordKey) => {
@@ -267,9 +319,9 @@ function repoHandlers(store, tokens) {
 
 /**
  * com.atproto.repo.listRecords with limit + cursor (the cursor is the next offset).
- * @param {ReturnType<typeof createRepoStore>} store
- * @param {URL} url
- * @returns {Response}
+ * @param {ReturnType<typeof createRepoStore>} store - every account's records
+ * @param {URL} url - the request URL (repo, collection, limit, cursor)
+ * @returns {Response} - one page of records, with the next cursor if there is one
  */
 function listRecords(store, url) {
   const repo = url.searchParams.get("repo");
@@ -293,8 +345,8 @@ function listRecords(store, url) {
  * Answer the lookups made before login: username (handle) → account id (DID), and
  * DID → DID document (which names the account's PDS). Real ones are served by other
  * hosts than the PDS (a handle resolver and the PLC directory).
- * @param {URL} url
- * @returns {Response|null}
+ * @param {URL} url - the request URL
+ * @returns {Response|null} - the answer, or null when the request is not a lookup
  */
 function resolveIdentity(url) {
   if (url.pathname.endsWith("/com.atproto.identity.resolveHandle"))
@@ -318,8 +370,10 @@ function resolveIdentity(url) {
 /**
  * Create a fetch replacement for new AppPasswordLogin({fetchImpl}).
  * @param {{tokens: {accessTokenPrefix: string, refreshTokenPrefix: string},
- *   storage?: Storage|null}} opts `tokens` is loadMockConfig(env).pds
- * @returns {(url: string, init?: RequestInit) => Promise<Response>}
+ *   storage?: Storage|null}} options - `tokens` is loadMockConfig(env).pds; `storage`
+ *   keeps the records (localStorage by default)
+ * @returns {(url: string|URL, init?: RequestInit) => Promise<Response>} - the fake
+ *   fetch: answers the PDS, handle resolver and PLC directory in-page
  * @throws {TypeError} when the token prefixes are missing
  */
 export function createMockPdsFetch({

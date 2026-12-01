@@ -7,7 +7,8 @@
  * on a server they choose (their "PDS"). Every write is an XRPC request, an HTTP call to
  * `<PDS>/xrpc/<method name>`, such as com.atproto.repo.createRecord. Login methods
  * differ only in how they send those requests:
- *   - AppPasswordLogin adds a Bearer token it refreshes itself;
+ *   - AppPasswordLogin sends writes through its @atproto/lex-password-session session,
+ *     which adds the Bearer token and refreshes it;
  *   - OAuthLogin lets the OAuth session sign every request (DPoP) and refresh its tokens.
  * recordWriterFor(account) wraps any logged-in account (a LoginMethod from src/login/)
  * in the same record operations, using only its `postXrpc` / `getXrpc` transport, so
@@ -20,6 +21,7 @@ import { buildAtUri } from "./atUri.js";
 import { EVENT_NSID } from "./lexicon/eventSchema.js";
 import { LISTENER_NSID } from "./lexicon/listenerSchema.js";
 import { buildListenerRecord } from "./records.js";
+import { NOT_LOGGED_IN_MESSAGE } from "./login/loginMethod.js";
 
 /** Records requested per com.atproto.repo.listRecords page (the XRPC maximum). */
 export const LIST_RECORDS_PAGE_LIMIT = 100;
@@ -29,9 +31,6 @@ export const LIST_RECORDS_PAGE_LIMIT = 100;
  * returning cursors cannot keep the client looping forever.
  */
 export const LIST_RECORDS_MAX_PAGES = 50;
-
-/** Thrown by a writer's record operations while nobody is logged in. */
-export const NOT_LOGGED_IN_MESSAGE = "Not logged in";
 
 /** XRPC method names (NSIDs) of the record operations. */
 const XRPC_METHODS = Object.freeze({
@@ -61,14 +60,15 @@ const XRPC_METHODS = Object.freeze({
 
 /**
  * Build the record operations for one writer.
- * @param {XrpcTransport} transport how this writer reaches the user's PDS
+ * @param {XrpcTransport} transport - how this writer reaches the user's PDS
  * @returns {{createEvent(record: object): Promise<{uri: string, cid: string}>,
  *   updateEvent(recordKey: string, record: object): Promise<{uri: string, cid: string}>,
  *   deleteEvent(recordKey: string): Promise<{uri: string}>,
  *   createListener(eventUri: string, hashtag: string): Promise<{uri: string, cid: string}>,
  *   createSubscription(record: object): Promise<{uri: string, cid: string}>,
  *   deleteSubscription(recordKey: string): Promise<{uri: string}>,
- *   listSubscriptions(): Promise<ListedRecord[]>}}
+ *   listSubscriptions(): Promise<ListedRecord[]>}} - the record operations, each sent
+ *   through the transport
  * @throws {TypeError} when a transport function is missing
  */
 export function createRecordOperations(transport) {
@@ -77,7 +77,7 @@ export function createRecordOperations(transport) {
 
   /**
    * The logged-in account's DID, or an error while nobody is logged in.
-   * @returns {string}
+   * @returns {string} - the logged-in account's DID
    * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
    */
   function requireAccountDid() {
@@ -126,8 +126,8 @@ export function createRecordOperations(transport) {
 
   /**
    * Every record of one type in the logged-in user's account, following page cursors.
-   * @param {string} collection record type (NSID)
-   * @returns {Promise<ListedRecord[]>}
+   * @param {string} collection - record type (NSID)
+   * @returns {Promise<ListedRecord[]>} - every record found, in the order listed
    */
   async function listAllRecords(collection) {
     const repo = requireAccountDid();
@@ -205,7 +205,7 @@ export function createRecordOperations(transport) {
       deleteRecord(SUBSCRIPTION_NSID, recordKey),
     /**
      * Every subscription record in the logged-in user's account, unvalidated.
-     * @returns {Promise<ListedRecord[]>}
+     * @returns {Promise<ListedRecord[]>} - the subscription records
      */
     listSubscriptions: () => listAllRecords(SUBSCRIPTION_NSID),
   };
@@ -213,8 +213,8 @@ export function createRecordOperations(transport) {
 
 /**
  * Check that a transport has every function the record operations call.
- * @param {unknown} transport
- * @returns {void}
+ * @param {unknown} transport - the transport to check
+ * @returns {void} - nothing; throws when a function is missing
  * @throws {TypeError} naming the first missing function
  */
 function assertTransport(transport) {

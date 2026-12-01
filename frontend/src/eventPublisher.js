@@ -17,7 +17,7 @@ import {
   NotEventAuthorError,
   assertEventAuthor,
 } from "./eventOwnership.js";
-import { NOT_LOGGED_IN_MESSAGE } from "./repoRecords.js";
+import { NOT_LOGGED_IN_MESSAGE } from "./login/loginMethod.js";
 
 /**
  * XRPC error names (XrpcError.error) meaning the user's login session is no longer

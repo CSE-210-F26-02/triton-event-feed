@@ -28,11 +28,11 @@ Every login method implements one interface, `LoginMethod` (`frontend/src/login/
 | Class | What it does |
 |---|---|
 | `LoginMethod` | Abstract base: the contract (`id`, `form`, `loggedIn`/`did`/`handle`, `login`, `logout`, `restore`, and the `postXrpc`/`getXrpc` transport) (login methods know nothing about the app's records: `recordWriterFor(method)` in `frontend/src/repoRecords.js` adds the record operations, such as create an event or subscribe, on top of any method's transport) |
-| `OAuthLogin` | "Log in with Bluesky"; runs the OAuth protocol through `AuthProvider` (`frontend/auth/auth.js`) |
-| `AppPasswordLogin` | Handle + app password |
+| `OAuthLogin` | "Log in with Bluesky"; runs the OAuth protocol through `OAuthClientAdapter` (`frontend/src/login/oauthClientAdapter.js`), a thin wrapper of `@atproto/oauth-client-browser` |
+| `AppPasswordLogin` | Handle + app password (`frontend/src/login/appPasswordLogin.js`): finds the account's PDS (`accountServerDiscovery.js`), then runs the session with `@atproto/lex-password-session` |
 | `LoginMethods` | The list of available methods (`frontend/src/login/loginMethods.js`): which one is in use, restoring sessions at startup |
 
-Both methods are offered everywhere: on the live site, in `?mock` preview mode (where "Log in with Bluesky" uses an in-browser stand-in, `frontend/src/stubs/mockOAuth.js`, and both methods log in to the same fake account server), and on the `frontend/auth/demo/` page. The rest of the app only talks to the interface, and the login dialog builds one tab per method from its `form` description. **To add a login method:** write a class that `extends LoginMethod`, add it to `createLoginMethods()` in `frontend/src/login/loginMethodsFactory.js`, and add it to `IMPLEMENTATIONS` in `frontend/tests/loginMethod.test.js` so the shared contract tests check it.
+Both methods are offered everywhere: on the live site, in `?mock` preview mode (where "Log in with Bluesky" uses an in-browser stand-in, `frontend/src/stubs/mockOAuth.js`, and both methods log in to the same fake account server), and on the `frontend/auth/demo/login.html` page (a bare page that drives the same `LoginMethods`; open it on the Vite dev server at `http://127.0.0.1:<port>`). The rest of the app only talks to the interface, and the login dialog builds one tab per method from its `form` description. **To add a login method:** write a class that `extends LoginMethod`, add it to `createLoginMethods()` in `frontend/src/login/loginMethodsFactory.js`, and add it to `IMPLEMENTATIONS` in `frontend/tests/loginMethod.test.js` so the shared contract tests check it.
 
 The app asks only for the scopes it needs: `atproto` plus writing its own three record types (`app.communitymap.event`, `.listener`, `.subscription`). They are defined once, in `shared/oauth-client-metadata.json`, which both the frontend and the backend read.
 
@@ -43,7 +43,7 @@ The app asks only for the scopes it needs: `atproto` plus writing its own three 
 2. The backend then publishes the client metadata at `https://events.example.edu/oauth-client-metadata.json`, built from the template above. That URL is the app's OAuth client id, and its redirect URI is the site root (`https://events.example.edu/`). Check it loads before testing a login.
 3. Nothing else needs registering: a PDS downloads the metadata document the first time someone logs in.
 
-Expired sessions: the OAuth library refreshes access tokens on its own. When a session cannot be refreshed any more (revoked or too old), the app logs out and says "Your Bluesky session expired. Please log in again." Denying consent on the sign-in page returns to the site with "Login cancelled."
+Expired sessions: the OAuth library and `@atproto/lex-password-session` refresh access tokens on their own. When a session cannot be refreshed any more (revoked or too old), the app logs out and says "Your Bluesky session expired. Please log in again." Denying consent on the sign-in page returns to the site with "Login cancelled."
 
 **Where login data is kept.** No login token is ever written to `localStorage`, which lasts forever and which any script on the page can read.
 
@@ -97,7 +97,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 |---|---|
 | Curated feed: list view first, filters by tag, group and text, "near me" | `frontend/src/views/listView.js`, `filterBar.js`, `GET /api/events` |
 | Map of events/POIs (secondary tab, loaded on demand) | `frontend/src/views/mapView.js` (Leaflet + OSM; tile URL is configurable) |
-| Hosts post events with a time window and location | `frontend/src/atproto.js` writes `app.communitymap.event` to the user's PDS |
+| Hosts post events with a time window and location | `recordWriterFor` (`frontend/src/repoRecords.js`) writes `app.communitymap.event` to the user's PDS through their login method |
 | Events expire gracefully | Badges show "Ending soon", subscribers get an "ended" notice, then `backend/jobs/expiry.py` removes the event |
 | Subscribe to an event and get notified when it changes | A subscription is an `app.communitymap.subscription` record in the subscriber's own account (`frontend/src/subscriptions.js`); the backend learns it from Jetstream (`backend/ingest/processor.py`) and notifies that account by its DID (`backend/notify/`, `/api/notifications?subscriberId=<DID>`, SSE stream, plus catch-up on reconnect) |
 | Only you can read your notifications | Every notification request carries an AT Protocol service auth token from the user's own PDS (`frontend/src/serviceAuth.js`); the backend checks its signature against the account's DID document (`backend/identity/`). The live stream opens with a one-time ticket, because `EventSource` cannot send headers |

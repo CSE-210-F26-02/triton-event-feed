@@ -1,7 +1,7 @@
 /**
  * OAuthLogin (src/login/oauthLogin.js): the LoginMethod for "Log in with Bluesky". Its
  * record operations are sent through the OAuth session's fetchHandler (which signs
- * requests and refreshes tokens). The AuthProvider and its session are fakes.
+ * requests and refreshes tokens). The OAuth provider and its session are fakes.
  */
 import { describe, expect, it, vi } from "vitest";
 import { saveErrorMessage } from "../src/eventPublisher.js";
@@ -19,7 +19,7 @@ const ACCOUNT_DID = "did:plc:alice";
 const ACCOUNT_HANDLE = "alice.test";
 
 /**
- * A fake AuthProvider whose OAuth session answers through `answer(pathname, init)`.
+ * A fake OAuth provider whose session answers through `answer(pathname, init)`.
  * @param {{loggedIn?: boolean, answer?: (pathname: string, init: RequestInit) =>
  *   Promise<Response>, loginFailure?: unknown, returnTo?: string|null}} [options]
  * @returns {object} the fake provider; `session.fetchHandler` is a spy
@@ -60,8 +60,16 @@ function fakeAuthProvider({
 }
 
 describe("OAuthLogin", () => {
-  it("needs an AuthProvider", () => {
+  it("needs an OAuth provider", () => {
     expect(() => new OAuthLogin({})).toThrow(TypeError);
+  });
+
+  it("needs every OAuthProvider member", () => {
+    const { startOAuthLogin: _missing, ...incomplete } = fakeAuthProvider();
+    expect(() => new OAuthLogin({ authProvider: incomplete })).toThrow(
+      "OAuthLogin needs authProvider.startOAuthLogin()",
+    );
+    expect(() => new OAuthLogin()).toThrow(TypeError);
   });
 
   it("restore() finishes the login and looks up the account's handle", async () => {

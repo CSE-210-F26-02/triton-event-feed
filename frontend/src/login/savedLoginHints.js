@@ -43,8 +43,9 @@ export const SAVED_LOGIN_TRACES = Object.freeze([
 ]);
 
 /**
- * localStorage keys where earlier versions kept login tokens: the auth.js app-password
- * session ("session") and the ?mock OAuth session. Both now live in sessionStorage.
+ * localStorage keys where earlier versions kept login tokens: the app-password session
+ * of the old auth/auth.js ("session") and the ?mock OAuth session. Both are gone from
+ * localStorage now (sessions live in sessionStorage).
  */
 export const LEGACY_LOCAL_STORAGE_TOKEN_KEYS = Object.freeze([
   "session",

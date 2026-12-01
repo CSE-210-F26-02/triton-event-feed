@@ -73,10 +73,17 @@
 export const SESSION_EXPIRED_ERROR = "ExpiredToken";
 
 /**
+ * Message of the error every login method's transport (postXrpc / getXrpc) throws while
+ * nobody is logged in. Owned by the login code; recordWriterFor in repoRecords.js and
+ * the save-error messages in eventPublisher.js read it from here.
+ */
+export const NOT_LOGGED_IN_MESSAGE = "Not logged in";
+
+/**
  * The error a login method throws once its session has ended by itself, the same for
  * every method so the forms report it the same way.
- * @param {string} message e.g. "Your Bluesky session has expired"
- * @returns {Error & {error: string}}
+ * @param {string} message - what to tell the user, e.g. "Your Bluesky session has expired"
+ * @returns {Error & {error: string}} - an Error whose `error` is SESSION_EXPIRED_ERROR
  */
 export const sessionExpiredError = (message) =>
   Object.assign(new Error(message), { error: SESSION_EXPIRED_ERROR });
@@ -90,19 +97,26 @@ export const NOTHING_TO_RESTORE = Object.freeze({
 
 /**
  * The error an abstract member throws when a subclass forgot to implement it.
- * @param {object} instance the login method
- * @param {string} memberName e.g. "login"
- * @returns {Error}
+ * @param {object} instance - the login method
+ * @param {string} memberName - the missing member, e.g. "login"
+ * @returns {Error} - an Error naming the subclass and the missing member
  */
 const notImplemented = (instance, memberName) =>
   new Error(`${instance.constructor.name} must implement ${memberName}`);
 
 /** Abstract base class of every login method (see the module comment). */
 export class LoginMethod {
-  /** @param {LoginMethodHooks} [hooks] */
+  /**
+   * Keep the hooks every login method shares.
+   * @param {LoginMethodHooks} [hooks] - what to call when the session ends by itself
+   * @throws {TypeError} when called on LoginMethod itself (it is abstract), or when
+   *   onSessionExpired is not a function
+   */
   constructor({ onSessionExpired = () => {} } = {}) {
     if (new.target === LoginMethod)
       throw new TypeError("LoginMethod is abstract: use a subclass");
+    if (typeof onSessionExpired !== "function")
+      throw new TypeError("onSessionExpired must be a function");
     this.onSessionExpired = onSessionExpired;
   }
 
@@ -110,7 +124,7 @@ export class LoginMethod {
 
   /**
    * Stable id, e.g. "oauth"; also used in element ids of the login dialog.
-   * @returns {string}
+   * @returns {string} - the method's id
    */
   get id() {
     throw notImplemented(this, "id");
@@ -118,7 +132,7 @@ export class LoginMethod {
 
   /**
    * What this method's login form asks for and says.
-   * @returns {LoginForm}
+   * @returns {LoginForm} - the form description
    */
   get form() {
     throw notImplemented(this, "form");
@@ -126,17 +140,26 @@ export class LoginMethod {
 
   // ---- session state (abstract) -----------------------------------------------------
 
-  /** @returns {boolean} whether this method has an active session */
+  /**
+   * Whether this method has an active session.
+   * @returns {boolean} - true while logged in
+   */
   get loggedIn() {
     throw notImplemented(this, "loggedIn");
   }
 
-  /** @returns {string|null} the logged-in account's permanent id (DID) */
+  /**
+   * The logged-in account's permanent id (DID).
+   * @returns {string|null} - the DID, or null while logged out
+   */
   get did() {
     throw notImplemented(this, "did");
   }
 
-  /** @returns {string|null} the logged-in account's username (handle) */
+  /**
+   * The logged-in account's username (handle).
+   * @returns {string|null} - the handle, or null while logged out or unknown
+   */
   get handle() {
     throw notImplemented(this, "handle");
   }
@@ -146,7 +169,7 @@ export class LoginMethod {
   /**
    * At startup: pick up a saved session, or finish a login that left the page. The
    * default reports the current state; methods with redirects override it.
-   * @returns {Promise<RestoreResult>}
+   * @returns {Promise<RestoreResult>} - what was found
    */
   async restore() {
     return { ...NOTHING_TO_RESTORE, loggedIn: this.loggedIn };
@@ -154,10 +177,10 @@ export class LoginMethod {
 
   /**
    * Log in with what the user typed into this method's form (abstract).
-   * @param {Credentials} _credentials values keyed by LoginField.name
-   * @param {{returnTo?: string}} [_options] the route to come back to, for methods that
-   *   leave the page
-   * @returns {Promise<{did: string|null, handle: string|null}>} the account; nulls for
+   * @param {Credentials} _credentials - values keyed by LoginField.name
+   * @param {{returnTo?: string}} [_options] - the route to come back to, for methods
+   *   that leave the page
+   * @returns {Promise<{did: string|null, handle: string|null}>} - the account; nulls for
    *   methods whose form `leavesPage` (the browser navigates away, and the account is
    *   known after restore() on the way back)
    * @throws {Error} with a readable message when the login is refused
@@ -168,7 +191,7 @@ export class LoginMethod {
 
   /**
    * End the session here and, best effort, on the server (abstract).
-   * @returns {Promise<void>}
+   * @returns {Promise<void>} - resolves once the session is forgotten here
    */
   async logout() {
     throw notImplemented(this, "logout");
@@ -178,9 +201,10 @@ export class LoginMethod {
 
   /**
    * Send a logged-in write to the user's PDS (abstract).
-   * @param {string} _xrpcMethod e.g. "com.atproto.repo.createRecord"
-   * @param {object} _body the JSON body
-   * @returns {Promise<object>} the decoded JSON reply
+   * @param {string} _xrpcMethod - e.g. "com.atproto.repo.createRecord"
+   * @param {object} _body - the JSON body
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
    */
   async postXrpc(_xrpcMethod, _body) {
     throw notImplemented(this, "postXrpc");
@@ -188,9 +212,10 @@ export class LoginMethod {
 
   /**
    * Send a read to the user's PDS (abstract).
-   * @param {string} _xrpcMethod e.g. "com.atproto.repo.listRecords"
-   * @param {URLSearchParams} _params the query parameters
-   * @returns {Promise<object>} the decoded JSON reply
+   * @param {string} _xrpcMethod - e.g. "com.atproto.repo.listRecords"
+   * @param {URLSearchParams} _params - the query parameters
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
    */
   async getXrpc(_xrpcMethod, _params) {
     throw notImplemented(this, "getXrpc");

@@ -10,7 +10,7 @@ import {
   NOT_EVENT_AUTHOR_MESSAGES,
   NotEventAuthorError,
 } from "../src/eventOwnership.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../src/repoRecords.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../src/login/loginMethod.js";
 
 const HOST_DID = "did:plc:host";
 const EVENT_URI = `at://${HOST_DID}/app.communitymap.event/3kabc`;

@@ -26,6 +26,7 @@ export class DeferredLoginMethods {
   #loadOnce;
 
   /**
+   * Prepare to load the login methods on first use.
    * @param {() => Promise<LoginMethods>} loadLoginMethods - imports the login code and
    *   builds the LoginMethods (called once; again only if loading or restoring failed)
    * @throws {TypeError} when loadLoginMethods is not a function
@@ -53,17 +54,28 @@ export class DeferredLoginMethods {
     return this.#loadOnce();
   }
 
-  /** @returns {boolean} - true once the login methods have loaded and restored */
+  /**
+   * Whether the login methods have loaded and restored their sessions.
+   * @returns {boolean} - true once the login methods have loaded and restored
+   */
   get isLoaded() {
     return this.#loaded !== null;
   }
 
-  /** @returns {import('./loginMethod.js').LoginMethod[]} - every method (none before loading) */
+  /**
+   * Every login method, in tab order.
+   * @returns {import('./loginMethod.js').LoginMethod[]} - every method (none before
+   *   loading)
+   */
   get all() {
     return this.#loaded?.all ?? [];
   }
 
-  /** @returns {import('./loginMethod.js').LoginMethod|null} - the logged-in method, if any */
+  /**
+   * The method the user is logged in with.
+   * @returns {import('./loginMethod.js').LoginMethod|null} - the logged-in method, if
+   *   any (none before loading)
+   */
   get active() {
     return this.#loaded?.active ?? null;
   }

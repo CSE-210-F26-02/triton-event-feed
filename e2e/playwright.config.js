@@ -5,8 +5,8 @@ const PORT = 8100;
 /**
  * The app is opened at 127.0.0.1, not localhost: Bluesky login (OAuth) only redirects a
  * local site back to the IP address, so on "localhost" the login code moves the page to
- * 127.0.0.1 once it loads (frontend/auth/auth.js). The page shows events before that
- * code loads, so on localhost a story could catch the page mid-move.
+ * 127.0.0.1 once it loads (frontend/src/login/oauthClientAdapter.js). The page shows
+ * events before that code loads, so on localhost a story could catch the page mid-move.
  */
 const APP_ORIGIN = `http://127.0.0.1:${PORT}`;
 

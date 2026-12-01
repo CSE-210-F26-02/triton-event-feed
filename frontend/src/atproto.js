@@ -1,27 +1,24 @@
 /**
- * AT Protocol HTTP helpers shared by every login method: sending XRPC requests and
- * finding an account's server.
+ * The XRPC wire format shared by every login method: the error a refused request
+ * becomes, decoding a reply, and sending an unauthenticated read.
  *
  * Background for newcomers (full glossary:
  * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md): on the AT Protocol network
  * each user's data lives in their own account, a "repo", stored on a server they choose,
  * their "PDS" (Personal Data Server, e.g. bsky.social). Every server call is "XRPC": an
- * HTTP request to https://<server>/xrpc/<method name>. Finding a user's PDS takes three
- * steps: handle → DID (ask a handle resolver), DID → DID document (the account's
- * "contact card"), DID document → PDS address.
+ * HTTP request to https://<server>/xrpc/<method name>, answered with JSON. A refused
+ * call answers an error status with a JSON body {error: <name>, message: <text>}.
  *
- * The login methods themselves live in src/login/ (LoginMethod and its subclasses).
+ * The login methods live in src/login/ (LoginMethod and its subclasses); finding an
+ * account's PDS lives in src/login/accountServerDiscovery.js.
  * @module atproto
  */
-/** "service" id suffix and type of the PDS entry in a DID document. */
-const PDS_SERVICE_ID_SUFFIX = "#atproto_pds";
-const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
 
-/** DID prefixes ("methods") and where their documents live. */
-const DID_PLC_PREFIX = "did:plc:";
-const DID_WEB_PREFIX = "did:web:";
+/** Value of the Accept header of every XRPC request: the reply is JSON. */
+const JSON_MEDIA_TYPE = "application/json";
 
-/** @typedef {import('./repoRecords.js').ListedRecord} ListedRecord */
+/** HTTP method of an XRPC query (a read). */
+const QUERY_HTTP_METHOD = "GET";
 
 /** Error from an XRPC call (an AT Protocol HTTP request) that a server refused. */
 export class XrpcError extends Error {
@@ -40,8 +37,25 @@ export class XrpcError extends Error {
 }
 
 /**
+ * Turn an error an @atproto library reported for a refused XRPC call (it carries a
+ * numeric `status`, an `error` name and a `message`) into this module's XrpcError, so
+ * a refused request reads the same whichever code sent it. Any other error (e.g. a
+ * network failure) is returned unchanged.
+ * @param {unknown} error - what the library threw
+ * @returns {unknown} - an XrpcError for a refused call, otherwise the same error
+ */
+export function asXrpcError(error) {
+  if (error instanceof XrpcError) return error;
+  const isRefusedCall =
+    typeof error?.status === "number" && typeof error?.error === "string";
+  return isRefusedCall
+    ? new XrpcError(error.status, error.error, error.message)
+    : error;
+}
+
+/**
  * Decode an XRPC response, turning an error status into an XrpcError. Shared by both
- * writers, so a refused write reads the same whichever way the user logged in.
+ * login methods, so a refused request reads the same whichever way the user logged in.
  * @param {Response} response - the server's HTTP response
  * @returns {Promise<object>} - the decoded JSON body ({} when empty)
  * @throws {XrpcError} when the server answered with an error status
@@ -61,99 +75,24 @@ export async function readXrpcResponse(response) {
 }
 
 /**
- * Read the address of the user's PDS (the server that stores their account) from their
- * DID document (the account's "contact card").
- * @param {object} didDocument the decoded DID document (untrusted)
- * @returns {string|null} the PDS URL without a trailing "/", or null if there is none
- */
-export function pdsUrlFromDidDocument(didDocument) {
-  const services = Array.isArray(didDocument?.service)
-    ? didDocument.service
-    : [];
-  const pdsService = services.find(
-    (service) =>
-      typeof service?.id === "string" &&
-      service.id.endsWith(PDS_SERVICE_ID_SUFFIX) &&
-      service.type === PDS_SERVICE_TYPE,
-  );
-  return pdsService?.serviceEndpoint
-    ? String(pdsService.serviceEndpoint).replace(/\/$/, "")
-    : null;
-}
-
-/**
- * Where to download an account's DID document. A did:plc:... id is listed in the public
- * PLC directory; a did:web:<domain> id publishes its document on that domain.
- * @param {string} accountDid the account's permanent id, e.g. "did:plc:ab12cd"
- * @param {string} plcBase PLC directory URL (VITE_ATPROTO_PLC_DIRECTORY_URL)
- * @returns {string} the document's URL
- * @throws {Error} for any other kind of DID
- */
-export function didDocumentUrl(accountDid, plcBase) {
-  if (accountDid.startsWith(DID_PLC_PREFIX)) {
-    if (typeof plcBase !== "string" || !plcBase)
-      throw new TypeError("didDocumentUrl needs the PLC directory URL");
-    return `${plcBase}/${accountDid}`;
-  }
-  if (accountDid.startsWith(DID_WEB_PREFIX)) {
-    const [host, ...path] = accountDid
-      .slice(DID_WEB_PREFIX.length)
-      .split(":")
-      .map(decodeURIComponent);
-    return path.length
-      ? `https://${host}/${path.join("/")}/did.json`
-      : `https://${host}/.well-known/did.json`;
-  }
-  throw new Error(`Unsupported DID method: ${accountDid}`);
-}
-
-/**
- * Send one XRPC (AT Protocol HTTP) request.
- * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
- * @param {string} url full URL, e.g. https://bsky.social/xrpc/com.atproto.server.createSession
- * @param {{method?: string, body?: object, token?: string}} [options] `token` is sent
- *   as the "Authorization: Bearer" login token
- * @returns {Promise<object>} the decoded JSON reply
+ * Send one unauthenticated XRPC query (a GET: records and identities are public) and
+ * decode its JSON reply.
+ * @param {typeof fetch} fetchImplementation - the fetch to send with (the ?mock fake
+ *   PDS, or a fake in tests)
+ * @param {string} url - full URL, e.g.
+ *   https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test
+ * @returns {Promise<object>} - the decoded JSON reply
+ * @throws {TypeError} when fetchImplementation is not a function or url is empty
  * @throws {XrpcError} when the server answers with an error status
  */
-export async function sendXrpc(
-  fetchImpl,
-  url,
-  { method = "GET", body, token } = {},
-) {
-  const headers = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetchImpl(url, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+export async function getXrpcJson(fetchImplementation, url) {
+  if (typeof fetchImplementation !== "function")
+    throw new TypeError("getXrpcJson needs a fetch function");
+  if (typeof url !== "string" || !url)
+    throw new TypeError("getXrpcJson needs the request URL");
+  const response = await fetchImplementation(url, {
+    method: QUERY_HTTP_METHOD,
+    headers: { Accept: JSON_MEDIA_TYPE },
   });
   return readXrpcResponse(response);
-}
-
-/**
- * Turn a username (handle) into the account's permanent id (DID), trying each
- * configured handle resolver in turn.
- * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
- * @param {string[]} resolverBases handle resolver URLs
- * @param {string} handle e.g. "alice.bsky.social"
- * @returns {Promise<string>} the DID
- * @throws {Error} when no resolver knows the handle
- */
-export async function resolveHandle(fetchImpl, resolverBases, handle) {
-  let lastError;
-  for (const base of resolverBases) {
-    try {
-      const encodedHandle = encodeURIComponent(handle);
-      const { did: resolvedDid } = await sendXrpc(
-        fetchImpl,
-        `${base}/xrpc/com.atproto.identity.resolveHandle?handle=${encodedHandle}`,
-      );
-      if (resolvedDid) return resolvedDid;
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError || new Error(`Could not resolve handle ${handle}`);
 }

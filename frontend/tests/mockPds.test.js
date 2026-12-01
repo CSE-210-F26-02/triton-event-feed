@@ -5,6 +5,7 @@ import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
 import {
   MOCK_PDS_ORIGIN,
   MOCK_PDS_STORAGE_KEY,
+  authorizationHeaderOf,
   createMockPdsFetch,
   createTokenIssuer,
   mockDidForHandle,
@@ -42,9 +43,54 @@ describe("stubs/mockPds (the ?mock fake PDS, also usable by future e2e tests)", 
   });
 
   it("rejects an empty password", async () => {
-    await expect(
-      writerOver().login({ handle: "larry.test", password: "" }),
-    ).rejects.toThrow("Invalid password");
+    // AppPasswordLogin refuses an empty password before asking (see
+    // appPasswordLogin.test.js), so the fake PDS is asked directly here.
+    const pdsFetch = createMockPdsFetch({
+      tokens: TOKENS,
+      storage: memoryStorage(),
+    });
+    const response = await pdsFetch(
+      `${PDS_ORIGIN}/xrpc/com.atproto.server.createSession`,
+      {
+        method: "POST",
+        body: JSON.stringify({ identifier: "larry.test", password: "" }),
+      },
+    );
+    expect(response.status).toBe(401);
+    expect((await response.json()).message).toBe("Invalid password");
+  });
+
+  it("reads the Authorization header from a plain object or a Headers instance", () => {
+    const token = "Bearer some-token";
+    expect(authorizationHeaderOf({ headers: { Authorization: token } })).toBe(
+      token,
+    );
+    expect(
+      authorizationHeaderOf({ headers: new Headers({ authorization: token }) }),
+    ).toBe(token);
+    expect(authorizationHeaderOf(undefined)).toBe("");
+    expect(authorizationHeaderOf({ headers: "not headers" })).toBe("");
+  });
+
+  it("answers a refresh with the account's handle, as the lexicon requires", async () => {
+    const local = memoryStorage();
+    const writer = writerOver(local);
+    await writer.login({ handle: "larry.test", password: "pw" });
+    const pdsFetch = createMockPdsFetch({ tokens: TOKENS, storage: local });
+    const larryDid = mockDidForHandle("larry.test");
+    const response = await pdsFetch(
+      `${PDS_ORIGIN}/xrpc/com.atproto.server.refreshSession`,
+      {
+        method: "POST",
+        headers: new Headers({
+          Authorization: `Bearer ${TOKENS.refreshTokenPrefix}${larryDid}`,
+        }),
+      },
+    );
+    expect(await response.json()).toMatchObject({
+      did: larryDid,
+      handle: "larry.test",
+    });
   });
 
   it("creates, lists and deletes subscription records", async () => {

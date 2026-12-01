@@ -3,41 +3,69 @@
  * user creates for one app only, in Bluesky → Settings → Privacy and security → App
  * passwords, so we never see their real password).
  *
- * Implements LoginMethod (loginMethod.js). Logging in takes four steps: handle → DID
- * (handle resolver), DID → DID document, DID document → the account's PDS, then
- * createSession on that PDS, which returns a short-lived access token and a longer-lived
- * refresh token. Requests carry the access token; when it expires it is refreshed once
- * and the request retried. The session lives in sessionStorage, so it survives a reload
- * but ends when the tab closes. Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * Implements LoginMethod (loginMethod.js). Logging in first finds the account's PDS
+ * (accountServerDiscovery.js: handle → DID → DID document → PDS), then opens a session
+ * there with @atproto/lex-password-session (createSession), which returns a short-lived
+ * access token and a longer-lived refresh token. Writes go through that session: it
+ * adds the access token, and when the PDS says it expired, refreshes it once and
+ * retries. When the refresh token is refused too, the session is over: this method
+ * forgets it, tells onSessionExpired and throws the shared session-expired error.
+ *
+ * The session lives only in sessionStorage (under APP_PASSWORD_SESSION_KEY, in the same
+ * {did, handle, accessJwt, refreshJwt, pds} shape as before), so it survives a reload
+ * but ends when the tab closes; the library itself stores nothing. Reads stay
+ * unauthenticated, as before: records are public.
+ * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module login/appPasswordLogin
  */
-import {
-  XrpcError,
-  didDocumentUrl,
-  pdsUrlFromDidDocument,
-  resolveHandle,
-  sendXrpc,
-} from "../atproto.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../repoRecords.js";
+// @atproto/lex-password-session is Bluesky's official app-password session client (the
+// same monorepo as the OAuth client): it runs createSession, token refresh with retry
+// and deleteSession, which this file used to re-implement by hand.
+import { PasswordSession } from "@atproto/lex-password-session";
+import { asXrpcError, getXrpcJson, readXrpcResponse } from "../atproto.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
-import { LoginMethod, sessionExpiredError } from "./loginMethod.js";
+import {
+  findAccountPds,
+  normalizeLoginIdentifier,
+} from "./accountServerDiscovery.js";
+import {
+  LoginMethod,
+  NOT_LOGGED_IN_MESSAGE,
+  sessionExpiredError,
+} from "./loginMethod.js";
 import { APP_PASSWORD_SESSION_KEY } from "./savedLoginHints.js";
 
-/**
- * sessionStorage key of the app-password session. Defined in savedLoginHints.js, which
- * looks for it at startup to decide whether the login code is needed.
- */
-const SESSION_KEY = APP_PASSWORD_SESSION_KEY;
-
-/** XRPC error name a PDS sends when the short-lived access token has expired. */
-const EXPIRED_TOKEN_ERROR = "ExpiredToken";
-
-/** HTTP statuses a PDS uses for an expired or rejected token. */
-const TOKEN_REJECTED_STATUSES = new Set([400, 401]);
+/** Stable id of this login method (also used in the login dialog's element ids). */
+const APP_PASSWORD_METHOD_ID = "app-password";
 
 /** Message of the error thrown once the refresh token is rejected too. */
 export const PASSWORD_SESSION_EXPIRED_MESSAGE =
   "Your login session has expired";
+
+/** Thrown by login() when the handle or the app password is empty. */
+export const APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE =
+  "Enter your Bluesky handle and app password";
+
+/** Every XRPC method is served under this path of the PDS. */
+const XRPC_PATH_PREFIX = "/xrpc/";
+
+/** HTTP method of an XRPC procedure (a write). */
+const PROCEDURE_HTTP_METHOD = "POST";
+
+/** Headers of a write: a JSON body, and a JSON reply expected. */
+const JSON_WRITE_HEADERS = Object.freeze({
+  Accept: "application/json",
+  "Content-Type": "application/json",
+});
+
+/** Fields of the saved session; each must be a non-empty string. */
+const SAVED_SESSION_FIELDS = Object.freeze([
+  "did",
+  "handle",
+  "accessJwt",
+  "refreshJwt",
+  "pds",
+]);
 
 /** The login form: handle + app password. */
 const APP_PASSWORD_FORM = Object.freeze({
@@ -64,11 +92,21 @@ const APP_PASSWORD_FORM = Object.freeze({
 });
 
 /**
+ * The session as saved in sessionStorage.
+ * @typedef {object} SavedPasswordSession
+ * @property {string} did - the account's permanent id
+ * @property {string} handle - the account's username
+ * @property {string} accessJwt - the short-lived access token
+ * @property {string} refreshJwt - the longer-lived refresh token
+ * @property {string} pds - the URL of the account's PDS
+ */
+
+/**
  * Check the AT Protocol service URLs (from the app config) are present.
- * @param {unknown} resolverBases handle resolvers: servers that turn a username into
+ * @param {unknown} resolverBases - handle resolvers: servers that turn a username into
  *   an account id (DID)
- * @param {unknown} plcBase the PLC directory, which lists did:plc account ids
- * @returns {void}
+ * @param {unknown} plcBase - the PLC directory, which lists did:plc account ids
+ * @returns {void} - nothing; throws when either is missing
  * @throws {TypeError} when either is missing
  */
 function assertServiceUrls(resolverBases, plcBase) {
@@ -83,86 +121,91 @@ function assertServiceUrls(resolverBases, plcBase) {
 }
 
 /**
- * Log in with an app password: handle → DID → DID document → PDS → createSession.
- * @param {{fetchImpl: typeof fetch, resolverBases: string[], plcBase: string}} services
- * @param {string} identifier username (e.g. alice.bsky.social) or account id (DID)
- * @param {string} appPassword a password the user created for this app only
- * @returns {Promise<{did: string, handle: string, accessJwt: string, refreshJwt: string,
- *   pds: string}>} the new session
- * @throws {Error|XrpcError} when the account cannot be found or the login is refused
+ * Convert the library's session data into the saved shape (its `service` is our `pds`).
+ * @param {{did: string, handle: string, accessJwt: string, refreshJwt: string,
+ *   service: string}} sessionData - PasswordSession.session
+ * @returns {SavedPasswordSession} - only the fields the app needs (no e-mail etc.)
  */
-async function createPasswordSession(services, identifier, appPassword) {
-  const { fetchImpl, resolverBases, plcBase } = services;
-  const loginName = String(identifier ?? "")
-    .trim()
-    .replace(/^@/, "");
-  const accountDid = loginName.startsWith("did:")
-    ? loginName
-    : await resolveHandle(fetchImpl, resolverBases, loginName);
-  const didDocument = await sendXrpc(
-    fetchImpl,
-    didDocumentUrl(accountDid, plcBase),
-  );
-  const pdsUrl = pdsUrlFromDidDocument(didDocument);
-  if (!pdsUrl) throw new Error("No PDS found in DID document");
-  const created = await sendXrpc(
-    fetchImpl,
-    `${pdsUrl}/xrpc/com.atproto.server.createSession`,
-    { method: "POST", body: { identifier: loginName, password: appPassword } },
-  );
-  const { did, handle, accessJwt, refreshJwt } = created;
-  return { did, handle, accessJwt, refreshJwt, pds: pdsUrl };
+function toSavedSession(sessionData) {
+  const { did, handle, accessJwt, refreshJwt, service } = sessionData;
+  return { did, handle, accessJwt, refreshJwt, pds: service };
 }
 
 /**
- * Check whether an XRPC error means the short-lived access token has expired.
- * @param {unknown} error
- * @returns {boolean}
+ * Convert a saved session into the session data the library resumes from.
+ * @param {SavedPasswordSession} savedSession - read from sessionStorage
+ * @returns {{did: string, handle: string, accessJwt: string, refreshJwt: string,
+ *   service: string}} - the library's SessionData
  */
-const isExpiredToken = (error) =>
-  error instanceof XrpcError &&
-  TOKEN_REJECTED_STATUSES.has(error.status) &&
-  error.error === EXPIRED_TOKEN_ERROR;
+function toLibrarySessionData(savedSession) {
+  const { did, handle, accessJwt, refreshJwt, pds } = savedSession;
+  return { did, handle, accessJwt, refreshJwt, service: pds };
+}
 
 /**
- * Check whether the PDS refused a refresh token (the session is over).
- * @param {unknown} error
- * @returns {boolean}
+ * Check that a value read from storage is a complete saved session.
+ * @param {unknown} candidate - the parsed value (untrusted)
+ * @returns {boolean} - true when every SAVED_SESSION_FIELDS entry is a non-empty string
  */
-const isRefreshRejected = (error) =>
-  error instanceof XrpcError && TOKEN_REJECTED_STATUSES.has(error.status);
+function isCompleteSavedSession(candidate) {
+  return SAVED_SESSION_FIELDS.every(
+    (field) =>
+      typeof candidate?.[field] === "string" && candidate[field] !== "",
+  );
+}
 
 /**
  * Read the saved app-password session.
- * @param {Storage|null} storage
- * @returns {object|null} the session, or null when none (or an unreadable one) is saved
+ * @param {Storage|null} storage - the tab's sessionStorage
+ * @returns {SavedPasswordSession|null} - the session, or null when none (or an
+ *   unreadable or incomplete one) is saved
  */
 function loadSavedSession(storage) {
   try {
-    return JSON.parse(storageGet(storage, SESSION_KEY) || "null");
+    const savedSession = JSON.parse(
+      storageGet(storage, APP_PASSWORD_SESSION_KEY) || "null",
+    );
+    return isCompleteSavedSession(savedSession) ? savedSession : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Check what the user typed into the form, and clean up the login name.
+ * @param {import('./loginMethod.js').Credentials} credentials - {handle, password}
+ * @returns {{loginName: string, password: string}} - the cleaned handle (or DID) and
+ *   the app password
+ * @throws {TypeError} APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE when either is empty
+ */
+function readCredentials(credentials) {
+  const loginName = normalizeLoginIdentifier(credentials?.handle);
+  const password = credentials?.password;
+  if (!loginName || typeof password !== "string" || !password)
+    throw new TypeError(APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE);
+  return { loginName, password };
+}
+
 /** The app-password login method (see the module comment). */
 export class AppPasswordLogin extends LoginMethod {
-  /** @type {{fetchImpl: typeof fetch, resolverBases: string[], plcBase: string}} */
+  /** @type {import('./accountServerDiscovery.js').DiscoveryServices} */
   #services;
 
   /** @type {Storage|null} */
   #storage;
 
-  /** @type {{did: string, handle: string, accessJwt: string, refreshJwt: string, pds: string}|null} */
-  #session;
+  /** The open session (from @atproto/lex-password-session); null while logged out. */
+  #passwordSession = null;
 
   /**
+   * Create the method, resuming a session saved in this tab (no network request).
    * @param {{resolverBases: string[], plcBase: string, fetchImpl?: typeof fetch,
-   *   storage?: Storage|null} & import('./loginMethod.js').LoginMethodHooks} options
+   *   storage?: Storage|null} & import('./loginMethod.js').LoginMethodHooks} options -
    *   `resolverBases` / `plcBase` come from the app config
    *   (VITE_ATPROTO_HANDLE_RESOLVER_URLS / VITE_ATPROTO_PLC_DIRECTORY_URL);
-   *   `fetchImpl` and `storage` are injected for tests
-   * @throws {TypeError} when a service URL is missing
+   *   `fetchImpl` is the ?mock fake PDS (mockMode.js) or a test fake; `storage` is
+   *   injected for tests
+   * @throws {TypeError} when a service URL is missing or fetchImpl is not a function
    */
   constructor({
     resolverBases,
@@ -170,136 +213,222 @@ export class AppPasswordLogin extends LoginMethod {
     fetchImpl = (...fetchArguments) => fetch(...fetchArguments),
     storage = getStorage("sessionStorage"),
     onSessionExpired,
-  }) {
+  } = {}) {
     super({ onSessionExpired });
     assertServiceUrls(resolverBases, plcBase);
+    if (typeof fetchImpl !== "function")
+      throw new TypeError("AppPasswordLogin needs fetchImpl to be a function");
     this.#services = { fetchImpl, resolverBases, plcBase };
     this.#storage = storage;
-    this.#session = loadSavedSession(storage);
+    this.#passwordSession = this.#resumeSavedSession();
   }
 
-  /** @returns {string} */
+  /**
+   * Stable id of this method.
+   * @returns {string} - "app-password"
+   */
   get id() {
-    return "app-password";
+    return APP_PASSWORD_METHOD_ID;
   }
 
-  /** @returns {import('./loginMethod.js').LoginForm} */
+  /**
+   * The handle + app password form.
+   * @returns {import('./loginMethod.js').LoginForm} - the form description
+   */
   get form() {
     return APP_PASSWORD_FORM;
   }
 
-  /** @returns {boolean} */
+  /**
+   * Whether a session is open.
+   * @returns {boolean} - true while logged in
+   */
   get loggedIn() {
-    return Boolean(this.#session);
+    return this.#activeSessionData() !== null;
   }
 
-  /** @returns {string|null} */
+  /**
+   * The logged-in account's permanent id.
+   * @returns {string|null} - the DID, or null while logged out
+   */
   get did() {
-    return this.#session?.did ?? null;
+    return this.#activeSessionData()?.did ?? null;
   }
 
-  /** @returns {string|null} */
+  /**
+   * The logged-in account's username.
+   * @returns {string|null} - the handle, or null while logged out
+   */
   get handle() {
-    return this.#session?.handle ?? null;
+    return this.#activeSessionData()?.handle ?? null;
   }
 
   /**
    * Log in with a handle (or DID) and an app password.
-   * @param {import('./loginMethod.js').Credentials} credentials {handle, password}
-   * @returns {Promise<{did: string, handle: string}>}
-   * @throws {Error|XrpcError} when the account cannot be found or the login is refused
+   * @param {import('./loginMethod.js').Credentials} credentials - {handle, password}
+   * @returns {Promise<{did: string, handle: string}>} - the logged-in account
+   * @throws {TypeError} when the handle or password is empty
+   * @throws {Error|import('../atproto.js').XrpcError} when the account cannot be found
+   *   or the login is refused
    */
-  async login({ handle, password }) {
-    this.#save(await createPasswordSession(this.#services, handle, password));
-    return { did: this.#session.did, handle: this.#session.handle };
-  }
-
-  /** Forget the session here, then ask the PDS to end it (best effort). */
-  async logout() {
-    const endedSession = this.#session;
-    this.#save(null);
-    if (!endedSession) return;
-    await sendXrpc(
-      this.#services.fetchImpl,
-      `${endedSession.pds}/xrpc/com.atproto.server.deleteSession`,
-      { method: "POST", token: endedSession.refreshJwt },
-    ).catch(() => {});
+  async login(credentials) {
+    const { loginName, password } = readCredentials(credentials);
+    const pdsUrl = await findAccountPds(this.#services, loginName);
+    const passwordSession = await this.#openSession(
+      pdsUrl,
+      loginName,
+      password,
+    );
+    this.#passwordSession = passwordSession;
+    this.#saveSession(passwordSession);
+    return { did: this.did, handle: this.handle };
   }
 
   /**
-   * Send a logged-in write, refreshing the access token once if it has expired. When
-   * the refresh token is refused too, the session is over: it is forgotten,
-   * onSessionExpired is told, and a session-expired error is thrown.
-   * @param {string} xrpcMethod e.g. "com.atproto.repo.createRecord"
-   * @param {object} body the JSON body
-   * @returns {Promise<object>} the decoded JSON reply
+   * Forget the session here, then ask the PDS to end it (best effort).
+   * @returns {Promise<void>} - resolves once the PDS answered (or failed to)
+   */
+  async logout() {
+    const endedSession = this.#passwordSession;
+    this.#forgetSession();
+    if (!endedSession || endedSession.destroyed) return;
+    await endedSession.logout().catch(() => {});
+  }
+
+  /**
+   * Send a logged-in write through the session, which refreshes an expired access
+   * token once and retries. When the refresh token is refused too, the session is
+   * over: it is forgotten, onSessionExpired is told, and a session-expired error is
+   * thrown.
+   * @param {string} xrpcMethod - e.g. "com.atproto.repo.createRecord"
+   * @param {object} body - the JSON body
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out, or the session-expired error
+   * @throws {import('../atproto.js').XrpcError} when the PDS refuses the write
    */
   async postXrpc(xrpcMethod, body) {
-    if (!this.#session) throw new Error(NOT_LOGGED_IN_MESSAGE);
-    try {
-      return await this.#sendLoggedIn(xrpcMethod, body);
-    } catch (error) {
-      if (!isExpiredToken(error)) throw error;
-      await this.#refresh();
-      return this.#sendLoggedIn(xrpcMethod, body);
-    }
+    const passwordSession = this.#requireSession();
+    const response = await passwordSession.fetchHandler(
+      `${XRPC_PATH_PREFIX}${xrpcMethod}`,
+      {
+        method: PROCEDURE_HTTP_METHOD,
+        headers: { ...JSON_WRITE_HEADERS },
+        body: JSON.stringify(body),
+      },
+    );
+    if (passwordSession.destroyed) this.#endExpiredSession(passwordSession);
+    // The session may have refreshed its tokens: keep the new ones for a reload.
+    if (passwordSession === this.#passwordSession)
+      this.#saveSession(passwordSession);
+    return readXrpcResponse(response);
   }
 
   /**
-   * Send a read. Records are public, so no token is sent (and none can expire).
-   * @param {string} xrpcMethod e.g. "com.atproto.repo.listRecords"
-   * @param {URLSearchParams} params the query parameters
-   * @returns {Promise<object>} the decoded JSON reply
+   * Send a read to the account's PDS. Records are public, so no token is sent (and
+   * none can expire).
+   * @param {string} xrpcMethod - e.g. "com.atproto.repo.listRecords"
+   * @param {URLSearchParams} params - the query parameters
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
+   * @throws {import('../atproto.js').XrpcError} when the PDS refuses the read
    */
   async getXrpc(xrpcMethod, params) {
-    if (!this.#session) throw new Error(NOT_LOGGED_IN_MESSAGE);
-    return sendXrpc(
+    const { service: pdsUrl } = this.#requireSession().session;
+    return getXrpcJson(
       this.#services.fetchImpl,
-      `${this.#session.pds}/xrpc/${xrpcMethod}?${params}`,
+      `${pdsUrl}${XRPC_PATH_PREFIX}${xrpcMethod}?${params}`,
     );
   }
 
   /**
-   * Send one write with the current access token.
-   * @param {string} xrpcMethod
-   * @param {object} body
-   * @returns {Promise<object>}
+   * Open a session on the account's PDS (createSession).
+   * @param {string} pdsUrl - the account's PDS
+   * @param {string} loginName - the cleaned handle or DID
+   * @param {string} password - the app password
+   * @returns {Promise<PasswordSession>} - the open session
+   * @throws {import('../atproto.js').XrpcError|Error} when the PDS refuses the login
+   *   (as an XrpcError) or cannot be reached
    */
-  #sendLoggedIn(xrpcMethod, body) {
-    return sendXrpc(
-      this.#services.fetchImpl,
-      `${this.#session.pds}/xrpc/${xrpcMethod}`,
-      { method: "POST", body, token: this.#session.accessJwt },
-    );
-  }
-
-  /** Swap the refresh token for a new pair of tokens, or end the session. */
-  async #refresh() {
-    let refreshed;
+  async #openSession(pdsUrl, loginName, password) {
     try {
-      refreshed = await sendXrpc(
-        this.#services.fetchImpl,
-        `${this.#session.pds}/xrpc/com.atproto.server.refreshSession`,
-        { method: "POST", token: this.#session.refreshJwt },
-      );
+      return await PasswordSession.login({
+        service: pdsUrl,
+        identifier: loginName,
+        password,
+        fetch: this.#services.fetchImpl,
+      });
     } catch (error) {
-      if (!isRefreshRejected(error)) throw error;
-      this.#save(null);
-      this.onSessionExpired();
-      throw sessionExpiredError(PASSWORD_SESSION_EXPIRED_MESSAGE);
+      throw asXrpcError(error);
     }
-    const { accessJwt, refreshJwt } = refreshed;
-    const handle = refreshed.handle || this.#session.handle;
-    this.#save({ ...this.#session, accessJwt, refreshJwt, handle });
   }
 
-  /** @param {object|null} nextSession the session to remember; null logs out */
-  #save(nextSession) {
-    this.#session = nextSession;
+  /**
+   * Resume the session saved in this tab, if any. Nothing is sent: the session's own
+   * retry refreshes the tokens on the first write that needs it.
+   * @returns {PasswordSession|null} - the resumed session, or null when none is saved
+   */
+  #resumeSavedSession() {
+    const savedSession = loadSavedSession(this.#storage);
+    if (!savedSession) return null;
+    return new PasswordSession(toLibrarySessionData(savedSession), {
+      fetch: this.#services.fetchImpl,
+    });
+  }
+
+  /**
+   * The open session's data, or null while logged out (or once the library ended it).
+   * @returns {{did: string, handle: string, service: string}|null} - the session data
+   */
+  #activeSessionData() {
+    const passwordSession = this.#passwordSession;
+    if (!passwordSession || passwordSession.destroyed) return null;
+    return passwordSession.session;
+  }
+
+  /**
+   * The open session, or the not-logged-in error.
+   * @returns {PasswordSession} - the open session
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
+   */
+  #requireSession() {
+    if (!this.#activeSessionData()) throw new Error(NOT_LOGGED_IN_MESSAGE);
+    return this.#passwordSession;
+  }
+
+  /**
+   * End a session the library found could not be refreshed any more.
+   * @param {PasswordSession} passwordSession - the session a write was sent through
+   * @returns {never} - always throws
+   * @throws {Error} the session-expired error, or NOT_LOGGED_IN_MESSAGE when the user
+   *   had already logged out of that session
+   */
+  #endExpiredSession(passwordSession) {
+    if (passwordSession !== this.#passwordSession)
+      throw new Error(NOT_LOGGED_IN_MESSAGE);
+    this.#forgetSession();
+    this.onSessionExpired();
+    throw sessionExpiredError(PASSWORD_SESSION_EXPIRED_MESSAGE);
+  }
+
+  /**
+   * Save a session in sessionStorage, so it survives a reload of this tab.
+   * @param {PasswordSession} passwordSession - the session to save
+   * @returns {void} - nothing
+   */
+  #saveSession(passwordSession) {
     storageSet(
       this.#storage,
-      SESSION_KEY,
-      nextSession && JSON.stringify(nextSession),
+      APP_PASSWORD_SESSION_KEY,
+      JSON.stringify(toSavedSession(passwordSession.session)),
     );
+  }
+
+  /**
+   * Forget the session here and in sessionStorage.
+   * @returns {void} - nothing
+   */
+  #forgetSession() {
+    this.#passwordSession = null;
+    storageSet(this.#storage, APP_PASSWORD_SESSION_KEY, null);
   }
 }

@@ -35,7 +35,7 @@ from config import Settings
 router = APIRouter()
 
 # The URL path the frontend builds its production client id from
-# (OAUTH_CLIENT_METADATA_PATH in frontend/auth/auth.js).
+# (OAUTH_CLIENT_METADATA_PATH in frontend/src/login/oauthClientAdapter.js).
 CLIENT_METADATA_PATH = "/oauth-client-metadata.json"
 
 # backend/api/oauth.py -> parents[2] is the repo root (/srv in the Docker

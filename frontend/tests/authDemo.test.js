@@ -20,8 +20,8 @@ function localReferences(fileName) {
   );
 }
 
-describe("auth/demo (the AuthProvider demo page: OAuth and app password)", () => {
-  it.each(["auth_test.js", "login.html"])(
+describe("auth/demo (the login demo page: OAuth and app password)", () => {
+  it.each(["loginDemo.js", "loginDemoPage.js", "login.html"])(
     "every local file %s refers to exists",
     (fileName) => {
       const references = localReferences(fileName);
