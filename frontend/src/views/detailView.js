@@ -1,7 +1,7 @@
 /**
  * Event detail pane: replaces the big map while an event is open (#14). Shows everything
  * about one event (when, where, what, who) plus a small pin map and the action slots for
- * Subscribe (#19), host Edit/Delete (#9), Get directions (#22) and Add to calendar (#23).
+ * Subscribe (#19), host Edit/Delete (#9), Get directions (#21) and Add to calendar (#22).
  *
  * Every event is read through the app.communitymap.event lexicon, the schema of an event
  * record (lexicon/eventView.js):
@@ -9,6 +9,12 @@
  * shown best-effort with a warning instead of being trusted blindly.
  * @module views/detailView
  */
+import {
+  canAddToCalendar,
+  downloadIcsFile,
+  googleCalendarUrl,
+} from "../calendarExport.js";
+import { directionLinks } from "../directions.js";
 import { createElementTree, safeHttpUrl } from "../dom.js";
 import { isEnded, isUpdated } from "../eventStatus.js";
 import {
@@ -23,7 +29,13 @@ import {
   isPlainObject,
   toDisplayEvent,
 } from "../lexicon/eventView.js";
+import { shareUrl } from "../router.js";
 import { createLazyLoader, runInBackground } from "../util.js";
+import {
+  createActionMenu,
+  createMenuButton,
+  createMenuLink,
+} from "./actionMenu.js";
 import {
   buildDeleteConfirmation,
   wireDeleteConfirmation,
@@ -99,8 +111,18 @@ const warnInvalidRecord = (uri, issues) =>
 /**
  * @typedef {{canEdit?: boolean, subscribed?: boolean, ended?: boolean,
  *   onToggleSubscribe?: (event: object) => void, onEdit?: (event: object) => void,
- *   onDelete?: (event: object) => void}} ActionOpts
+ *   onDelete?: (event: object) => void,
+ *   onCopyCoordinates?: (coordinatesText: string) => void,
+ *   onDownloadIcs?: (event: object, pageUrl: string|null) => void,
+ *   pageUrlFor?: (eventUri: string) => string|null}} ActionOpts
+ *   `onCopyCoordinates` copies "lat, lng" (no Copy coordinates item without it);
+ *   `onDownloadIcs` saves the .ics file (default: downloadIcsFile); `pageUrlFor` gives
+ *   the link back to an event that calendar entries carry (default: router.shareUrl).
  */
+
+/** Ids of the action menus' panels (one event is shown at a time). */
+const DIRECTIONS_MENU_ID = "detail-directions-menu";
+const CALENDAR_MENU_ID = "detail-calendar-menu";
 
 /**
  * @typedef {ActionOpts & {stale?: boolean, now?: Date, locale?: string, timeZone?: string,
@@ -353,34 +375,72 @@ function renderSubscribe(event, options) {
 }
 
 /**
- * STUB(#22, #23): reserved slots for stretch actions. Replace each disabled button with the
- * real implementation when its issue lands; the layout already has room for them.
- * @returns {HTMLElement[]}
+ * "Get directions" (#21): opens the event's place in Google Maps, Apple Maps or
+ * OpenStreetMap, or copies its coordinates. Not shown when the event cannot be located.
+ * @param {import('../lexicon/eventView.js').DisplayEvent} view - the sanitized event
+ * @param {ActionOpts} options - onCopyCoordinates adds the "Copy coordinates" item
+ * @returns {HTMLElement|null} - the menu, or null
  */
-const renderStretchActions = () => [
-  createElementTree(
-    "button",
-    {
-      type: "button",
-      class: "btn",
-      disabled: true,
-      title: "Coming soon (#22)",
-      dataset: { slot: "directions" },
-    },
-    "Get directions",
-  ),
-  createElementTree(
-    "button",
-    {
-      type: "button",
-      class: "btn",
-      disabled: true,
-      title: "Coming soon (#23)",
-      dataset: { slot: "calendar" },
-    },
-    "Add to calendar",
-  ),
-];
+function renderDirectionsMenu(view, options) {
+  const links = directionLinks(view);
+  const items = [
+    links.googleMaps && createMenuLink("Google Maps", links.googleMaps),
+    links.appleMaps && createMenuLink("Apple Maps", links.appleMaps),
+    links.openStreetMap && createMenuLink("OpenStreetMap", links.openStreetMap),
+    links.coordinatesText &&
+      options.onCopyCoordinates &&
+      createMenuButton("Copy coordinates", () =>
+        options.onCopyCoordinates(links.coordinatesText),
+      ),
+  ].filter(Boolean);
+  if (!items.length) return null;
+  return createActionMenu({
+    label: "Get directions",
+    menuId: DIRECTIONS_MENU_ID,
+    items,
+    slot: "directions",
+  });
+}
+
+/**
+ * "Add to calendar" (#22): downloads an .ics file (Apple Calendar, Outlook) or opens a
+ * pre-filled Google Calendar event. Not shown for ended events (#10) or events without
+ * valid times.
+ * @param {import('../lexicon/eventView.js').DisplayEvent} view - the sanitized event
+ * @param {ActionOpts} options - ended, and the download / page-link handlers
+ * @returns {HTMLElement|null} - the menu, or null
+ */
+function renderCalendarMenu(view, options) {
+  if (!canAddToCalendar(view, Boolean(options.ended))) return null;
+  const pageUrl = view.uri ? (options.pageUrlFor ?? shareUrl)(view.uri) : null;
+  const downloadIcs =
+    options.onDownloadIcs ??
+    ((event, eventPageUrl) =>
+      downloadIcsFile(event, { pageUrl: eventPageUrl }));
+  return createActionMenu({
+    label: "Add to calendar",
+    menuId: CALENDAR_MENU_ID,
+    items: [
+      createMenuButton("Download .ics", () => downloadIcs(view, pageUrl)),
+      createMenuLink("Google Calendar", googleCalendarUrl(view, { pageUrl })),
+    ],
+    slot: "calendar",
+  });
+}
+
+/**
+ * The directions and calendar actions, read from the sanitized event.
+ * @param {object} event - the EventView
+ * @param {ActionOpts} options - the action options
+ * @returns {HTMLElement[]} - the menus that apply to this event
+ */
+const renderTripActions = (event, options) => {
+  const view = toDisplayEvent(event);
+  return [
+    renderDirectionsMenu(view, options),
+    renderCalendarMenu(view, options),
+  ].filter(Boolean);
+};
 
 /** Id of the delete confirmation's question (labels its alertdialog). */
 const DETAIL_DELETE_TITLE_ID = "detail-delete-title";
@@ -430,7 +490,7 @@ function renderHostActions(event, options) {
 export const renderActions = (event, options = {}) =>
   [
     renderSubscribe(event, options),
-    ...renderStretchActions(),
+    ...renderTripActions(event, options),
     ...renderHostActions(event, options),
   ].filter(Boolean);
 
@@ -606,7 +666,11 @@ const renderLoadError = (options) =>
  *   findEvent?: (uri: string) => object|null, canEdit?: (event: object) => boolean,
  *   isSubscribed?: (uri: string) => boolean, onToggleSubscribe?: (event: object) => void,
  *   onEdit?: (event: object) => void, onDelete?: (event: object) => void, onClose?: () => void,
- *   onCopyLink?: (uri: string) => void, mapConfig?: import('../config.js').MapConfig,
+ *   onCopyLink?: (uri: string) => void,
+ *   onCopyCoordinates?: (coordinatesText: string) => void,
+ *   onDownloadIcs?: (event: object, pageUrl: string|null) => void,
+ *   pageUrlFor?: (eventUri: string) => string|null,
+ *   mapConfig?: import('../config.js').MapConfig,
  *   pinMapFactory?: (root: HTMLElement) => ReturnType<typeof createPinMap>,
  *   now?: () => Date, onInvalidRecord?: (uri: string,
  *   issues: import('../lexicon/validateEvent.js').ValidationIssue[]) => void,
@@ -667,6 +731,9 @@ export function createDetailView(root, dependencies) {
     onToggleSubscribe: dependencies.onToggleSubscribe,
     onEdit: dependencies.onEdit,
     onDelete: dependencies.onDelete,
+    onCopyCoordinates: dependencies.onCopyCoordinates,
+    onDownloadIcs: dependencies.onDownloadIcs,
+    pageUrlFor: dependencies.pageUrlFor,
   });
 
   /** Swap the pane content, releasing the old pin map; optionally focus the title. */

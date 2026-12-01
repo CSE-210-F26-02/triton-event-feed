@@ -52,6 +52,8 @@ test.describe('Student discovers events', () => {
 
   test('opening an event shows its details', async ({ page }) => {
     await openFeed(page);
+    // Search first: events other stories add can push a seeded event off the first page.
+    await page.getByPlaceholder('Search events').fill('Engineering Career Fair');
     await card(page, 'Engineering Career Fair').getByRole('button', { name: 'Engineering Career Fair' }).click();
     const pane = detailPane(page);
     await expect(pane.getByRole('heading', { name: 'Engineering Career Fair' })).toBeVisible();

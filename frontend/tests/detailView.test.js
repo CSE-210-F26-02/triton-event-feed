@@ -154,16 +154,94 @@ describe("detailView.renderDetail", () => {
 describe("detailView.renderActions", () => {
   const labels = (buttons) => buttons.map((button) => button.textContent);
 
-  it("reserves disabled slots for directions (#22) and calendar (#23)", () => {
-    const buttons = renderActions(sampleEvent());
-    const directions = buttons.find(
-      (button) => button.dataset.slot === "directions",
+  /**
+   * The action rendered in a named slot.
+   * @param {HTMLElement[]} actions - from renderActions
+   * @param {string} slot - "directions" or "calendar"
+   * @returns {HTMLElement|undefined} - the menu holding that slot's button
+   */
+  const menuInSlot = (actions, slot) =>
+    actions.find((action) => action.querySelector(`[data-slot="${slot}"]`));
+
+  /**
+   * The items of an action menu, by visible label.
+   * @param {HTMLElement} menu - a menu from renderActions
+   * @returns {Record<string, HTMLElement>} - label -> item
+   */
+  const menuItems = (menu) =>
+    Object.fromEntries(
+      [...menu.querySelectorAll(".menu__item")].map((item) => [
+        item.textContent,
+        item,
+      ]),
     );
-    const calendar = buttons.find(
-      (button) => button.dataset.slot === "calendar",
+
+  it("offers Get directions in Google Maps, Apple Maps and OpenStreetMap (#21)", () => {
+    const onCopyCoordinates = vi.fn();
+    const menu = menuInSlot(
+      renderActions(sampleEvent(), { onCopyCoordinates }),
+      "directions",
     );
-    expect(directions.disabled).toBe(true);
-    expect(calendar.disabled).toBe(true);
+    const trigger = menu.querySelector("[data-slot=directions]");
+    expect(trigger.textContent).toBe("Get directions");
+    expect(trigger.disabled).toBe(false);
+    const items = menuItems(menu);
+    expect(Object.keys(items)).toEqual([
+      "Google Maps",
+      "Apple Maps",
+      "OpenStreetMap",
+      "Copy coordinates",
+    ]);
+    expect(items["Google Maps"].href).toContain("32.8797%2C-117.2362");
+    expect(items["Google Maps"].target).toBe("_blank");
+    expect(items["Google Maps"].rel).toBe("noopener noreferrer");
+    items["Copy coordinates"].click();
+    expect(onCopyCoordinates).toHaveBeenCalledWith("32.8797, -117.2362");
+  });
+
+  it("leaves out Copy coordinates without a handler, and directions without a place", () => {
+    const withoutHandler = menuInSlot(
+      renderActions(sampleEvent()),
+      "directions",
+    );
+    expect(Object.keys(menuItems(withoutHandler))).not.toContain(
+      "Copy coordinates",
+    );
+    const nowhere = sampleEvent({ location: {} });
+    expect(menuInSlot(renderActions(nowhere), "directions")).toBeUndefined();
+  });
+
+  it("offers Add to calendar as an .ics download or a Google Calendar link (#22)", () => {
+    const onDownloadIcs = vi.fn();
+    const pageUrlFor = vi.fn(() => "https://feed.example/#/event/x/y");
+    const menu = menuInSlot(
+      renderActions(sampleEvent(), { onDownloadIcs, pageUrlFor }),
+      "calendar",
+    );
+    const items = menuItems(menu);
+    expect(Object.keys(items)).toEqual(["Download .ics", "Google Calendar"]);
+    expect(items["Google Calendar"].href).toContain(
+      "dates=20261111T190000Z%2F20261111T210000Z",
+    );
+    items["Download .ics"].click();
+    expect(pageUrlFor).toHaveBeenCalledWith(sampleEvent().uri);
+    const [exportedEvent, pageUrl] = onDownloadIcs.mock.calls[0];
+    expect(exportedEvent.name).toBe(sampleEvent().name);
+    expect(pageUrl).toBe("https://feed.example/#/event/x/y");
+  });
+
+  it("hides Add to calendar for ended events (#10) and events without times", () => {
+    expect(
+      menuInSlot(renderActions(sampleEvent(), { ended: true }), "calendar"),
+    ).toBeUndefined();
+    const untimed = sampleEvent({ startsAt: "not a date" });
+    expect(menuInSlot(renderActions(untimed), "calendar")).toBeUndefined();
+    const article = renderDetail(sampleEvent(), {
+      ...UTC_OPTIONS,
+      now: AFTER_EVENT,
+    });
+    expect(article.querySelector("[data-slot=calendar]")).toBeNull();
+    expect(article.querySelector("[data-slot=directions]")).not.toBeNull();
   });
 
   it("renders a disabled Subscribe placeholder without a handler", () => {

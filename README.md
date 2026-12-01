@@ -83,6 +83,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 | Last-minute Larry: moves location, attendees notified live; edits time and place (details, feed, map); only the host sees Edit/Delete; deletes after an in-page confirmation, or cancels | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
 | Event indexing create/update/delete lifecycle (simulated PDS commits) | `e2e/tests/indexer.spec.js` |
+| Tourist Timmy gets directions (Google Maps, Apple Maps, OpenStreetMap, copy coordinates), also from a map pin; a student adds an event to their calendar (.ics or Google Calendar), never for an expired event | `e2e/tests/directions-and-calendar.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |

@@ -29,6 +29,7 @@ import { createApi } from "./api.js";
 import { createDevWriter } from "./devWriter.js";
 import { createAppRenderer } from "./appRenderer.js";
 import { loadConfig, loadMockConfig } from "./config.js";
+import { copyCoordinates } from "./directions.js";
 import { copyEventLink } from "./eventLinks.js";
 import { pendingEventView, upsertEvent } from "./eventList.js";
 import { createEventsController } from "./eventsController.js";
@@ -282,6 +283,11 @@ function createPanes(services, { subscribing }, login) {
     onDelete: (event) => compose.remove(event),
     onClose: () => router.home(),
     onCopyLink: (uri) => copyEventLink(uri, { toast }),
+    onCopyCoordinates: (coordinatesText) =>
+      runInBackground(
+        copyCoordinates(coordinatesText, { toast }),
+        "Copying coordinates",
+      ),
   });
   const subscriptionsPage = createSubscriptionsView(
     findElement("#panel-subscriptions"),

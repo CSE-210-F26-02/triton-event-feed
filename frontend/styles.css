@@ -1034,3 +1034,44 @@ textarea {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Detail pane action menus: Get directions (#21), Add to calendar (#22)
+   (src/views/actionMenu.js). */
+.menu {
+  position: relative;
+}
+.menu__panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  display: grid;
+  gap: 0.125rem;
+}
+.menu__panel[hidden] {
+  display: none;
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--surface);
+}
