@@ -14,7 +14,9 @@
  * The session lives only in sessionStorage (under APP_PASSWORD_SESSION_KEY, in the same
  * {did, handle, accessJwt, refreshJwt, pds} shape as before), so it survives a reload
  * but ends when the tab closes; the library itself stores nothing. Reads stay
- * unauthenticated, as before: records are public.
+ * unauthenticated, as before: records are public. The one exception is
+ * getAuthenticatedXrpc, for reads the PDS answers only for the account itself (the
+ * service auth token that proves "I am this DID" to our notifications backend).
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module login/appPasswordLogin
  */
@@ -55,6 +57,12 @@ const XRPC_PATH_PREFIX = "/xrpc/";
 
 /** HTTP method of an XRPC procedure (a write). */
 const PROCEDURE_HTTP_METHOD = "POST";
+
+/** HTTP method of an XRPC query (a read). */
+const QUERY_HTTP_METHOD = "GET";
+
+/** Headers of an authenticated read: a JSON reply expected. */
+const JSON_READ_HEADERS = Object.freeze({ Accept: "application/json" });
 
 /** Headers of a write: a JSON body, and a JSON reply expected. */
 const JSON_WRITE_HEADERS = Object.freeze({
@@ -311,20 +319,33 @@ export class AppPasswordLogin extends LoginMethod {
    * @throws {import('../xrpc/xrpcRequests.js').XrpcError} when the PDS refuses the write
    */
   async postXrpc(xrpcMethod, body) {
-    const passwordSession = this.#requireSession();
-    const response = await passwordSession.fetchHandler(
-      `${XRPC_PATH_PREFIX}${xrpcMethod}`,
-      {
-        method: PROCEDURE_HTTP_METHOD,
-        headers: { ...JSON_WRITE_HEADERS },
-        body: JSON.stringify(body),
-      },
+    return this.#sendThroughSession(`${XRPC_PATH_PREFIX}${xrpcMethod}`, {
+      method: PROCEDURE_HTTP_METHOD,
+      headers: { ...JSON_WRITE_HEADERS },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /**
+   * Send a read that must prove who is asking (e.g. com.atproto.server.getServiceAuth)
+   * through the session, which adds the access token and refreshes it like a write.
+   * Every other read stays unauthenticated (see getXrpc).
+   * @param {string} xrpcMethod - e.g. "com.atproto.server.getServiceAuth"
+   * @param {URLSearchParams} params - the query parameters
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {TypeError} when the method name is empty or params is not URLSearchParams
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out, or the session-expired error
+   * @throws {import('../xrpc/xrpcRequests.js').XrpcError} when the PDS refuses the read
+   */
+  async getAuthenticatedXrpc(xrpcMethod, params) {
+    if (typeof xrpcMethod !== "string" || !xrpcMethod)
+      throw new TypeError("getAuthenticatedXrpc needs an XRPC method name");
+    if (!(params instanceof URLSearchParams))
+      throw new TypeError("getAuthenticatedXrpc needs URLSearchParams");
+    return this.#sendThroughSession(
+      `${XRPC_PATH_PREFIX}${xrpcMethod}?${params}`,
+      { method: QUERY_HTTP_METHOD, headers: { ...JSON_READ_HEADERS } },
     );
-    if (passwordSession.destroyed) this.#endExpiredSession(passwordSession);
-    // The session may have refreshed its tokens: keep the new ones for a reload.
-    if (passwordSession === this.#passwordSession)
-      this.#saveSession(passwordSession);
-    return readXrpcResponse(response);
   }
 
   /**
@@ -342,6 +363,26 @@ export class AppPasswordLogin extends LoginMethod {
       this.#services.fetchImpl,
       `${pdsUrl}${XRPC_PATH_PREFIX}${xrpcMethod}?${params}`,
     );
+  }
+
+  /**
+   * Send one request through the session, which adds the access token, and refreshes
+   * an expired one once and retries. When the refresh token is refused too, the
+   * session is over (see #endExpiredSession).
+   * @param {string} pathname - e.g. "/xrpc/com.atproto.repo.createRecord"
+   * @param {RequestInit} requestInit - the request (method, headers, body)
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out, or the session-expired error
+   * @throws {import('../xrpc/xrpcRequests.js').XrpcError} when the PDS refuses it
+   */
+  async #sendThroughSession(pathname, requestInit) {
+    const passwordSession = this.#requireSession();
+    const response = await passwordSession.fetchHandler(pathname, requestInit);
+    if (passwordSession.destroyed) this.#endExpiredSession(passwordSession);
+    // The session may have refreshed its tokens: keep the new ones for a reload.
+    if (passwordSession === this.#passwordSession)
+      this.#saveSession(passwordSession);
+    return readXrpcResponse(response);
   }
 
   /**

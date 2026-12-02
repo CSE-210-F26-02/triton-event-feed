@@ -129,6 +129,20 @@ describe("LoginMethod (the interface)", () => {
     expect(method.sent[1].xrpcMethod).toBe("com.atproto.repo.listRecords");
   });
 
+  it("sends authenticated reads through getXrpc unless a method overrides it", async () => {
+    const method = transportOnlyMethod();
+    const params = new URLSearchParams({ aud: "did:web:backend.test" });
+    await expect(
+      method.getAuthenticatedXrpc("com.atproto.server.getServiceAuth", params),
+    ).resolves.toEqual({ records: [] });
+    expect(method.sent).toEqual([
+      {
+        xrpcMethod: "com.atproto.server.getServiceAuth",
+        params: "aud=did%3Aweb%3Abackend.test",
+      },
+    ]);
+  });
+
   it("gives every method the same session-expired error", () => {
     const error = sessionExpiredError("Gone");
     expect(error.message).toBe("Gone");
@@ -190,6 +204,15 @@ describe.each(IMPLEMENTATIONS)(
       const method = create();
       for (const [operation] of RECORD_OPERATIONS)
         expect(method[operation], operation).toBeUndefined();
+    });
+
+    it("getAuthenticatedXrpc refuses to send while logged out", async () => {
+      await expect(
+        create().getAuthenticatedXrpc(
+          "com.atproto.server.getServiceAuth",
+          new URLSearchParams(),
+        ),
+      ).rejects.toThrow(NOT_LOGGED_IN_MESSAGE);
     });
 
     it("logout() is safe while logged out", async () => {

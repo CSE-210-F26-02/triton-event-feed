@@ -440,6 +440,109 @@ describe("AppPasswordLogin: writes and token refresh", () => {
   });
 });
 
+/** The PDS URL of a getServiceAuth read for our notifications backend. */
+const SERVICE_AUTH_URL =
+  `${PDS_URL}/xrpc/com.atproto.server.getServiceAuth?` +
+  "aud=did%3Aweb%3Abackend.test&lxm=app.communitymap.getNotifications";
+
+/** The query parameters of that read. */
+const serviceAuthParams = () =>
+  new URLSearchParams({
+    aud: "did:web:backend.test",
+    lxm: "app.communitymap.getNotifications",
+  });
+
+describe("AppPasswordLogin: authenticated reads (service auth)", () => {
+  it("sends the read through the session, with the access token", async () => {
+    const fetchMock = fakeNetwork({
+      [SERVICE_AUTH_URL]: () => pdsResponse({ token: "service.jwt" }),
+    });
+    const login = createLogin({ fetchImpl: fetchMock });
+    await login.login({ handle: "alice.test", password: "pw" });
+    await expect(
+      login.getAuthenticatedXrpc(
+        "com.atproto.server.getServiceAuth",
+        serviceAuthParams(),
+      ),
+    ).resolves.toEqual({ token: "service.jwt" });
+    const call = fetchMock.mock.calls.at(-1);
+    expect(String(call[0])).toBe(SERVICE_AUTH_URL);
+    expect(call[1].method).toBe("GET");
+    expect(authorizationOf(call)).toBe("Bearer A1");
+  });
+
+  it("refreshes an expired access token once and retries, like a write", async () => {
+    let isFirstCall = true;
+    const fetchMock = fakeNetwork({
+      [SERVICE_AUTH_URL]: () => {
+        if (!isFirstCall) return pdsResponse({ token: "service.jwt" });
+        isFirstCall = false;
+        return pdsResponse({ error: "ExpiredToken" }, 400);
+      },
+      [REFRESH_SESSION_URL]: () =>
+        pdsResponse({ ...ALICE_SESSION, accessJwt: "A2", refreshJwt: "R2" }),
+    });
+    const storage = memoryStorage();
+    const login = createLogin({ fetchImpl: fetchMock, storage });
+    await login.login({ handle: "alice.test", password: "pw" });
+    await login.getAuthenticatedXrpc(
+      "com.atproto.server.getServiceAuth",
+      serviceAuthParams(),
+    );
+    expect(authorizationOf(fetchMock.mock.calls.at(-1))).toBe("Bearer A2");
+    expect(JSON.parse(storage.getItem(APP_PASSWORD_SESSION_KEY))).toMatchObject(
+      { accessJwt: "A2" },
+    );
+  });
+
+  it("surfaces a refused read as an XrpcError", async () => {
+    const fetchMock = fakeNetwork({
+      [SERVICE_AUTH_URL]: () =>
+        pdsResponse({ error: "BadExpiration", message: "Too long" }, 400),
+    });
+    const login = createLogin({ fetchImpl: fetchMock });
+    await login.login({ handle: "alice.test", password: "pw" });
+    await expect(
+      login.getAuthenticatedXrpc(
+        "com.atproto.server.getServiceAuth",
+        serviceAuthParams(),
+      ),
+    ).rejects.toMatchObject({ name: "XrpcError", error: "BadExpiration" });
+  });
+
+  it.each([
+    ["", serviceAuthParams()],
+    [null, serviceAuthParams()],
+    ["com.atproto.server.getServiceAuth", "aud=x"],
+    ["com.atproto.server.getServiceAuth", null],
+  ])(
+    "refuses a malformed request (%j, %j) before sending it",
+    async (xrpcMethod, params) => {
+      const fetchMock = fakeNetwork();
+      const login = createLogin({ fetchImpl: fetchMock });
+      await login.login({ handle: "alice.test", password: "pw" });
+      const requestsBefore = fetchMock.mock.calls.length;
+      await expect(
+        login.getAuthenticatedXrpc(xrpcMethod, params),
+      ).rejects.toThrow(TypeError);
+      expect(fetchMock.mock.calls).toHaveLength(requestsBefore);
+    },
+  );
+
+  it("leaves every other read unauthenticated", async () => {
+    const fetchMock = fakeNetwork({
+      [SERVICE_AUTH_URL]: () => pdsResponse({ ok: true }),
+    });
+    const login = createLogin({ fetchImpl: fetchMock });
+    await login.login({ handle: "alice.test", password: "pw" });
+    await login.getXrpc(
+      "com.atproto.server.getServiceAuth",
+      serviceAuthParams(),
+    );
+    expect(authorizationOf(fetchMock.mock.calls.at(-1))).toBeNull();
+  });
+});
+
 describe("AppPasswordLogin: subscriptions (#19)", () => {
   const EVENT = {
     uri: "at://did:plc:host/app.communitymap.event/3kevt",

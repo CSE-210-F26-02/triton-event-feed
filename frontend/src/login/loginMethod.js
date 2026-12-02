@@ -14,7 +14,9 @@
  *   - identity: `id`, `form` (what its login form asks for);
  *   - session state: `loggedIn`, `did`, `handle`;
  *   - lifecycle: `login(credentials)`, `logout()`, optionally `restore()`;
- *   - transport: `postXrpc()` / `getXrpc()`, how to send a request to the user's PDS.
+ *   - transport: `postXrpc()` / `getXrpc()`, how to send a request to the user's PDS;
+ *     `getAuthenticatedXrpc()` (has a default) for the few reads that must prove who
+ *     is asking, e.g. com.atproto.server.getServiceAuth (see serviceAuth.js).
  * A login method knows nothing about this app's records: recordWriterFor(method) in
  * records/accountWriter.js builds the record operations (createEvent, createSubscription, ...)
  * on top of its transport, the same way for every method.
@@ -219,5 +221,20 @@ export class LoginMethod {
    */
   async getXrpc(_xrpcMethod, _params) {
     throw notImplemented(this, "getXrpc");
+  }
+
+  /**
+   * Send a read that must carry the logged-in session's credentials, because the PDS
+   * answers it only for the account itself (e.g. com.atproto.server.getServiceAuth).
+   * The default sends it through getXrpc, which is right for methods whose reads
+   * already go through the session (OAuthLogin). A method that sends its reads
+   * without credentials (AppPasswordLogin: records are public) must override it.
+   * @param {string} xrpcMethod - e.g. "com.atproto.server.getServiceAuth"
+   * @param {URLSearchParams} params - the query parameters
+   * @returns {Promise<object>} - the decoded JSON reply
+   * @throws {Error} NOT_LOGGED_IN_MESSAGE while logged out
+   */
+  async getAuthenticatedXrpc(xrpcMethod, params) {
+    return this.getXrpc(xrpcMethod, params);
   }
 }

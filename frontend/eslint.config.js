@@ -24,8 +24,6 @@ const ABBREVIATIONS = JSON.parse(
 const JSDOC_BACKLOG = [
   "src/config.js",
   "src/dom.js",
-  "src/notifications.js",
-  "src/subscriptionController.js",
   "src/util.js",
 ];
 
