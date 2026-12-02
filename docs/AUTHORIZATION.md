@@ -7,7 +7,7 @@ npx vite --host 127.0.0.1
 For authorization to work in a deployment environment, ensure that all information in `frontend/auth/oauth-client-metadata.json` is correct. 
 In particular, the `client-id` should point to the metadata file on the deployed server.
 Additionally, the `scope` field may need to be updated depending on future features. 
-For local developement, make sure to update the `scope` field in the `buildClientID` function of `frontend/auth/auth.js` as well.
+For local development, make sure to update the `scope` field in the `buildClientID` function of `frontend/auth/auth.js` as well.
 
 ## Authorization Testing Setup
 

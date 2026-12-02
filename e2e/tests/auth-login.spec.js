@@ -8,7 +8,7 @@ import { USERNAME, PASSWORD } from '../../../.auth/credentials';
 // Runs on the login demo page for now.
 test('Local password authentication test', async ({ page }) => {
     // From https://playwright.dev/docs/auth
-    await page.goto(`http://127.0.0.1:${FRONTEND_PORT}/auth/demo/login.html`);
+    await page.goto(`http://127.0.0.1:${FRONTEND_PORT}/src/auth/demo/login.html`);
     await page.getByRole('button', { name: 'Logout' }).click();
     await expect(page.getByRole('heading', { name: 'Successfully logged in' })).not.toBeVisible();
     await page.getByLabel('User Handle').fill(USERNAME);
@@ -29,7 +29,7 @@ test('Local password authentication test', async ({ page }) => {
 
 // Runs on the login demo page for now.
 test('Bluesky OAuth test', async ({ page }) => {
-    await page.goto(`http://127.0.0.1:${FRONTEND_PORT}/auth/demo/login.html`);
+    await page.goto(`http://127.0.0.1:${FRONTEND_PORT}/src/auth/demo/login.html`);
     await page.getByRole('button', { name: 'Logout' }).click();
     await expect(page.getByRole('heading', { name: 'Successfully logged in' })).not.toBeVisible();
     await page.getByLabel('User Handle').fill(USERNAME);
@@ -44,7 +44,7 @@ test('Bluesky OAuth test', async ({ page }) => {
     await page.getByRole('button', { name: 'Sign in' }).click();
         await page.getByRole('button', { name: 'Authorize' }).click();
     // Alternatively, you can wait until the page reaches a state where all cookies are set.
-    await page.waitForURL(`http://127.0.0.1:${FRONTEND_PORT}/auth/demo/login.html*`);
+    await page.waitForURL(`http://127.0.0.1:${FRONTEND_PORT}/src/auth/demo/login.html*`);
     await expect(page.getByRole('heading', { name: 'Successfully logged in' })).toBeVisible();
 
     // End of authentication steps.

@@ -169,7 +169,6 @@ class AuthProvider
     async login(handle, password=null) {
         if (this.isSessionValid())
             return; // Already logged in.
-
         if (password) {
             await this.loginPassword(handle, password);
         } else {
@@ -188,7 +187,6 @@ class AuthProvider
             const signInPrompt = isLocal() ? 'login' : 'none';
 
             this.#session = await this.#oAuthClient.signIn(handle, {
-                state: 'some value needed later',
                 prompt: signInPrompt,
                 ui_locales: 'en',
                 signal: new AbortController().signal
@@ -293,7 +291,7 @@ function buildClientID() {
     // TODO: update file, currently just an example copied from link
     // If not in a local developement environment, point to metadata file of page host (us)
     // Or, could even hardcode into program, per https://www.npmjs.com/package/@atproto/oauth-client-browser
-    return `https://${window.location.host}/frontend/auth/oauth-client-metadata.json`;
+    return `https://${window.location.host}/src/auth/oauth-client-metadata.json`;
 }
 
 function isLocal() {
