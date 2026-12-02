@@ -7,8 +7,13 @@ from __future__ import annotations
 
 import httpx
 
-from identity.did_documents import did_document_url, handle_from_did_document
+from identity.did_document_fetcher import DidDocumentFetcher, did_document_url
+from identity.did_documents import handle_from_did_document
 from ingest.handles import HandleResolver
+
+# The shared DID document cache is turned off here (documents expire at
+# once), so every request the fake network sees is the handle cache's doing.
+DOCUMENT_CACHE_TTL_SECONDS = 0
 
 
 async def every_host_is_public(url: str) -> bool:
@@ -32,13 +37,20 @@ def resolver(
     :param handler: answers every HTTP request.
     :param clock: a one-item list holding the current time; tests change
         it to move time forward (default: always 0).
-    :param resolver_options: other HandleResolver options, e.g. max_size.
+    :param resolver_options: other HandleResolver options, e.g. max_size,
+        and is_public, the SSRF check given to its DID document fetcher.
     :returns: the resolver.
     """
     current_time = clock if clock is not None else [0.0]
-    resolver_options.setdefault("is_public", every_host_is_public)
-    return HandleResolver(
+    is_public = resolver_options.pop("is_public", every_host_is_public)
+    did_documents = DidDocumentFetcher(
         httpx.AsyncClient(transport=handler),
+        is_public=is_public,  # type: ignore[arg-type]
+        ttl_seconds=DOCUMENT_CACHE_TTL_SECONDS,
+        clock=lambda: current_time[0],
+    )
+    return HandleResolver(
+        did_documents,
         clock=lambda: current_time[0],
         **resolver_options,  # type: ignore[arg-type]
     )

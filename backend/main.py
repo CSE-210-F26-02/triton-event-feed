@@ -37,7 +37,12 @@ from api import (
     subscriptions,
 )
 from config import Settings, configure_logging, load_settings_from_environment
-from identity.did_documents import DevSigningKeyResolver, SigningKeyResolver
+from identity.did_document_fetcher import DidDocumentFetcher
+from identity.did_documents import (
+    DevSigningKeyResolver,
+    SigningKeyProvider,
+    SigningKeyResolver,
+)
 from identity.service_auth import ServiceAuthVerifier, service_audience
 from identity.stream_tickets import StreamTickets
 from ingest.handles import HandleResolver
@@ -164,17 +169,23 @@ async def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
             await task
 
 
-def _build_signing_key_resolver(settings: Settings) -> SigningKeyResolver:
+def _build_signing_key_resolver(
+    settings: Settings, did_documents: DidDocumentFetcher | None = None
+) -> SigningKeyProvider:
     """
-    Choose the signing key resolver: the dev one, which also accepts DID
-    documents through POST /api/dev/did-documents, only in dev mode.
+    Choose the signing key resolver: in dev mode, the network resolver
+    wrapped by the dev one, which also accepts DID documents through
+    POST /api/dev/did-documents; otherwise the network resolver alone.
 
     :param settings: the validated settings; dev_mode is used.
+    :param did_documents: the DID document fetcher to share with the
+        handle lookup; None gives the resolver its own.
     :returns: a DevSigningKeyResolver in dev mode, else SigningKeyResolver.
     """
+    network_resolver = SigningKeyResolver(did_documents)
     if settings.dev_mode:
-        return DevSigningKeyResolver()
-    return SigningKeyResolver()
+        return DevSigningKeyResolver(network_resolver)
+    return network_resolver
 
 
 def _build_lifespan(

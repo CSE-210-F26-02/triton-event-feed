@@ -19,8 +19,10 @@ list holds the handle. Where that document lives depends on the DID's kind:
   * did:web:<domain> ids publish their document on that domain's website,
     at https://<domain>/.well-known/did.json.
 
-Downloading the document (safely: a did:web host must be public) is done by
-identity/did_documents.py, which service auth uses too.
+Downloading the document (safely: a did:web host must be public, and within
+a hard deadline) is done by identity/did_document_fetcher.py's
+DidDocumentFetcher, which can be shared with the signing-key lookup so one
+document is downloaded once for both.
 """
 
 from __future__ import annotations
@@ -29,20 +31,15 @@ import logging
 import time
 from collections.abc import Callable
 
-import httpx
 from cachetools import TTLCache
 
-from identity.did_documents import (
-    DEFAULT_PLC_URL,
-    REQUEST_TIMEOUT_SECONDS,
-    PublicUrlCheck,
-    fetch_did_document,
-    handle_from_did_document,
-    is_public_url_async,
-)
+from identity.did_document_fetcher import DidDocumentFetcher
+from identity.did_documents import handle_from_did_document
 
 logger = logging.getLogger(__name__)
 
+# Handles change rarely and are only shown, so they are kept for an hour
+# (longer than the shared DID document cache, which serves signing keys).
 CACHE_TTL_SECONDS = 3600
 CACHE_MAX_SIZE = 10_000
 
@@ -61,32 +58,24 @@ class HandleResolver:
 
     def __init__(
         self,
-        client: httpx.AsyncClient | None = None,
+        did_documents: DidDocumentFetcher | None = None,
         ttl_seconds: float = CACHE_TTL_SECONDS,
         max_size: int = CACHE_MAX_SIZE,
-        plc_url: str = DEFAULT_PLC_URL,
         clock: Callable[[], float] = time.monotonic,
-        is_public: PublicUrlCheck = is_public_url_async,
     ) -> None:
         """
         Create a resolver.
 
-        :param client: HTTP client to use; None creates one.
+        :param did_documents: downloads and caches DID documents (it can be
+            shared with the signing-key lookup); None creates one.
         :param ttl_seconds: how long a lookup result is cached.
         :param max_size: most accounts kept in the cache.
-        :param plc_url: the PLC directory (the public lookup service for
-            did:plc ids).
         :param clock: returns monotonic seconds (injected for tests).
-        :param is_public: checks a did:web host is on the public internet
-            before its document is downloaded (injected for tests).
         """
 
-        self.client = client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False
-        )
+        self.did_documents = did_documents or DidDocumentFetcher()
         self.ttl_seconds, self.max_size = ttl_seconds, max_size
-        self.plc_url, self.clock = plc_url, clock
-        self.is_public = is_public
+        self.clock = clock
         # Expires entries after ttl_seconds and drops the least recently
         # used one when full (cachetools; the clock is injected for tests).
         self._cache: TTLCache[str, str | None] = TTLCache(
@@ -111,19 +100,17 @@ class HandleResolver:
 
     async def _fetch(self, did: str) -> str | None:
         """
-        Download the account's DID document and read the handle from it.
+        Get the account's DID document and read the handle from it.
 
         :param did: the account's permanent id.
         :returns: the handle, or None when the lookup fails.
         """
 
-        document = await fetch_did_document(
-            self.client, did, self.plc_url, self.is_public
-        )
+        document = await self.did_documents.document(did)
         return handle_from_did_document(document)
 
     async def aclose(self) -> None:
         """
-        Close the HTTP client.
+        Close the DID document fetcher's HTTP client.
         """
-        await self.client.aclose()
+        await self.did_documents.aclose()

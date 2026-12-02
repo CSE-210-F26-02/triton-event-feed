@@ -7,7 +7,10 @@ so no router reaches into app.state itself.
 from fastapi import Request
 
 from config import Settings
-from identity.did_documents import SigningKeyResolver
+from identity.did_documents import (
+    DevDidDocumentRegistry,
+    SigningKeyProvider,
+)
 from identity.service_auth import ServiceAuthVerifier
 from identity.stream_tickets import StreamTickets
 from ingest.commit import MessageHandler
@@ -88,7 +91,7 @@ def get_processor(request: Request) -> MessageHandler:
     return request.app.state.processor
 
 
-def get_signing_keys(request: Request) -> SigningKeyResolver:
+def get_signing_keys(request: Request) -> SigningKeyProvider:
     """
     Return the signing key resolver that main.py placed on app.state.
 
@@ -96,6 +99,19 @@ def get_signing_keys(request: Request) -> SigningKeyResolver:
     :returns: finds accounts' signing keys from their DID documents.
     """
     return request.app.state.signing_keys
+
+
+def get_dev_document_registry(
+    request: Request,
+) -> DevDidDocumentRegistry | None:
+    """
+    Return the registry DID documents can be handed to, if the signing key
+    resolver main.py built has one (only the dev-mode resolver does).
+
+    :param request: the current HTTP request, whose app.state holds it.
+    :returns: the registry, or None when keys only come from the network.
+    """
+    return get_signing_keys(request).dev_document_registry
 
 
 def get_clock(request: Request) -> Clock:

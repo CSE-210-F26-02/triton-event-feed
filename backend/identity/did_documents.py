@@ -1,53 +1,38 @@
 """
-Download an account's DID document, and read its signing key.
+Read an account's signing key (and handle) out of its DID document.
 
 Background for newcomers (full glossary:
 docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md): every account has
 a permanent id, its DID, which points to a small JSON "DID document". The
 document names the account's handle, its account server (PDS) and its
 signing key ("#atproto"), the key that signs everything the account
-publishes, including service auth tokens (service_auth.py). Where the
-document lives depends on the DID's kind:
+publishes, including service auth tokens (service_auth.py).
 
-  * did:plc:... ids are listed in the public directory at plc.directory;
-  * did:web:<domain> ids publish their document on that domain's website,
-    at https://<domain>/.well-known/did.json.
+Downloading documents (safely, within a deadline, with a short cache shared
+with the handle lookup) is done by did_document_fetcher.py. This module
+reads keys and handles out of them:
 
-A did:web id names any host its author likes, so before downloading from
-one we check that the host is on the public internet (utils/netguard.py):
-otherwise anyone could make this server fetch internal addresses (SSRF).
+  * SigningKeyResolver: the production lookup; it only ever reads
+    documents from the network.
+  * DevSigningKeyResolver (dev mode only): wraps a SigningKeyResolver and
+    first checks a DevDidDocumentRegistry of documents handed to it through
+    POST /api/dev/did-documents. main.py builds it only when DEV_MODE is on,
+    so a production server has no way to accept a document it did not fetch.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
-from collections.abc import Awaitable, Callable
-from typing import Any
-from urllib.parse import unquote
+from abc import abstractmethod
+from typing import Any, Protocol
 
-import httpx
 from atproto_core.did_doc import DidDocument
-from cachetools import TTLCache
 
-from utils.netguard import is_public_url
+from identity.did_document_fetcher import DidDocumentFetcher
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PLC_URL = "https://plc.directory"
-DID_PLC_PREFIX = "did:plc:"
-DID_WEB_PREFIX = "did:web:"
-REQUEST_TIMEOUT_SECONDS = 3.0
-# DID documents are a few hundred bytes; anything far larger is refused.
-MAX_DID_DOCUMENT_BYTES = 64 * 1024
-# Signing keys can be rotated, so they are cached for minutes, not hours.
-SIGNING_KEY_CACHE_TTL_SECONDS = 300
-SIGNING_KEY_CACHE_MAX_SIZE = 10_000
-
-# Checks that a URL is safe to fetch; async so DNS lookups do not block.
-PublicUrlCheck = Callable[[str], Awaitable[bool]]
-
+DID_DOCUMENT_ID_FIELD = "id"
 
 # What the SDK raises for a document it cannot read: pydantic's
 # ValidationError (a ValueError) for wrong shapes, TypeError for a document
@@ -59,73 +44,6 @@ class SigningKeyUnavailable(Exception):
     """
     The account's signing key could not be found (no document, or no key).
     """
-
-
-def did_document_url(did: str, plc_url: str = DEFAULT_PLC_URL) -> str | None:
-    """
-    Where to download an account's DID document (its contact card).
-
-    :param did: the account id, either "did:plc:..." or "did:web:...".
-    :param plc_url: the PLC directory (the public lookup service for
-        did:plc ids).
-    :returns: The document URL, or None.
-    """
-    if did.startswith(DID_PLC_PREFIX):
-        return f"{plc_url}/{did}"
-    if did.startswith(DID_WEB_PREFIX):
-        host, *path = did.removeprefix(DID_WEB_PREFIX).split(":")
-        host = unquote(host)
-        if not host:
-            return None
-        if path:
-            return f"https://{host}/{'/'.join(path)}/did.json"
-        return f"https://{host}/.well-known/did.json"
-    return None
-
-
-async def is_public_url_async(url: str) -> bool:
-    """
-    is_public_url, run in a thread so its DNS lookup does not block.
-
-    :param url: the URL about to be fetched.
-    :returns: True when every address of its host is public.
-    """
-    return await asyncio.to_thread(is_public_url, url)
-
-
-async def fetch_did_document(
-    client: httpx.AsyncClient,
-    did: str,
-    plc_url: str = DEFAULT_PLC_URL,
-    is_public: PublicUrlCheck = is_public_url_async,
-) -> dict[str, Any] | None:
-    """
-    Download one account's DID document.
-
-    :param client: the HTTP client to use (it must not follow redirects).
-    :param did: the account's permanent id.
-    :param plc_url: the PLC directory, trusted (it comes from our config).
-    :param is_public: checks a did:web host is on the public internet.
-    :returns: the decoded document, or None when it cannot be fetched, is
-        too large, is not JSON, or its host is not public.
-    """
-    url = did_document_url(did, plc_url)
-    if url is None:
-        return None
-    if did.startswith(DID_WEB_PREFIX) and not await is_public(url):
-        logger.warning("refusing to fetch %s: host is not public", did)
-        return None
-    try:
-        response = await client.get(url, timeout=REQUEST_TIMEOUT_SECONDS)
-        response.raise_for_status()
-        if len(response.content) > MAX_DID_DOCUMENT_BYTES:
-            logger.info("DID document of %s is too large", did)
-            return None
-        document = response.json()
-    except (httpx.HTTPError, ValueError) as error:
-        logger.info("DID document lookup failed for %s: %r", did, error)
-        return None
-    return document if isinstance(document, dict) else None
 
 
 def signing_key_from_did_document(
@@ -170,43 +88,115 @@ def handle_from_did_document(document: Any) -> str | None:
     return handle or None
 
 
-class SigningKeyResolver:
+class DevDidDocumentRegistry:
     """
-    Look up accounts' signing keys, remembering recent answers briefly.
+    DID documents handed to a dev server directly (dev mode only), used
+    instead of the network. The e2e tests register test accounts through
+    POST /api/dev/did-documents, like the dev route that simulates
+    Jetstream.
+    """
 
-    This production resolver only ever reads DID documents from the
-    network. DevSigningKeyResolver (dev mode only) can also be handed
-    documents directly.
+    def __init__(self) -> None:
+        """
+        Create a registry with no documents yet.
+        """
+        self._documents_by_did: dict[str, dict[str, Any]] = {}
+
+    def register_document(self, document: dict[str, Any]) -> str:
+        """
+        Use this DID document instead of the network.
+
+        :param document: a DID document; its "id" is the DID it describes.
+        :returns: the DID it was registered for.
+        :raises ValueError: when the document has no "id" or no signing key.
+        """
+        did = (
+            document.get(DID_DOCUMENT_ID_FIELD)
+            if isinstance(document, dict)
+            else None
+        )
+        if not isinstance(did, str) or not did:
+            raise ValueError("the DID document needs an id")
+        if signing_key_from_did_document(document, did) is None:
+            raise ValueError("the DID document needs an #atproto key")
+        self._documents_by_did[did] = document
+        return did
+
+    def document_for(self, did: str) -> dict[str, Any] | None:
+        """
+        Return the document registered for an account, if any.
+
+        :param did: the account's permanent id.
+        :returns: the registered document, or None.
+        """
+        return self._documents_by_did.get(did)
+
+
+class SigningKeyProvider(Protocol):
+    """
+    What the app needs from a signing key lookup: the key itself, whether
+    documents may be handed to it (dev mode only), and shutting it down.
+    main.py is the only module that knows the concrete classes.
+    """
+
+    @abstractmethod
+    async def signing_key(self, did: str, force_refresh: bool) -> str:
+        """
+        Return an account's signing key as a did:key string.
+
+        :param did: the account's permanent id.
+        :param force_refresh: True skips any cache.
+        :returns: the key.
+        :raises SigningKeyUnavailable: when no key can be found.
+        """
+        pass
+
+    @property
+    @abstractmethod
+    def dev_document_registry(self) -> DevDidDocumentRegistry | None:
+        """
+        The registry DID documents can be handed to, in dev mode only.
+
+        :returns: the registry, or None when documents only come from the
+            network (always so in production).
+        """
+        pass
+
+    @abstractmethod
+    async def aclose(self) -> None:
+        """
+        Release the network resources.
+        """
+        pass
+
+
+class SigningKeyResolver(SigningKeyProvider):
+    """
+    Look up accounts' signing keys from DID documents on the network.
+
+    Documents are cached briefly by the shared DidDocumentFetcher (keys
+    rotate, so for minutes, not hours); force_refresh downloads again.
     """
 
     def __init__(
-        self,
-        client: httpx.AsyncClient | None = None,
-        plc_url: str = DEFAULT_PLC_URL,
-        is_public: PublicUrlCheck = is_public_url_async,
-        ttl_seconds: float = SIGNING_KEY_CACHE_TTL_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
+        self, did_documents: DidDocumentFetcher | None = None
     ) -> None:
         """
         Create a resolver.
 
-        :param client: HTTP client to use; None creates one that never
-            follows redirects (a redirect could point anywhere).
-        :param plc_url: the PLC directory.
-        :param is_public: checks a did:web host is on the public internet.
-        :param ttl_seconds: how long a found key is cached.
-        :param clock: returns monotonic seconds (injected for tests).
+        :param did_documents: downloads and caches DID documents (shared
+            with the handle lookup); None creates one.
         """
-        self.client = client or httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False
-        )
-        self.plc_url, self.is_public = plc_url, is_public
-        self.ttl_seconds, self.clock = ttl_seconds, clock
-        # Expires keys after ttl_seconds (keys rotate) and drops the least
-        # recently used one when full (cachetools; clock injected for tests).
-        self._cache: TTLCache[str, str] = TTLCache(
-            maxsize=SIGNING_KEY_CACHE_MAX_SIZE, ttl=ttl_seconds, timer=clock
-        )
+        self.did_documents = did_documents or DidDocumentFetcher()
+
+    @property
+    def dev_document_registry(self) -> DevDidDocumentRegistry | None:
+        """
+        The production resolver never accepts documents directly.
+
+        :returns: None.
+        """
+        return None
 
     async def signing_key(self, did: str, force_refresh: bool) -> str:
         """
@@ -218,62 +208,62 @@ class SigningKeyResolver:
         :returns: the key as a did:key string.
         :raises SigningKeyUnavailable: when no key can be found.
         """
-        cached_key = None if force_refresh else self._cache.get(did)
-        if cached_key is not None:
-            return cached_key
-        document = await self._document_for(did)
+        document = await self.did_documents.document(did, force_refresh)
         key = signing_key_from_did_document(document or {}, did)
         if key is None:
+            # A document without a usable key is not kept: the next lookup
+            # downloads it again, as failures are never cached.
+            self.did_documents.forget(did)
             raise SigningKeyUnavailable(f"no signing key found for {did}")
-        self._cache[did] = key  # failures are never cached
         return key
-
-    async def _document_for(self, did: str) -> dict[str, Any] | None:
-        """
-        Find an account's DID document.
-
-        :param did: the account's permanent id.
-        :returns: the document from the network, or None when not found.
-        """
-        return await fetch_did_document(
-            self.client, did, self.plc_url, self.is_public
-        )
 
     def forget(self, did: str) -> None:
         """
-        Drop a cached key, so the next lookup reads the document again.
+        Drop a cached document, so the next lookup reads it again.
 
         :param did: the account's permanent id.
         """
-        self._cache.pop(did, None)
+        self.did_documents.forget(did)
 
     async def aclose(self) -> None:
         """
-        Close the HTTP client.
+        Close the DID document fetcher's HTTP client.
         """
-        await self.client.aclose()
+        await self.did_documents.aclose()
 
 
-class DevSigningKeyResolver(SigningKeyResolver):
+class DevSigningKeyResolver(SigningKeyProvider):
     """
-    A SigningKeyResolver that can also be handed DID documents directly,
-    for dev mode only: main.py builds it only when DEV_MODE is on, so a
-    production server has no way to accept a document it did not fetch.
-
-    The e2e tests register test accounts through POST
-    /api/dev/did-documents, like the dev route that simulates Jetstream;
-    any other DID is still looked up on the network.
+    A signing key lookup for dev mode only: wraps a SigningKeyResolver and
+    answers from a DevDidDocumentRegistry first, so test accounts' tokens
+    can be checked offline. Any other DID is still looked up by the wrapped
+    resolver on the network.
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        network_resolver: SigningKeyResolver | None = None,
+        registry: DevDidDocumentRegistry | None = None,
+    ) -> None:
         """
-        Create a resolver with no registered documents yet.
+        Create a dev resolver.
 
-        :param args: passed to SigningKeyResolver.
-        :param kwargs: passed to SigningKeyResolver.
+        :param network_resolver: looks up unregistered accounts; None
+            creates one.
+        :param registry: the registered documents; None creates an empty
+            one.
         """
-        super().__init__(*args, **kwargs)
-        self._registered: dict[str, dict[str, Any]] = {}
+        self.network_resolver = network_resolver or SigningKeyResolver()
+        self.registry = registry or DevDidDocumentRegistry()
+
+    @property
+    def dev_document_registry(self) -> DevDidDocumentRegistry | None:
+        """
+        The registry POST /api/dev/did-documents adds documents to.
+
+        :returns: the registry.
+        """
+        return self.registry
 
     def register_document(self, document: dict[str, Any]) -> str:
         """
@@ -283,23 +273,28 @@ class DevSigningKeyResolver(SigningKeyResolver):
         :returns: the DID it was registered for.
         :raises ValueError: when the document has no "id" or no signing key.
         """
-        did = document.get("id") if isinstance(document, dict) else None
-        if not isinstance(did, str) or not did:
-            raise ValueError("the DID document needs an id")
-        if signing_key_from_did_document(document, did) is None:
-            raise ValueError("the DID document needs an #atproto key")
-        self._registered[did] = document
-        self.forget(did)
-        return did
+        return self.registry.register_document(document)
 
-    async def _document_for(self, did: str) -> dict[str, Any] | None:
+    async def signing_key(self, did: str, force_refresh: bool) -> str:
         """
-        Find an account's DID document: a registered one, else the network.
+        Return an account's signing key: a registered one, else the
+        network's.
 
         :param did: the account's permanent id.
-        :returns: the document, or None when not found.
+        :param force_refresh: True skips the network cache.
+        :returns: the key as a did:key string.
+        :raises SigningKeyUnavailable: when no key can be found.
         """
-        registered = self._registered.get(did)
-        if registered is not None:
-            return registered
-        return await super()._document_for(did)
+        registered_document = self.registry.document_for(did)
+        if registered_document is None:
+            return await self.network_resolver.signing_key(did, force_refresh)
+        key = signing_key_from_did_document(registered_document, did)
+        if key is None:  # registration checks this; kept to be safe
+            raise SigningKeyUnavailable(f"no signing key found for {did}")
+        return key
+
+    async def aclose(self) -> None:
+        """
+        Close the wrapped resolver.
+        """
+        await self.network_resolver.aclose()

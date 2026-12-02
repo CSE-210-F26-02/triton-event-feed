@@ -21,9 +21,13 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 
-from api.deps import get_app_settings, get_processor, get_signing_keys
+from api.deps import (
+    get_app_settings,
+    get_dev_document_registry,
+    get_processor,
+)
 from config import Settings
-from identity.did_documents import DevSigningKeyResolver, SigningKeyResolver
+from identity.did_documents import DevDidDocumentRegistry
 from ingest.commit import MessageHandler
 
 router = APIRouter(prefix="/api")
@@ -66,24 +70,27 @@ async def post_dev_record(
 @router.post("/dev/did-documents", dependencies=[Depends(require_dev_mode)])
 def post_dev_did_document(
     document: Annotated[dict[str, Any], Body()],
-    signing_keys: Annotated[SigningKeyResolver, Depends(get_signing_keys)],
+    registry: Annotated[
+        DevDidDocumentRegistry | None, Depends(get_dev_document_registry)
+    ],
 ) -> dict[str, str]:
     """
     Use this DID document instead of looking the account up on the network.
 
     :param document: a DID document with an id and an #atproto key.
-    :param signing_keys: the resolver that service auth asks.
+    :param registry: where service auth finds registered documents, or None
+        when the server's signing key resolver accepts none.
 
     :returns: {"did": the DID it was registered for}.
 
-    :raises HTTPException: 404 when the server's resolver is not the dev
-        one (a second lock behind require_dev_mode), 400 when the document
-        has no id or no key.
+    :raises HTTPException: 404 when the resolver has no registry (a second
+        lock behind require_dev_mode), 400 when the document has no id or
+        no key.
     """
 
-    if not isinstance(signing_keys, DevSigningKeyResolver):
+    if registry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     try:
-        return {"did": signing_keys.register_document(document)}
+        return {"did": registry.register_document(document)}
     except ValueError as error:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from error
