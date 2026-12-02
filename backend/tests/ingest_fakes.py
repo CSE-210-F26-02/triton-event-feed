@@ -276,6 +276,21 @@ class FakeStore:
         self.notifications.append(stored)
         return stored
 
+    def add_notifications(
+        self, notifications: list[Notification]
+    ) -> list[Notification]:
+        """
+        Save several notifications, in order.
+
+        :param notifications: the notifications to save (their ids are
+            ignored).
+        :returns: the saved notifications, each with its new id set.
+        """
+        return [
+            self.add_notification(notification)
+            for notification in notifications
+        ]
+
     def list_notifications(
         self, subscriber_id: str, since_id: int = 0
     ) -> list[Notification]:

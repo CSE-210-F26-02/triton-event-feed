@@ -1,5 +1,5 @@
 """
-Tests for the SQLite event index (store/sqlite.py).
+Tests for the SQLite event index (store/sqlite/), through SqliteStore.
 """
 
 import sqlite3
@@ -18,6 +18,7 @@ from models import (
     Notification,
 )
 from seed import seed
+from store.base import InvalidCursorError
 from store.sqlite import SCHEMA_VERSION, SqliteStore, to_iso
 from tests.conftest import SUBSCRIBER_DID, group_ref, subscription_record_uri
 
@@ -155,9 +156,9 @@ def test_query_exact_page_has_no_cursor(store, make_event, now):
 
 
 def test_query_bad_cursor(store, now):
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidCursorError):
         store.query_events(EventQuery(cursor="!!!not-base64"), now)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidCursorError):
         store.query_events(EventQuery(cursor="bm9waXBl"), now)  # "nopipe"
 
 
@@ -296,7 +297,7 @@ def test_obsolete_anonymous_subscriptions_table_is_dropped(tmp_path):
     upgraded = SqliteStore(database_path)
     tables = {
         row[0]
-        for row in upgraded._connection.execute(
+        for row in upgraded.database.connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         )
     }
@@ -351,7 +352,7 @@ def propagation_rows(store):
     :param store: the SQLite store under test.
     :returns: (event_uri, cid, duration_ms) tuples.
     """
-    rows = store._fetch_all(
+    rows = store.database.fetch_all(
         "SELECT event_uri, cid, duration_ms FROM propagation_metrics"
         " ORDER BY rowid"
     )
@@ -379,7 +380,7 @@ def test_propagation_metrics_handle_missing_cid_and_negative_time(store, now):
 def test_propagation_table_added_to_an_existing_database(tmp_path, now):
     database_path = str(tmp_path / "db.sqlite")
     first_store = SqliteStore(database_path)
-    first_store._connection.execute("DROP TABLE propagation_metrics")
+    first_store.database.connection.execute("DROP TABLE propagation_metrics")
     first_store.close()
     reopened_store = SqliteStore(database_path)
     reopened_store.record_propagation("at://x", "bafy", 1, now)
@@ -490,7 +491,7 @@ def test_a_database_from_the_old_flat_lexicon_is_cleared_not_crashed(
     try:
         assert upgraded.get_event("at://x") is None
         assert upgraded.get_cursor("jetstream") == 42  # other tables kept
-        version = upgraded._connection.execute("PRAGMA user_version")
+        version = upgraded.database.connection.execute("PRAGMA user_version")
         assert version.fetchone()[0] == SCHEMA_VERSION
     finally:
         upgraded.close()
@@ -532,11 +533,11 @@ def test_a_version_2_database_gets_address_search_without_losing_events(
         _event_at_address(make_event, "1", "9500 Gilman Dr")
     )
     # Make it look like a version 2 database: search text without address.
-    first_open._connection.execute(
+    first_open.database.connection.execute(
         "UPDATE events SET search = 'test event\n\nprice center\n'"
     )
-    first_open._connection.execute("PRAGMA user_version = 2")
-    first_open._connection.commit()
+    first_open.database.connection.execute("PRAGMA user_version = 2")
+    first_open.database.connection.commit()
     first_open.close()
 
     upgraded = SqliteStore(database_path)
@@ -544,7 +545,7 @@ def test_a_version_2_database_gets_address_search_without_losing_events(
         assert upgraded.get_event(make_event("1").uri) is not None
         found = upgraded.query_events(EventQuery(text="gilman"), now)
         assert uris(found) == ["1"]
-        version = upgraded._connection.execute("PRAGMA user_version")
+        version = upgraded.database.connection.execute("PRAGMA user_version")
         assert version.fetchone()[0] == SCHEMA_VERSION
     finally:
         upgraded.close()

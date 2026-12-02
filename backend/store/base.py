@@ -1,5 +1,5 @@
 """
-Storage interface. The SQLite implementation lives in store/sqlite.py.
+Storage interface. The SQLite implementation lives in store/sqlite/.
 
 Everything above this layer depends only on these Protocols, so the index can
 be swapped (Postgres, in-memory for tests) without touching ingest or API code.
@@ -40,6 +40,16 @@ from models import (
 )
 
 UpsertResult = Literal["created", "updated", "unchanged"]
+
+
+class InvalidCursorError(ValueError):
+    """
+    A paging cursor that this store did not make, or made for another sort
+    order. The client sent something it should not have; the request is
+    refused, the index is fine.
+
+    It subclasses ValueError so callers that catch ValueError keep working.
+    """
 
 
 class EventIndex(Protocol):
@@ -91,7 +101,7 @@ class EventIndex(Protocol):
         :param query: the filters, sort order, page size and paging cursor.
         :param now: the current time, used when query.ends_after is not set.
         :returns: the page of events and the cursor for the next page.
-        :raises ValueError: when query.cursor is malformed.
+        :raises InvalidCursorError: when query.cursor is malformed.
         """
         pass
 
@@ -278,6 +288,21 @@ class NotificationLog(Protocol):
 
         :param notification: the notification to save (its id is ignored).
         :returns: the saved notification, with its new id set.
+        """
+        pass
+
+    @abstractmethod
+    def add_notifications(
+        self, notifications: list[Notification]
+    ) -> list[Notification]:
+        """
+        Save several notifications at once: all of them, or (on an error)
+        none of them.
+
+        :param notifications: the notifications to save, in order (their ids
+            are ignored).
+        :returns: the saved notifications, in the same order, each with its
+            new id set; an empty list for an empty input.
         """
         pass
 

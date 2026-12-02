@@ -387,7 +387,7 @@ async def test_restart_replays_events_created_while_disconnected(
         uri = f"at://{AUTHOR_DID}/{EVENT_NSID}/{record_key}"
         assert restarted_store.get_event(uri) is not None
     assert restarted_store.get_cursor("js") == SAVED_CURSOR_US + 1_000_000
-    sample_count = restarted_store._fetch_one(
+    sample_count = restarted_store.database.fetch_one(
         "SELECT COUNT(*) AS n FROM propagation_metrics"
     )
     assert sample_count is not None and sample_count["n"] == 2
