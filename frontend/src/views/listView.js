@@ -40,7 +40,14 @@ export function renderCard(ev, opts = {}) {
 
   return h(
     "article",
-    { class: "card", "aria-labelledby": titleId, dataset: { uri: ev.uri } },
+    {
+      class: "card",
+      "aria-labelledby": titleId,
+      dataset: { uri: ev.uri },
+      onclick: (event) => {
+        if (!event.target.closest("a, button")) onOpen?.(ev.uri);
+      },
+    },
     h(
       "div",
       { class: "card__badges" },
@@ -115,7 +122,7 @@ export function renderCard(ev, opts = {}) {
         "button",
         {
           type: "button",
-          class: `btn ${isSub ? "btn--on" : ""}`,
+          class: "btn btn--gold",
           "aria-pressed": String(isSub),
           dataset: { focusKey: `sub:${ev.uri}` },
           onclick: () => onToggleSubscribe?.(ev.uri),

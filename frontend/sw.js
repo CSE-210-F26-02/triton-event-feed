@@ -3,7 +3,7 @@
  * - GET /api/*: network-first, falling back to the cached copy (marked with x-cm-stale: 1).
  * - Never cached: non-GET requests and the SSE notification stream.
  */
-const VERSION = "v13";
+const VERSION = "v48";
 const SHELL_CACHE = `cm-shell-${VERSION}`;
 const API_CACHE = `cm-api-${VERSION}`;
 const SHELL = [
@@ -74,6 +74,15 @@ self.addEventListener("fetch", (event) => {
       (req.headers.get("accept") || "").includes("text/event-stream"))
   )
     return;
+  const isLocalStylesheet =
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1") &&
+    req.destination === "style";
+  if (isLocalStylesheet) {
+    event.respondWith(
+      fetch(req, { cache: "no-store" }).catch(() => cacheFirst(req)),
+    );
+    return;
+  }
   event.respondWith(isApi ? networkFirst(req) : cacheFirst(req));
 });
 

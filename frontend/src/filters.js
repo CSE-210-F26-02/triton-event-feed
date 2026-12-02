@@ -4,7 +4,9 @@
  */
 
 /**
- * @typedef {{tags: string[], group: string, q: string, nearMe: boolean}} FilterState
+ * @typedef {{type: "event" | "club" | "place", value: string, label: string}} SearchChoice
+ * @typedef {{tags: string[], group: string, q: string, nearMe: boolean,
+ *   searchChoice?: SearchChoice|null}} FilterState
  */
 
 /** @type {FilterState} */
@@ -30,7 +32,9 @@ export function buildEventQuery(
   if (filters.tags?.length) params.tag = [...filters.tags];
   if (filters.group) params.group = filters.group;
   const q = (filters.q || "").trim();
-  if (q) params.q = q;
+  if (filters.searchChoice?.type === "club") {
+    params.group ||= filters.searchChoice.value;
+  } else if (q) params.q = q;
   if (filters.sort && filters.sort !== "soonest") params.sort = filters.sort;
   if (bbox) {
     params.bbox =
@@ -40,6 +44,14 @@ export function buildEventQuery(
   }
   if (cursor) params.cursor = cursor;
   return params;
+}
+
+/** Keep the exact event, club, or place selected from the search suggestions. */
+export function matchesSearchChoice(event, choice) {
+  if (!choice) return true;
+  if (choice.type === "event") return event.uri === choice.value;
+  if (choice.type === "club") return event.group === choice.value;
+  return event.location?.name?.toLowerCase() === choice.value;
 }
 
 /**
@@ -140,6 +152,15 @@ export function eventDayKey(instant) {
   return `${year}-${month}-${day}`;
 }
 
+/** Inclusive Pacific calendar days covered by an event. */
+export function eventDateSpan(event) {
+  const start = Date.parse(event.startsAt);
+  const end = event.endsAt ? Date.parse(event.endsAt) : start;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+    return null;
+  return [eventDayKey(start), eventDayKey(end > start ? end - 1 : end)];
+}
+
 /** Match any event overlapping a selected Pacific calendar day (end is exclusive). */
 export function filterEventsByDate(events, selection) {
   if (!selection) return events;
@@ -148,12 +169,9 @@ export function filterEventsByDate(events, selection) {
       ? [[selection.start, selection.end]]
       : selection.dates.map((day) => [day, day]);
   return events.filter((event) => {
-    const start = Date.parse(event.startsAt);
-    const end = event.endsAt ? Date.parse(event.endsAt) : start;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
-      return false;
-    const firstDay = eventDayKey(start);
-    const lastDay = eventDayKey(end > start ? end - 1 : end);
+    const span = eventDateSpan(event);
+    if (!span) return false;
+    const [firstDay, lastDay] = span;
     return windows.some(
       ([from, through]) => firstDay <= through && lastDay >= from,
     );

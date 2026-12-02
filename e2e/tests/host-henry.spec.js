@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { card, commit, createEvent, demoDid, openFeed } from './helpers.js';
 
-test("Henry's Bluesky post with the event hashtag appears as an update", async ({ page, browser, request }) => {
+test("Henry's Bluesky post with the event hashtag appears as an update", async ({ page, browser, request, baseURL }) => {
   const name = `Henry's Hack Night ${Date.now()}`;
   const hashtag = `hack${Date.now()}`;
 
@@ -12,7 +12,7 @@ test("Henry's Bluesky post with the event hashtag appears as an update", async (
   expect(did).toMatch(/^did:plc:demo-/);
 
   // A student subscribes to Henry's event.
-  const student = await (await browser.newContext()).newPage();
+  const student = await (await browser.newContext({ baseURL })).newPage();
   await openFeed(student);
   await student.getByPlaceholder('Search events').fill(name);
   await card(student, name).getByRole('button', { name: 'Subscribe' }).click();
@@ -27,7 +27,7 @@ test("Henry's Bluesky post with the event hashtag appears as an update", async (
   await expect(student.locator('#toasts')).toContainText('Pizza just arrived', { timeout: 10_000 });
 
   await student.getByRole('button', { name }).click();
-  await expect(student.getByRole('dialog').getByText(text)).toBeVisible();
+  await expect(student.getByRole('region', { name: 'Event details' }).getByText(text)).toBeVisible();
 });
 
 test("posts from someone else using Henry's hashtag are ignored", async ({ page, request }) => {
@@ -41,5 +41,5 @@ test("posts from someone else using Henry's hashtag are ignored", async ({ page,
   });
 
   await page.getByRole('button', { name }).click();
-  await expect(page.getByRole('dialog').getByText('No announcements yet.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Event details' }).getByText('No announcements yet.')).toBeVisible();
 });

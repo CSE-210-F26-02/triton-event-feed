@@ -9,8 +9,10 @@ export async function openFeed(page) {
   await page.locator('article.card').first().waitFor();
 }
 
+const ONE_HOUR_MS = 3_600_000;
+
 /** ISO string `hours` from now. */
-export const inHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+export const inHours = (hours) => new Date(Date.now() + hours * ONE_HOUR_MS).toISOString();
 
 const pacificClock = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles',
