@@ -4,7 +4,12 @@
  */
 
 /**
- * @param {{geolocation?: Geolocation|null, timeoutMs?: number}} [opts]
+ * Create the opt-in location helper. Nothing is requested until `request()` is called.
+ * @param {{geolocation?: Geolocation|null, timeoutMs?: number}} [options] - the
+ *   browser's geolocation API (injected for tests; null when unsupported) and how long
+ *   to wait for a position
+ * @returns {{readonly supported: boolean, readonly position: {lat: number, lng: number}|null,
+ *   request(): Promise<{lat: number, lng: number}>}} - the helper
  */
 export function createGeo({
   geolocation = globalThis.navigator?.geolocation ?? null,
@@ -14,17 +19,23 @@ export function createGeo({
   let position = null;
 
   return {
-    /** @returns {boolean} whether the browser supports geolocation */
+    /**
+     * Whether the browser supports geolocation.
+     * @returns {boolean} - true when a position can be requested
+     */
     get supported() {
       return Boolean(geolocation);
     },
-    /** @returns {{lat: number, lng: number}|null} last known position (memory only) */
+    /**
+     * The last known position, kept in memory only.
+     * @returns {{lat: number, lng: number}|null} - the position, or null before one is known
+     */
     get position() {
       return position;
     },
     /**
      * Ask the browser for the current position. Call only from a user gesture.
-     * @returns {Promise<{lat: number, lng: number}>}
+     * @returns {Promise<{lat: number, lng: number}>} - the position, in decimal degrees
      */
     request() {
       if (!geolocation)
@@ -33,12 +44,15 @@ export function createGeo({
         );
       return new Promise((resolve, reject) => {
         geolocation.getCurrentPosition(
-          (p) => {
-            position = { lat: p.coords.latitude, lng: p.coords.longitude };
+          (browserPosition) => {
+            position = {
+              lat: browserPosition.coords.latitude,
+              lng: browserPosition.coords.longitude,
+            };
             resolve(position);
           },
-          (err) =>
-            reject(new Error(err?.message || "Could not get your location")),
+          (error) =>
+            reject(new Error(error?.message || "Could not get your location")),
           { enableHighAccuracy: false, maximumAge: 60000, timeout: timeoutMs },
         );
       });

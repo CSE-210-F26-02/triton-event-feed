@@ -6,42 +6,50 @@
 /**
  * Debounce a function.
  * @template {(...a: any[]) => void} F
- * @param {F} fn
- * @param {number} ms
+ * @param {F} callback
+ * @param {number} delayMs
  * @returns {F & {cancel: () => void}}
  */
-export function debounce(fn, ms) {
-  let t;
-  const wrapped = (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
+export function debounce(callback, delayMs) {
+  let timer;
+  const debounced = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => callback(...args), delayMs);
   };
-  wrapped.cancel = () => clearTimeout(t);
-  return wrapped;
+  debounced.cancel = () => clearTimeout(timer);
+  return debounced;
 }
 
+const RANDOM_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+const DEFAULT_RANDOM_ID_LENGTH = 16;
+
 /**
- * Random lowercase base32 id from the Web Crypto CSPRNG (crypto.getRandomValues).
- * @param {number} [len=16] number of characters; a positive integer
+ * Random lowercase base32 id drawn from the Web Crypto CSPRNG.
+ * There is deliberately no `Math.random` fallback: ids may identify subscribers,
+ * so a predictable generator is unsafe. Web Crypto exists in every supported
+ * browser and in Node 19+.
+ * @param {number} [length=16] number of characters (a positive integer)
+ * @param {{getRandomValues?: Function}|undefined} [cryptoImpl=globalThis.crypto]
  * @returns {string}
- * @throws {RangeError} when `len` is not a positive integer
- * @throws {Error} when crypto.getRandomValues is unavailable
+ * @throws {RangeError} when `length` is not a positive integer
+ * @throws {Error} when no secure random number generator is available
  */
-export function randomId(len = 16) {
-  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
-  if (!Number.isInteger(len) || len < 1)
+export function randomId(
+  length = DEFAULT_RANDOM_ID_LENGTH,
+  cryptoImpl = globalThis.crypto,
+) {
+  if (!Number.isInteger(length) || length <= 0)
     throw new RangeError(
-      `randomId length must be a positive integer, got ${len}`,
+      `randomId length must be a positive integer, got ${length}`,
     );
-  // Only the Web Crypto CSPRNG is used: Math.random() is predictable, and these ids
-  // name records and subscribers. Every supported browser (and Node 19+) has it.
-  if (typeof globalThis.crypto?.getRandomValues !== "function")
-    throw new Error(
-      "randomId needs crypto.getRandomValues, which is unavailable",
-    );
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(len));
-  // 256 is a multiple of 32, so `% 32` picks every character with equal probability.
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  if (typeof cryptoImpl?.getRandomValues !== "function")
+    throw new Error("randomId requires crypto.getRandomValues (Web Crypto)");
+  const bytes = cryptoImpl.getRandomValues(new Uint8Array(length));
+  // 256 is a multiple of the 32-letter alphabet, so the modulo adds no bias.
+  return Array.from(
+    bytes,
+    (byte) => RANDOM_ID_ALPHABET[byte % RANDOM_ID_ALPHABET.length],
+  ).join("");
 }
 
 /**
@@ -62,6 +70,55 @@ export function runInBackground(
   Promise.resolve(task).catch((error) =>
     logError(`${description} failed:`, error),
   );
+}
+
+/**
+ * Wait for a task to finish (either way), but no longer than `maxWaitMs`. Used to let
+ * the first screen's requests go first without letting a slow one hold up what follows.
+ * @param {Promise<unknown>|unknown} task - what to wait for
+ * @param {number} maxWaitMs - the longest wait, in milliseconds (at least 0)
+ * @returns {Promise<void>} - resolves when the task settles or time runs out; never
+ *   rejects
+ * @throws {TypeError} when maxWaitMs is not a number of 0 or more
+ */
+export function settledOrTimedOut(task, maxWaitMs) {
+  if (!Number.isFinite(maxWaitMs) || maxWaitMs < 0)
+    throw new TypeError("settledOrTimedOut needs a wait of 0 ms or more");
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(resolve, maxWaitMs);
+  });
+  const settled = Promise.resolve(task).then(
+    () => {},
+    () => {},
+  );
+  return Promise.race([settled, timedOut]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Wrap a loader (usually `() => import("./module.js")`) so it runs once, on first use:
+ * every caller shares that one load. A failed load (e.g. offline before the file was
+ * cached) is forgotten, so the next call tries again instead of failing forever.
+ * Used to keep features the first screen does not need (login, the compose form, the
+ * lexicon validator) out of the page's first download.
+ * @template T
+ * @param {() => Promise<T>} load - starts the load
+ * @returns {() => Promise<T>} - resolves with what `load` resolved with
+ * @throws {TypeError} when `load` is not a function
+ */
+export function createLazyLoader(load) {
+  if (typeof load !== "function")
+    throw new TypeError("createLazyLoader needs a function that loads");
+  let pendingLoad = null;
+  return () => {
+    pendingLoad ??= Promise.resolve()
+      .then(load)
+      .catch((error) => {
+        pendingLoad = null;
+        throw error;
+      });
+    return pendingLoad;
+  };
 }
 
 /**

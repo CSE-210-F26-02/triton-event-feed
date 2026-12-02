@@ -1,21 +1,29 @@
 import { describe, expect, it, vi } from "vitest";
+import { LIST_RECORDS_MAX_PAGES, recordWriterFor } from "../src/repoRecords.js";
+import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
+import { didDocumentUrl, pdsUrlFromDidDocument } from "../src/atproto.js";
 import {
-  createAtprotoWriter,
-  didDocUrl,
-  pdsFromDidDoc,
-} from "../src/atproto.js";
+  SUBSCRIPTION_NSID,
+  buildSubscriptionRecord,
+} from "../src/lexicon/subscriptionSchema.js";
 import { buildEventRecord } from "../src/records.js";
 import { jsonResponse, memoryStorage } from "./helpers.js";
 
-const DID = "did:plc:alice123";
-const PDS = "https://pds.example.com";
-const didDoc = {
-  id: DID,
+/** AT Protocol service URLs, as the app config provides them (see TEST_ENV). */
+const SERVICES = Object.freeze({
+  plcBase: "https://plc.directory",
+  resolverBases: ["https://public.api.bsky.app", "https://bsky.social"],
+});
+
+const ALICE_DID = "did:plc:alice123";
+const PDS_URL = "https://pds.example.com";
+const aliceDidDocument = {
+  id: ALICE_DID,
   service: [
     {
       id: "#atproto_pds",
       type: "AtprotoPersonalDataServer",
-      serviceEndpoint: `${PDS}/`,
+      serviceEndpoint: `${PDS_URL}/`,
     },
   ],
 };
@@ -23,29 +31,30 @@ const didDoc = {
 function fakeNetwork(overrides = {}) {
   const routes = {
     "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.test":
-      () => jsonResponse({ did: DID }),
-    [`https://plc.directory/${DID}`]: () => jsonResponse(didDoc),
-    [`${PDS}/xrpc/com.atproto.server.createSession`]: () =>
+      () => jsonResponse({ did: ALICE_DID }),
+    [`https://plc.directory/${ALICE_DID}`]: () =>
+      jsonResponse(aliceDidDocument),
+    [`${PDS_URL}/xrpc/com.atproto.server.createSession`]: () =>
       jsonResponse({
-        did: DID,
+        did: ALICE_DID,
         handle: "alice.test",
         accessJwt: "A1",
         refreshJwt: "R1",
       }),
-    [`${PDS}/xrpc/com.atproto.repo.createRecord`]: () =>
+    [`${PDS_URL}/xrpc/com.atproto.repo.createRecord`]: () =>
       jsonResponse({
-        uri: `at://${DID}/app.communitymap.event/3kxyz`,
+        uri: `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
         cid: "bafyc",
       }),
-    [`${PDS}/xrpc/com.atproto.repo.putRecord`]: () =>
+    [`${PDS_URL}/xrpc/com.atproto.repo.putRecord`]: () =>
       jsonResponse({ uri: "u", cid: "c" }),
-    [`${PDS}/xrpc/com.atproto.repo.deleteRecord`]: () => jsonResponse({}),
+    [`${PDS_URL}/xrpc/com.atproto.repo.deleteRecord`]: () => jsonResponse({}),
     ...overrides,
   };
   return vi.fn(async (url) => {
-    const r = routes[url];
-    if (!r) return jsonResponse({ error: "NotFound" }, 404);
-    return r();
+    const route = routes[url];
+    if (!route) return jsonResponse({ error: "NotFound" }, 404);
+    return route();
   });
 }
 
@@ -53,63 +62,106 @@ const body = (call) => JSON.parse(call[1].body);
 
 describe("atproto helpers", () => {
   it("resolves DID document URLs for plc and web", () => {
-    expect(didDocUrl("did:plc:x")).toBe("https://plc.directory/did:plc:x");
-    expect(didDocUrl("did:web:ucsd.edu")).toBe(
+    expect(didDocumentUrl("did:plc:x", SERVICES.plcBase)).toBe(
+      "https://plc.directory/did:plc:x",
+    );
+    expect(() => didDocumentUrl("did:plc:x")).toThrow(TypeError);
+    expect(didDocumentUrl("did:web:ucsd.edu")).toBe(
       "https://ucsd.edu/.well-known/did.json",
     );
-    expect(didDocUrl("did:web:localhost%3A3000:u:bob")).toBe(
+    expect(didDocumentUrl("did:web:localhost%3A3000:u:bob")).toBe(
       "https://localhost:3000/u/bob/did.json",
     );
-    expect(() => didDocUrl("did:key:z")).toThrow();
+    expect(() => didDocumentUrl("did:key:z")).toThrow();
   });
 
   it("finds the PDS service endpoint", () => {
-    expect(pdsFromDidDoc(didDoc)).toBe(PDS);
-    expect(pdsFromDidDoc({ service: [] })).toBeNull();
+    expect(pdsUrlFromDidDocument(aliceDidDocument)).toBe(PDS_URL);
+    expect(pdsUrlFromDidDocument({ service: [] })).toBeNull();
+  });
+
+  it("returns null instead of throwing for a malformed DID document", () => {
+    for (const didDocument of [
+      null,
+      "not an object",
+      { service: "not a list" },
+      { service: [null, 42, { id: 7 }, { id: "#atproto_pds", type: "Other" }] },
+    ])
+      expect(pdsUrlFromDidDocument(didDocument)).toBeNull();
   });
 });
 
 describe("atproto writer", () => {
+  it.each([
+    ["no options", undefined],
+    ["no PLC directory", { resolverBases: SERVICES.resolverBases }],
+    ["no resolvers", { plcBase: SERVICES.plcBase }],
+    ["an empty resolver list", { ...SERVICES, resolverBases: [] }],
+    ["a blank resolver", { ...SERVICES, resolverBases: [""] }],
+  ])("refuses to start with %s (config comes from .env)", (_label, options) => {
+    expect(() => new AppPasswordLogin(options)).toThrow(TypeError);
+  });
+
   it("login: resolveHandle → DID doc → createSession, persisted to sessionStorage", async () => {
-    const f = fakeNetwork();
+    const fetchMock = fakeNetwork();
     const storage = memoryStorage();
-    const w = createAtprotoWriter({ fetchImpl: f, storage });
-    expect(await w.login("@alice.test", "app-pw")).toEqual({
-      did: DID,
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage,
+    });
+    expect(
+      await writer.login({ handle: "@alice.test", password: "app-pw" }),
+    ).toEqual({
+      did: ALICE_DID,
       handle: "alice.test",
     });
-    expect(f.mock.calls.map((c) => c[0])).toEqual([
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
       "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.test",
-      `https://plc.directory/${DID}`,
-      `${PDS}/xrpc/com.atproto.server.createSession`,
+      `https://plc.directory/${ALICE_DID}`,
+      `${PDS_URL}/xrpc/com.atproto.server.createSession`,
     ]);
-    expect(body(f.mock.calls[2])).toEqual({
+    expect(body(fetchMock.mock.calls[2])).toEqual({
       identifier: "alice.test",
       password: "app-pw",
     });
-    expect(w.did).toBe(DID);
+    expect(writer.did).toBe(ALICE_DID);
     // restored by a new instance from the same sessionStorage
-    expect(createAtprotoWriter({ fetchImpl: f, storage }).loggedIn).toBe(true);
+    expect(
+      new AppPasswordLogin({
+        ...SERVICES,
+        fetchImpl: fetchMock,
+        storage,
+      }).loggedIn,
+    ).toBe(true);
   });
 
   it("falls back to the second resolver", async () => {
-    const f = fakeNetwork({
+    const fetchMock = fakeNetwork({
       "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.test":
         () => {
           throw new TypeError("net");
         },
       "https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test":
-        () => jsonResponse({ did: DID }),
+        () => jsonResponse({ did: ALICE_DID }),
     });
-    const w = createAtprotoWriter({ fetchImpl: f, storage: memoryStorage() });
-    await w.login("alice.test", "pw");
-    expect(w.did).toBe(DID);
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    expect(writer.did).toBe(ALICE_DID);
   });
 
   it("createEvent sends a lexicon-exact createRecord payload with bearer auth", async () => {
-    const f = fakeNetwork();
-    const w = createAtprotoWriter({ fetchImpl: f, storage: memoryStorage() });
-    await w.login("alice.test", "pw");
+    const fetchMock = fakeNetwork();
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
     const record = buildEventRecord({
       name: "Jam",
       startsAt: "2026-11-12T18:00:00.000Z",
@@ -119,12 +171,12 @@ describe("atproto writer", () => {
       lng: -117.23,
       tags: "study",
     });
-    const res = await w.createEvent(record);
-    expect(res.uri).toBe(`at://${DID}/app.communitymap.event/3kxyz`);
-    const call = f.mock.calls.at(-1);
+    const response = await recordWriterFor(writer).createEvent(record);
+    expect(response.uri).toBe(`at://${ALICE_DID}/app.communitymap.event/3kxyz`);
+    const call = fetchMock.mock.calls.at(-1);
     expect(call[1].headers.Authorization).toBe("Bearer A1");
     expect(body(call)).toEqual({
-      repo: DID,
+      repo: ALICE_DID,
       collection: "app.communitymap.event",
       record: {
         $type: "app.communitymap.event",
@@ -139,44 +191,48 @@ describe("atproto writer", () => {
   });
 
   it("updateEvent uses putRecord with rkey; deleteEvent uses deleteRecord; createListener", async () => {
-    const f = fakeNetwork();
-    const w = createAtprotoWriter({ fetchImpl: f, storage: memoryStorage() });
-    await w.login("alice.test", "pw");
-    await w.updateEvent("3kxyz", { name: "n" });
-    expect(body(f.mock.calls.at(-1))).toMatchObject({
-      repo: DID,
+    const fetchMock = fakeNetwork();
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    await recordWriterFor(writer).updateEvent("3kxyz", { name: "n" });
+    expect(body(fetchMock.mock.calls.at(-1))).toMatchObject({
+      repo: ALICE_DID,
       collection: "app.communitymap.event",
       rkey: "3kxyz",
       record: { $type: "app.communitymap.event", name: "n" },
     });
-    expect(await w.deleteEvent("3kxyz")).toEqual({
-      uri: `at://${DID}/app.communitymap.event/3kxyz`,
+    expect(await recordWriterFor(writer).deleteEvent("3kxyz")).toEqual({
+      uri: `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
     });
-    expect(body(f.mock.calls.at(-1))).toEqual({
-      repo: DID,
+    expect(body(fetchMock.mock.calls.at(-1))).toEqual({
+      repo: ALICE_DID,
       collection: "app.communitymap.event",
       rkey: "3kxyz",
     });
-    await w.createListener(
-      `at://${DID}/app.communitymap.event/3kxyz`,
+    await recordWriterFor(writer).createListener(
+      `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
       "#StudyJam",
     );
-    const l = body(f.mock.calls.at(-1));
-    expect(l.collection).toBe("app.communitymap.listener");
-    expect(l.record).toEqual({
+    const listenerRequest = body(fetchMock.mock.calls.at(-1));
+    expect(listenerRequest.collection).toBe("app.communitymap.listener");
+    expect(listenerRequest.record).toEqual({
       $type: "app.communitymap.listener",
-      subject: `at://${DID}/app.communitymap.event/3kxyz`,
+      subject: `at://${ALICE_DID}/app.communitymap.event/3kxyz`,
       hashtag: "studyjam",
-      createdAt: l.record.createdAt,
+      createdAt: listenerRequest.record.createdAt,
     });
   });
 
   it("refreshes the session on ExpiredToken and retries once", async () => {
-    let first = true;
-    const f = fakeNetwork({
-      [`${PDS}/xrpc/com.atproto.repo.createRecord`]: () => {
-        if (first) {
-          first = false;
+    let isFirstCall = true;
+    const fetchMock = fakeNetwork({
+      [`${PDS_URL}/xrpc/com.atproto.repo.createRecord`]: () => {
+        if (isFirstCall) {
+          isFirstCall = false;
           return jsonResponse(
             { error: "ExpiredToken", message: "Token has expired" },
             401,
@@ -184,33 +240,37 @@ describe("atproto writer", () => {
         }
         return jsonResponse({ uri: "u2", cid: "c2" });
       },
-      [`${PDS}/xrpc/com.atproto.server.refreshSession`]: () =>
+      [`${PDS_URL}/xrpc/com.atproto.server.refreshSession`]: () =>
         jsonResponse({
-          did: DID,
+          did: ALICE_DID,
           handle: "alice.test",
           accessJwt: "A2",
           refreshJwt: "R2",
         }),
     });
-    const w = createAtprotoWriter({ fetchImpl: f, storage: memoryStorage() });
-    await w.login("alice.test", "pw");
-    expect(await w.createEvent({ name: "x" })).toEqual({
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    expect(await recordWriterFor(writer).createEvent({ name: "x" })).toEqual({
       uri: "u2",
       cid: "c2",
     });
-    const urls = f.mock.calls.map((c) => c[0]).slice(3);
+    const urls = fetchMock.mock.calls.map((call) => call[0]).slice(3);
     expect(urls).toEqual([
-      `${PDS}/xrpc/com.atproto.repo.createRecord`,
-      `${PDS}/xrpc/com.atproto.server.refreshSession`,
-      `${PDS}/xrpc/com.atproto.repo.createRecord`,
+      `${PDS_URL}/xrpc/com.atproto.repo.createRecord`,
+      `${PDS_URL}/xrpc/com.atproto.server.refreshSession`,
+      `${PDS_URL}/xrpc/com.atproto.repo.createRecord`,
     ]);
-    expect(f.mock.calls[4][1].headers.Authorization).toBe("Bearer R1");
-    expect(f.mock.calls[5][1].headers.Authorization).toBe("Bearer A2");
+    expect(fetchMock.mock.calls[4][1].headers.Authorization).toBe("Bearer R1");
+    expect(fetchMock.mock.calls[5][1].headers.Authorization).toBe("Bearer A2");
   });
 
   it("surfaces login errors and supports logout", async () => {
-    const f = fakeNetwork({
-      [`${PDS}/xrpc/com.atproto.server.createSession`]: () =>
+    const fetchMock = fakeNetwork({
+      [`${PDS_URL}/xrpc/com.atproto.server.createSession`]: () =>
         jsonResponse(
           {
             error: "AuthenticationRequired",
@@ -219,17 +279,145 @@ describe("atproto writer", () => {
           401,
         ),
     });
-    const w = createAtprotoWriter({ fetchImpl: f, storage: memoryStorage() });
-    await expect(w.login("alice.test", "bad")).rejects.toThrow(
-      "Invalid identifier or password",
-    );
-    expect(w.loggedIn).toBe(false);
-    const ok = createAtprotoWriter({
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await expect(
+      writer.login({ handle: "alice.test", password: "bad" }),
+    ).rejects.toThrow("Invalid identifier or password");
+    expect(writer.loggedIn).toBe(false);
+    const loggedInWriter = new AppPasswordLogin({
+      ...SERVICES,
       fetchImpl: fakeNetwork(),
       storage: memoryStorage(),
     });
-    await ok.login("alice.test", "pw");
-    await ok.logout();
-    expect(ok.loggedIn).toBe(false);
+    await loggedInWriter.login({ handle: "alice.test", password: "pw" });
+    await loggedInWriter.logout();
+    expect(loggedInWriter.loggedIn).toBe(false);
+  });
+});
+
+describe("atproto writer: subscriptions (#19)", () => {
+  const EVENT = {
+    uri: "at://did:plc:host/app.communitymap.event/3kevt",
+    cid: "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy",
+  };
+  const listUrl = (cursor) =>
+    `${PDS_URL}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(ALICE_DID)}` +
+    `&collection=${SUBSCRIPTION_NSID}&limit=100${cursor ? `&cursor=${cursor}` : ""}`;
+
+  /** Logged-in writer over fakeNetwork(routes). */
+  async function loggedIn(routes = {}) {
+    const fetchMock = fakeNetwork(routes);
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    fetchMock.mockClear();
+    return { fetchMock, writer };
+  }
+
+  it("createSubscription publishes the record to the subscription collection", async () => {
+    const { fetchMock, writer } = await loggedIn();
+    const record = buildSubscriptionRecord(EVENT, "2026-11-26T18:00:00.000Z");
+    await recordWriterFor(writer).createSubscription(record);
+    const [url, requestInit] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${PDS_URL}/xrpc/com.atproto.repo.createRecord`);
+    expect(requestInit.headers.Authorization).toBe("Bearer A1");
+    expect(body(fetchMock.mock.calls[0])).toEqual({
+      repo: ALICE_DID,
+      collection: SUBSCRIPTION_NSID,
+      record,
+    });
+  });
+
+  it("deleteSubscription uses deleteRecord with the record key", async () => {
+    const { fetchMock, writer } = await loggedIn();
+    expect(await recordWriterFor(writer).deleteSubscription("3ksub")).toEqual({
+      uri: `at://${ALICE_DID}/${SUBSCRIPTION_NSID}/3ksub`,
+    });
+    expect(body(fetchMock.mock.calls[0])).toEqual({
+      repo: ALICE_DID,
+      collection: SUBSCRIPTION_NSID,
+      rkey: "3ksub",
+    });
+  });
+
+  it("listSubscriptions follows cursors and sends no token (public read)", async () => {
+    const page = (recordKey) => ({
+      uri: `at://${ALICE_DID}/${SUBSCRIPTION_NSID}/${recordKey}`,
+    });
+    const { fetchMock, writer } = await loggedIn({
+      [listUrl()]: () => jsonResponse({ records: [page(1)], cursor: "c1" }),
+      [listUrl("c1")]: () => jsonResponse({ records: [page(2)] }),
+    });
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([
+      page(1),
+      page(2),
+    ]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      listUrl(),
+      listUrl("c1"),
+    ]);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
+  });
+
+  it("listSubscriptions stops on a repeated cursor and tolerates missing records", async () => {
+    const { fetchMock, writer } = await loggedIn({
+      [listUrl()]: () => jsonResponse({ cursor: "same" }),
+      [listUrl("same")]: () =>
+        jsonResponse({ records: "nope", cursor: "same" }),
+    });
+    expect(await recordWriterFor(writer).listSubscriptions()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("listSubscriptions gives up after LIST_RECORDS_MAX_PAGES pages", async () => {
+    let pagesServed = 0;
+    const fetchMock = vi.fn(async (url) =>
+      url.includes("listRecords")
+        ? jsonResponse({ records: [], cursor: `c${pagesServed++}` })
+        : fakeNetwork()(url),
+    );
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fetchMock,
+      storage: memoryStorage(),
+    });
+    await writer.login({ handle: "alice.test", password: "pw" });
+    await recordWriterFor(writer).listSubscriptions();
+    expect(pagesServed).toBe(LIST_RECORDS_MAX_PAGES);
+  });
+
+  it("listSubscriptions surfaces PDS errors", async () => {
+    const { writer } = await loggedIn({
+      [listUrl()]: () => jsonResponse({ error: "InvalidRequest" }, 400),
+    });
+    await expect(
+      recordWriterFor(writer).listSubscriptions(),
+    ).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
+  it("subscription methods refuse when logged out", async () => {
+    const writer = new AppPasswordLogin({
+      ...SERVICES,
+      fetchImpl: fakeNetwork(),
+      storage: memoryStorage(),
+    });
+    await expect(recordWriterFor(writer).listSubscriptions()).rejects.toThrow(
+      "Not logged in",
+    );
+    await expect(
+      recordWriterFor(writer).createSubscription({}),
+    ).rejects.toThrow("Not logged in");
+    await expect(
+      recordWriterFor(writer).deleteSubscription("x"),
+    ).rejects.toThrow("Not logged in");
   });
 });

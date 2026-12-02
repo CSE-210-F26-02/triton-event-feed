@@ -2,33 +2,38 @@
   "name": "triton-event-feed",
   "version": "1.0.0",
   "description": "frontend for triton-event-feed",
-  "main": "script.js",
   "private": true,
   "type": "module",
-  "author": "CSE 210 Team 2",
-  "license": "ISC",
   "scripts": {
     "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "test": "vitest run",
-    "serve": "npx --yes serve -l 5173 .",
-    "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format-check": "prettier --check ."
   },
+  "author": "CSE 210 Team 2",
+  "license": "ISC",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
+    "eslint-plugin-jsdoc": "^63.3.3",
     "globals": "^17.14.0",
-    "jsdom": "^25.0.1",
+    "jsdom": "^29.1.1",
     "prettier": "^3.10.1",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@atproto/api": "^0.32.7",
+    "@atproto/lex-cbor": "^0.1.11",
     "@atproto/lex-client": "^0.7.1",
+    "@atproto/lex-data": "^0.1.11",
     "@atproto/lex-password-session": "^0.3.8",
     "@atproto/lexicon": "^0.7.22",
-    "@atproto/oauth-client": "^0.9.8",
-    "@atproto/oauth-client-browser": "^0.5.19"
+    "@atproto/oauth-client-browser": "^0.5.19",
+    "leaflet.markercluster": "^1.5.3"
   }
 }

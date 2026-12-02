@@ -1,0 +1,9 @@
+{
+  "description": "A 64-letter ASCII hashtag: exactly the lexicon's 64-byte maxLength.",
+  "record": {
+    "$type": "app.communitymap.listener",
+    "subject": "at://did:plc:7iza6de2dwap2sbkpav7c6c6/app.communitymap.event/3lbxq7k2mzs2a",
+    "hashtag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

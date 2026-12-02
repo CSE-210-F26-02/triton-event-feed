@@ -1,16 +1,36 @@
 /**
- * Minimal AT Protocol client (no SDK): login via app password and write records to the
- * user's own PDS. Session lives in memory + sessionStorage (cleared when the tab closes).
+ * AT Protocol HTTP helpers shared by every login method: sending XRPC requests and
+ * finding an account's server.
+ *
+ * Background for newcomers (full glossary:
+ * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md): on the AT Protocol network
+ * each user's data lives in their own account, a "repo", stored on a server they choose,
+ * their "PDS" (Personal Data Server, e.g. bsky.social). Every server call is "XRPC": an
+ * HTTP request to https://<server>/xrpc/<method name>. Finding a user's PDS takes three
+ * steps: handle → DID (ask a handle resolver), DID → DID document (the account's
+ * "contact card"), DID document → PDS address.
+ *
+ * The login methods themselves live in src/login/ (LoginMethod and its subclasses).
  * @module atproto
  */
-import { EVENT_NSID, LISTENER_NSID, buildListenerRecord } from "./records.js";
-import { getStorage, storageGet, storageSet } from "./util.js";
+/** "service" id suffix and type of the PDS entry in a DID document. */
+const PDS_SERVICE_ID_SUFFIX = "#atproto_pds";
+const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
 
-const SESSION_KEY = "cm:atproto-session";
+/** DID prefixes ("methods") and where their documents live. */
+const DID_PLC_PREFIX = "did:plc:";
+const DID_WEB_PREFIX = "did:web:";
 
-/** Error from an XRPC call. */
+/** @typedef {import('./repoRecords.js').ListedRecord} ListedRecord */
+
+/** Error from an XRPC call (an AT Protocol HTTP request) that a server refused. */
 export class XrpcError extends Error {
-  /** @param {number} status @param {string} error @param {string} [message] */
+  /**
+   * Create the error from a refused XRPC response.
+   * @param {number} status - HTTP status code
+   * @param {string} error - machine-readable error name, e.g. "ExpiredToken"
+   * @param {string} [message] - human-readable explanation from the server
+   */
   constructor(status, error, message) {
     super(message || error || `XRPC ${status}`);
     this.name = "XrpcError";
@@ -20,235 +40,120 @@ export class XrpcError extends Error {
 }
 
 /**
- * Resolve the PDS endpoint from a DID document.
- * @param {object} doc
- * @returns {string|null}
+ * Decode an XRPC response, turning an error status into an XrpcError. Shared by both
+ * writers, so a refused write reads the same whichever way the user logged in.
+ * @param {Response} response - the server's HTTP response
+ * @returns {Promise<object>} - the decoded JSON body ({} when empty)
+ * @throws {XrpcError} when the server answered with an error status
  */
-export function pdsFromDidDoc(doc) {
-  const svc = (doc?.service || []).find(
-    (s) =>
-      (s.id === "#atproto_pds" || s.id?.endsWith("#atproto_pds")) &&
-      s.type === "AtprotoPersonalDataServer",
+export async function readXrpcResponse(response) {
+  const responseBody = await response
+    .text()
+    .then((text) => (text ? JSON.parse(text) : {}))
+    .catch(() => ({}));
+  if (!response.ok)
+    throw new XrpcError(
+      response.status,
+      responseBody.error,
+      responseBody.message,
+    );
+  return responseBody;
+}
+
+/**
+ * Read the address of the user's PDS (the server that stores their account) from their
+ * DID document (the account's "contact card").
+ * @param {object} didDocument the decoded DID document (untrusted)
+ * @returns {string|null} the PDS URL without a trailing "/", or null if there is none
+ */
+export function pdsUrlFromDidDocument(didDocument) {
+  const services = Array.isArray(didDocument?.service)
+    ? didDocument.service
+    : [];
+  const pdsService = services.find(
+    (service) =>
+      typeof service?.id === "string" &&
+      service.id.endsWith(PDS_SERVICE_ID_SUFFIX) &&
+      service.type === PDS_SERVICE_TYPE,
   );
-  return svc?.serviceEndpoint
-    ? String(svc.serviceEndpoint).replace(/\/$/, "")
+  return pdsService?.serviceEndpoint
+    ? String(pdsService.serviceEndpoint).replace(/\/$/, "")
     : null;
 }
 
 /**
- * URL of a DID document for did:plc / did:web.
- * @param {string} did
- * @param {string} [plcBase]
- * @returns {string}
+ * Where to download an account's DID document. A did:plc:... id is listed in the public
+ * PLC directory; a did:web:<domain> id publishes its document on that domain.
+ * @param {string} accountDid the account's permanent id, e.g. "did:plc:ab12cd"
+ * @param {string} plcBase PLC directory URL (VITE_ATPROTO_PLC_DIRECTORY_URL)
+ * @returns {string} the document's URL
+ * @throws {Error} for any other kind of DID
  */
-export function didDocUrl(did, plcBase = "https://plc.directory") {
-  if (did.startsWith("did:plc:")) return `${plcBase}/${did}`;
-  if (did.startsWith("did:web:")) {
-    const [host, ...path] = did.slice(8).split(":").map(decodeURIComponent);
+export function didDocumentUrl(accountDid, plcBase) {
+  if (accountDid.startsWith(DID_PLC_PREFIX)) {
+    if (typeof plcBase !== "string" || !plcBase)
+      throw new TypeError("didDocumentUrl needs the PLC directory URL");
+    return `${plcBase}/${accountDid}`;
+  }
+  if (accountDid.startsWith(DID_WEB_PREFIX)) {
+    const [host, ...path] = accountDid
+      .slice(DID_WEB_PREFIX.length)
+      .split(":")
+      .map(decodeURIComponent);
     return path.length
       ? `https://${host}/${path.join("/")}/did.json`
       : `https://${host}/.well-known/did.json`;
   }
-  throw new Error(`Unsupported DID method: ${did}`);
+  throw new Error(`Unsupported DID method: ${accountDid}`);
 }
 
 /**
- * Create the PDS writer.
- * @param {{fetchImpl?: typeof fetch, storage?: Storage|null,
- *   resolverBases?: string[], plcBase?: string}} [opts]
+ * Send one XRPC (AT Protocol HTTP) request.
+ * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
+ * @param {string} url full URL, e.g. https://bsky.social/xrpc/com.atproto.server.createSession
+ * @param {{method?: string, body?: object, token?: string}} [options] `token` is sent
+ *   as the "Authorization: Bearer" login token
+ * @returns {Promise<object>} the decoded JSON reply
+ * @throws {XrpcError} when the server answers with an error status
  */
-export function createAtprotoWriter({
-  fetchImpl = (...a) => fetch(...a),
-  storage = getStorage("sessionStorage"),
-  resolverBases = ["https://public.api.bsky.app", "https://bsky.social"],
-  plcBase = "https://plc.directory",
-} = {}) {
-  /** @type {{did: string, handle: string, accessJwt: string, refreshJwt: string, pds: string}|null} */
-  let session = null;
-  try {
-    session = JSON.parse(storageGet(storage, SESSION_KEY) || "null");
-  } catch {
-    session = null;
-  }
+export async function sendXrpc(
+  fetchImpl,
+  url,
+  { method = "GET", body, token } = {},
+) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetchImpl(url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return readXrpcResponse(response);
+}
 
-  async function json(res) {
-    const text = await res.text();
-    return text ? JSON.parse(text) : {};
-  }
-
-  async function call(url, { method = "GET", body, token } = {}) {
-    const headers = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetchImpl(url, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const data = await json(res).catch(() => ({}));
-    if (!res.ok) throw new XrpcError(res.status, data.error, data.message);
-    return data;
-  }
-
-  async function resolveHandle(handle) {
-    let lastErr;
-    for (const base of resolverBases) {
-      try {
-        const q = encodeURIComponent(handle);
-        const { did } = await call(
-          `${base}/xrpc/com.atproto.identity.resolveHandle?handle=${q}`,
-        );
-        if (did) return did;
-      } catch (err) {
-        lastErr = err;
-      }
-    }
-    throw lastErr || new Error(`Could not resolve handle ${handle}`);
-  }
-
-  async function resolvePds(did) {
-    const doc = await call(didDocUrl(did, plcBase));
-    const pds = pdsFromDidDoc(doc);
-    if (!pds) throw new Error("No PDS found in DID document");
-    return pds;
-  }
-
-  function save(next) {
-    session = next;
-    storageSet(storage, SESSION_KEY, next ? JSON.stringify(next) : null);
-  }
-
-  async function refresh() {
-    const data = await call(
-      `${session.pds}/xrpc/com.atproto.server.refreshSession`,
-      {
-        method: "POST",
-        token: session.refreshJwt,
-      },
-    );
-    save({
-      ...session,
-      accessJwt: data.accessJwt,
-      refreshJwt: data.refreshJwt,
-      handle: data.handle || session.handle,
-    });
-  }
-
-  const isExpired = (err) =>
-    err instanceof XrpcError &&
-    (err.status === 401 || err.status === 400) &&
-    err.error === "ExpiredToken";
-
-  async function xrpcPost(nsid, body) {
-    if (!session) throw new Error("Not logged in");
-    const go = () =>
-      call(`${session.pds}/xrpc/${nsid}`, {
-        method: "POST",
-        body,
-        token: session.accessJwt,
-      });
+/**
+ * Turn a username (handle) into the account's permanent id (DID), trying each
+ * configured handle resolver in turn.
+ * @param {typeof fetch} fetchImpl - the fetch to send with (injected for tests)
+ * @param {string[]} resolverBases handle resolver URLs
+ * @param {string} handle e.g. "alice.bsky.social"
+ * @returns {Promise<string>} the DID
+ * @throws {Error} when no resolver knows the handle
+ */
+export async function resolveHandle(fetchImpl, resolverBases, handle) {
+  let lastError;
+  for (const base of resolverBases) {
     try {
-      return await go();
-    } catch (err) {
-      if (!isExpired(err)) throw err;
-      await refresh();
-      return go();
+      const encodedHandle = encodeURIComponent(handle);
+      const { did: resolvedDid } = await sendXrpc(
+        fetchImpl,
+        `${base}/xrpc/com.atproto.identity.resolveHandle?handle=${encodedHandle}`,
+      );
+      if (resolvedDid) return resolvedDid;
+    } catch (error) {
+      lastError = error;
     }
   }
-
-  const uriOf = (collection, rkey) =>
-    `at://${session.did}/${collection}/${rkey}`;
-
-  return {
-    kind: "atproto",
-    /** @returns {string|null} logged-in DID */
-    get did() {
-      return session?.did ?? null;
-    },
-    /** @returns {string|null} logged-in handle */
-    get handle() {
-      return session?.handle ?? null;
-    },
-    /** @returns {boolean} */
-    get loggedIn() {
-      return Boolean(session);
-    },
-    /**
-     * Log in: handle → DID → DID doc → PDS → createSession.
-     * @param {string} identifier handle (e.g. alice.bsky.social) or DID
-     * @param {string} appPassword
-     * @returns {Promise<{did: string, handle: string}>}
-     */
-    async login(identifier, appPassword) {
-      const id = identifier.trim().replace(/^@/, "");
-      const did = id.startsWith("did:") ? id : await resolveHandle(id);
-      const pds = await resolvePds(did);
-      const data = await call(`${pds}/xrpc/com.atproto.server.createSession`, {
-        method: "POST",
-        body: { identifier: id, password: appPassword },
-      });
-      save({
-        did: data.did,
-        handle: data.handle,
-        accessJwt: data.accessJwt,
-        refreshJwt: data.refreshJwt,
-        pds,
-      });
-      return { did: data.did, handle: data.handle };
-    },
-    /** Log out (best-effort server-side deleteSession) and clear local session. */
-    async logout() {
-      const s = session;
-      save(null);
-      if (s) {
-        await call(`${s.pds}/xrpc/com.atproto.server.deleteSession`, {
-          method: "POST",
-          token: s.refreshJwt,
-        }).catch(() => {});
-      }
-    },
-    /**
-     * @param {object} record app.communitymap.event record
-     * @returns {Promise<{uri: string, cid: string}>}
-     */
-    createEvent(record) {
-      return xrpcPost("com.atproto.repo.createRecord", {
-        repo: session?.did,
-        collection: EVENT_NSID,
-        record: { ...record, $type: EVENT_NSID },
-      });
-    },
-    /**
-     * @param {string} rkey @param {object} record
-     * @returns {Promise<{uri: string, cid: string}>}
-     */
-    updateEvent(rkey, record) {
-      return xrpcPost("com.atproto.repo.putRecord", {
-        repo: session?.did,
-        collection: EVENT_NSID,
-        rkey,
-        record: { ...record, $type: EVENT_NSID },
-      });
-    },
-    /** @param {string} rkey @returns {Promise<{uri: string}>} */
-    async deleteEvent(rkey) {
-      await xrpcPost("com.atproto.repo.deleteRecord", {
-        repo: session?.did,
-        collection: EVENT_NSID,
-        rkey,
-      });
-      return { uri: uriOf(EVENT_NSID, rkey) };
-    },
-    /**
-     * @param {string} eventUri @param {string} hashtag
-     * @returns {Promise<{uri: string, cid: string}>}
-     */
-    createListener(eventUri, hashtag) {
-      return xrpcPost("com.atproto.repo.createRecord", {
-        repo: session?.did,
-        collection: LISTENER_NSID,
-        record: buildListenerRecord(eventUri, hashtag),
-      });
-    },
-  };
+  throw lastError || new Error(`Could not resolve handle ${handle}`);
 }

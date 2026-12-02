@@ -3,30 +3,122 @@
 /** Card <article> for an event by name. */
 export const card = (page, name) => page.locator('article.card', { hasText: name });
 
+/**
+ * The event detail pane (#14). It replaced the old detail dialog: opening an event
+ * routes to #/event/<host DID>/<record key> and shows the event in this region.
+ */
+export const detailPane = (page) => page.getByRole('region', { name: 'Event details' });
+
 /** Wait until the feed has rendered at least one card. */
 export async function openFeed(page) {
   await page.goto('/');
   await page.locator('article.card').first().waitFor();
 }
 
-/** ISO string `hours` from now. */
-export const inHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+/** Milliseconds in one hour. */
+const ONE_HOUR_MS = 3_600_000;
 
-/** datetime-local value (local time, minutes precision) `hours` from now. */
+/** ISO string `hours` from now. */
+export const inHours = (hours) => new Date(Date.now() + hours * ONE_HOUR_MS).toISOString();
+
+/** The time zone the compose form defaults to (see frontend/src/filters.js EVENT_DISPLAY_TIME_ZONE). */
+const PACIFIC_TIME_ZONE = 'America/Los_Angeles';
+
+/** Formats an instant as Pacific wall-clock parts, for building datetime-local values. */
+const pacificWallClockFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: PACIFIC_TIME_ZONE,
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/**
+ * datetime-local value in the form's default Pacific time, `hours` from now.
+ * @param {number} hours - how many hours from now the value should be
+ * @returns {string} - a "YYYY-MM-DDTHH:mm" string in Pacific wall-clock time
+ */
 export function localInput(hours) {
-  const d = new Date(Date.now() + hours * 3_600_000);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const wallClockParts = pacificWallClockFormatter.formatToParts(Date.now() + hours * ONE_HOUR_MS);
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    wallClockParts.map(({ type, value }) => [type, value]),
+  );
+  return `${year}-${month}-${day}T${hour}:${minute}`;
 }
 
-/** Fill and submit the "New event" dialog in demo mode. */
-export async function createEvent(page, { name, location, tags = '', hashtag = '' }) {
-  await page.getByRole('button', { name: 'New event' }).click();
+/** A spot on campus (Geisel Library), for events that need a map position. */
+export const CAMPUS_POSITION = Object.freeze({ lat: '32.8812', lng: '-117.2375' });
+
+/** The event record type (NSID), as simulated commits name their collection. */
+export const EVENT_COLLECTION = 'app.communitymap.event';
+
+/**
+ * A lexicon-valid event record (lexicons/app/communitymap/event.json), for simulated
+ * PDS commits sent with commit(). It starts in two hours and lasts an hour.
+ * @param {string} name - the event's name (make it unique per test run)
+ * @returns {object} - the record, ready to commit
+ */
+export function eventRecord(name) {
+  return {
+    $type: EVENT_COLLECTION,
+    name,
+    description: 'Indexer lifecycle test',
+    startsAt: inHours(2),
+    endsAt: inHours(3),
+    location: { name: 'Price Center', ...CAMPUS_POSITION },
+    tags: ['indexer-test'],
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Fill in an event's map position on the compose form: every event needs one
+ * (lexicons/app/communitymap/event.json requires location.lat and .lng).
+ * @param {import('@playwright/test').Locator} form - the compose dialog
+ * @param {{lat: string, lng: string}} [position] - where the event is
+ * @returns {Promise<void>} - resolves once both fields are filled
+ */
+export async function fillPosition(form, position = CAMPUS_POSITION) {
+  await form.getByLabel('Latitude').fill(position.lat);
+  await form.getByLabel('Longitude').fill(position.lng);
+}
+
+/**
+ * Log in on the login dialog's App password tab. In `?mock` mode the in-browser fake
+ * PDS accepts any password, so no Bluesky account is needed.
+ * @param {import('@playwright/test').Page} page - the app page
+ * @param {string} handle - the handle to log in as, e.g. "host.test"
+ * @returns {Promise<void>} - resolves once the "Create event" button is offered
+ */
+export async function logInWithAppPassword(page, handle) {
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab', { name: 'App password' }).click();
+  const panel = dialog.getByRole('tabpanel', { name: 'App password' });
+  await panel.getByLabel('Bluesky handle').fill(handle);
+  await panel.locator('input[type=password]').fill('any-app-password');
+  await panel.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('button', { name: 'Create event', exact: true }).waitFor();
+}
+
+/**
+ * Fill and submit the "Create event" dialog in demo mode. Leaves the page on the new
+ * event's detail pane (#8).
+ * @param {import('@playwright/test').Page} page - the open feed
+ * @param {{name: string, location: string, tags?: string, hashtag?: string,
+ *   position?: {lat: string, lng: string}}} event - what to type: the name, place name,
+ *   comma-separated tags, Bluesky hashtag, and map position (default: CAMPUS_POSITION)
+ * @returns {Promise<void>} - resolves once the event's card is in the feed
+ */
+export async function createEvent(
+  page,
+  { name, location, tags = '', hashtag = '', position = CAMPUS_POSITION },
+) {
+  await page.getByRole('button', { name: 'Create event' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Event name').fill(name);
   await dialog.getByLabel('Starts').fill(localInput(1));
   await dialog.getByLabel('Ends').fill(localInput(3));
   await dialog.getByLabel('Location name').fill(location);
+  await fillPosition(dialog, position);
   if (tags) await dialog.getByLabel('Tags').fill(tags);
   if (hashtag) await dialog.getByLabel(/Bluesky hashtag/).fill(hashtag);
   await dialog.getByRole('button', { name: 'Create event' }).click();
@@ -35,11 +127,11 @@ export async function createEvent(page, { name, location, tags = '', hashtag = '
 
 /** Simulate a Jetstream commit (what the real firehose would deliver). */
 export async function commit(request, did, collection, operation, rkey, record) {
-  const res = await request.post('/api/dev/records', {
+  const response = await request.post('/api/dev/records', {
     data: { did, time_us: Date.now() * 1000, kind: 'commit',
       commit: { operation, collection, rkey, cid: `cid-${Date.now()}`, record } },
   });
-  if (!res.ok()) throw new Error(`commit failed: ${res.status()}`);
+  if (!response.ok()) throw new Error(`commit failed: ${response.status()}`);
 }
 
 /** Read the demo DID the browser is posting as. */

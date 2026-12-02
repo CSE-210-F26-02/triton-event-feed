@@ -12,43 +12,67 @@ import { getStorage, storageGet, storageSet } from "./util.js";
 
 /**
  * Create a cache.
- * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [opts]
- * @returns {Cache}
+ * @param {{storage?: Storage|null, prefix?: string, now?: () => number}} [options] -
+ *   where entries are kept (default localStorage; null caches nothing), the key prefix
+ *   that marks this cache's entries, and the clock stamped on each entry
+ * @returns {Cache} - get/set/remove/clear over that storage
  */
 export function createCache({
   storage = getStorage("localStorage"),
   prefix = "cm:cache:",
   now = Date.now,
 } = {}) {
-  const keyOf = (k) => prefix + k;
+  const keyOf = (key) => prefix + key;
 
+  /**
+   * Read an entry.
+   * @param {string} key - the entry's key (without the prefix)
+   * @returns {CacheEntry|null} - the entry, or null when missing or unreadable
+   */
   function get(key) {
-    const raw = storageGet(storage, keyOf(key));
-    if (!raw) return null;
+    const storedJson = storageGet(storage, keyOf(key));
+    if (!storedJson) return null;
     try {
-      const entry = JSON.parse(raw);
+      const entry = JSON.parse(storedJson);
       return entry && "value" in entry ? entry : null;
     } catch {
       return null;
     }
   }
 
+  /**
+   * Save an entry, stamped with the current time. When storage is full, this cache's
+   * old entries are dropped and the save is tried once more.
+   * @param {string} key - the entry's key (without the prefix)
+   * @param {any} value - any JSON-serializable value
+   * @returns {boolean} - true when the entry was saved
+   */
   function set(key, value) {
-    const raw = JSON.stringify({ value, savedAt: now() });
-    if (storageSet(storage, keyOf(key), raw)) return true;
+    const serializedEntry = JSON.stringify({ value, savedAt: now() });
+    if (storageSet(storage, keyOf(key), serializedEntry)) return true;
     clear(); // probably quota: drop our old entries and retry once
-    return storageSet(storage, keyOf(key), raw);
+    return storageSet(storage, keyOf(key), serializedEntry);
   }
 
+  /**
+   * Delete one entry.
+   * @param {string} key - the entry's key (without the prefix)
+   * @returns {void}
+   */
   function remove(key) {
     storageSet(storage, keyOf(key), null);
   }
 
+  /**
+   * Delete every entry of this cache (other keys in the storage are kept).
+   * @returns {void}
+   */
   function clear() {
     try {
-      for (let i = storage.length - 1; i >= 0; i--) {
-        const k = storage.key(i);
-        if (k && k.startsWith(prefix)) storage.removeItem(k);
+      for (let index = storage.length - 1; index >= 0; index--) {
+        const storageKey = storage.key(index);
+        if (storageKey && storageKey.startsWith(prefix))
+          storage.removeItem(storageKey);
       }
     } catch {
       /* storage unavailable */

@@ -1,35 +1,20 @@
-/* Community Map — mobile-first, light/dark, accessible. */
+/* Triton Event Feed — mobile-first, light theme, accessible. */
 :root {
   --bg: #ffffff;
-  --surface: #f4f6f9;
-  --text: #121820;
-  --muted: #55606e;
-  --border: #d5dbe3;
-  --accent: #0b5cad;
+  --surface: #f3f7fc;
+  --text: #142b49;
+  --muted: #52657b;
+  --border: #d9e2ed;
+  --accent: #005e9e;
   --accent-text: #ffffff;
   --live: #0a7a3d;
   --soon: #a35200;
   --danger: #b3261e;
-  --focus: #ffb400;
+  --focus: #ffcc00;
   --radius: 12px;
   --gap: 1rem;
   --tap: 44px;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #10161f;
-    --surface: #19212c;
-    --text: #e8edf3;
-    --muted: #a3afbd;
-    --border: #2d3846;
-    --accent: #6cb2ff;
-    --accent-text: #0a1520;
-    --live: #4fd18b;
-    --soon: #ffb35c;
-    --danger: #ff8a80;
-  }
+  color-scheme: light;
 }
 
 *,
@@ -39,6 +24,9 @@
 }
 
 body {
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -48,6 +36,19 @@ body {
     "Segoe UI",
     Roboto,
     sans-serif;
+}
+/* No CSS filter here: a blur() on this full-screen layer cost seconds of painting on
+   phones without a fast GPU (Lighthouse: 2.4 s of main-thread work, LCP 6.2 s). The
+   photo is stretched to cover the screen, which already softens it. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.66)),
+    url("./assets/page-background.webp") center / cover no-repeat;
 }
 
 a {
@@ -83,23 +84,75 @@ a {
 }
 
 .site-header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.75rem var(--gap);
+  gap: 1rem;
+  padding: 1.5rem var(--gap);
+  background: rgb(255 249 226 / 0.5);
   border-bottom: 1px solid var(--border);
 }
 .site-title {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.5rem, 1.5vw, 1rem);
   margin: 0;
-  font-size: 1.25rem;
+  font-size: clamp(1.55rem, 5.2vw, 3.5rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  text-align: center;
+}
+.site-title__icon {
+  display: block;
+  flex-shrink: 0;
+  width: clamp(2.5rem, 7vw, 4.75rem);
+  height: auto;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+}
+.site-title__text {
+  color: #142b49;
+}
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .site-title__text {
+    background: linear-gradient(
+      105deg,
+      #142b49 0%,
+      #005e9e 38%,
+      #b49629 70%,
+      #ffcc00 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
 }
 .account {
+  grid-column: 3;
+  justify-self: end;
+  /* One row of header buttons is reserved before they are drawn (no layout shift). */
+  min-height: var(--tap);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.5rem;
+}
+@media (max-width: 63.99rem) {
+  .site-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .site-title {
+    grid-column: 1;
+  }
+  .account {
+    grid-column: 1;
+    justify-self: center;
+    justify-content: center;
+  }
 }
 
 main {
@@ -128,12 +181,35 @@ select {
   min-height: var(--tap);
 }
 
+/*
+ * Buttons and chips are flex boxes: their content is centred, and long text wraps onto
+ * a second line inside the button instead of overflowing it. max-width keeps a button
+ * inside its container on narrow phones; overflow-wrap breaks a word (e.g. a long
+ * handle or #hashtag) when there is no space to wrap at.
+ */
+.btn,
+.chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.25;
+}
+
 .btn {
   min-width: var(--tap);
   padding: 0.5rem 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 .btn--primary,
@@ -150,6 +226,21 @@ select {
 .btn:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+.btn--gold,
+.btn--gold[aria-pressed="true"] {
+  background: #ffcc00;
+  border-color: #ffcc00;
+  color: #142b49;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.btn--gold:hover {
+  background: #f2c200;
+  border-color: #f2c200;
+}
+.btn--gold[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px #142b49;
 }
 
 .linklike {
@@ -181,17 +272,112 @@ textarea {
 /* Filters */
 .filters {
   display: grid;
-  gap: 0.5rem;
-  margin-bottom: var(--gap);
+  align-content: center;
+  gap: 1rem;
+  min-height: 7.5rem;
+  padding: 1.25rem clamp(0.5rem, 2vw, 1.5rem);
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.7);
 }
+/*
+ * group | search | near me on one line when there is room. It is a wrapping flex row,
+ * so on a narrow phone the search box (which grows most) takes its own line and
+ * nothing is squeezed out of the card. The sort control sits below, beside the tag
+ * chips (.filters__extras).
+ */
 .filters__row {
-  display: grid;
-  gap: 0.5rem;
-  grid-template-columns: 1fr;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 12px;
 }
-@media (min-width: 40rem) {
-  .filters__row {
-    grid-template-columns: 2fr 1fr auto auto;
+.filters__row select,
+.filters__placeholder--select {
+  flex: 1.5 1 6rem;
+}
+.filters__row input,
+.filters__placeholder--search {
+  flex: 5 1 12rem;
+}
+.filters__row .btn,
+.filters__placeholder--button {
+  flex: 1 1 5rem;
+}
+/* Tag chips on the left, the sort control pushed to the right edge. */
+.filters__extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.filters__extras select,
+.filters__extras .filters__placeholder--select {
+  width: auto;
+  min-width: 9rem;
+  margin-inline-start: auto;
+  background: rgb(255 255 255 / 0.7);
+}
+/* The real sort select is a regular control here, so its stand-in matches its height. */
+.filters__extras .filters__placeholder--select {
+  height: auto;
+  min-height: var(--tap);
+}
+/* Stand-ins for the filter controls until the script draws them (see index.html). */
+.filters__placeholder {
+  height: 55px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid var(--border);
+}
+.filters__row select,
+.filters__row input,
+.filters__row .btn {
+  width: 100%;
+  min-height: 55px;
+  padding: 0.75rem clamp(0.25rem, 1vw, 0.75rem);
+  border-radius: 10px;
+  font-size: clamp(0.6875rem, 1.5vw, 0.9375rem);
+}
+.filters__row select,
+.filters__row input {
+  height: 55px;
+}
+.filters__row select,
+.filters__row input {
+  background: rgb(255 255 255 / 0.7);
+}
+.filters .chip {
+  min-height: 36px;
+  padding: 0.375rem clamp(0.25rem, 1vw, 0.75rem);
+  font-size: clamp(0.6875rem, 1.5vw, 0.875rem);
+}
+.filters > *,
+.filters__row > :not(.visually-hidden) {
+  min-width: 0;
+}
+.filters__row .btn--gold {
+  font-size: 1rem;
+  font-weight: 600;
+}
+/* The tag row keeps its height while the tags load, so nothing below it jumps. */
+.filters .chips {
+  min-height: 36px;
+}
+@media (max-width: 47.99rem) {
+  /*
+   * On phones the tags are one row that scrolls sideways (inside the card; the page
+   * itself never scrolls sideways), so the row is always one chip tall.
+   */
+  .filters .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .filters .chips > * {
+    flex: 0 0 auto;
   }
 }
 
@@ -216,23 +402,384 @@ textarea {
   color: var(--accent-text);
 }
 
-/* Tabs */
-.tabs {
-  display: flex;
-  gap: 0.25rem;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: var(--gap);
+/* Events and map share one workspace. */
+.events-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: 1rem;
+  height: clamp(28rem, calc(100dvh - 19rem), 48rem);
 }
-[role="tab"] {
-  padding: 0.5rem 1.25rem;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  background: none;
+.events-sidebar,
+.events-map {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg);
+}
+.events-sidebar {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.7);
+}
+.events-sidebar__header {
+  display: flex;
+  align-items: center;
+  /* Room for the date button before it is drawn. */
+  min-height: calc(var(--tap) + 2rem);
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 1rem;
+  border-bottom: 1px solid var(--border);
+  background: rgb(255 227 113 / 0.7);
+}
+.events-sidebar__title {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.date-filter__trigger {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid #ead898;
+  border-radius: 10px;
+  background: #ffec9f;
+  color: var(--text);
   cursor: pointer;
 }
-[role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--accent);
+.date-filter__trigger:hover,
+.date-filter__trigger--active {
+  background: #ffcc00;
+  border-color: #ffcc00;
+}
+.calendar-icon {
+  position: relative;
+  width: 19px;
+  height: 18px;
+  border: 1.8px solid currentColor;
+  border-radius: 4px;
+}
+.calendar-icon::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  border-top: 1.8px solid currentColor;
+}
+.calendar-icon::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 3px;
+  width: 2px;
+  height: 5px;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow: 8px 0 0 currentColor;
+}
+.date-picker {
+  position: fixed;
+  inset: auto;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: 0;
+  padding: 1rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 12px 40px #ffec9f;
+  z-index: 1100;
+}
+.date-picker__heading,
+.date-picker__month,
+.date-picker__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.date-picker__heading h3 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.date-picker__close,
+.date-picker__month button {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 1.5rem;
+}
+.date-picker__modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-top: 0.75rem;
+  background: var(--surface);
+  border-radius: 10px;
+}
+.date-picker__modes button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.date-picker__modes [aria-pressed="true"] {
+  background: #ffcc00;
+  color: #142b49;
+}
+.date-picker__hint,
+.date-picker__summary {
+  margin: 0.75rem 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.date-picker__month {
+  margin: 0.5rem 0;
   font-weight: 600;
+}
+.date-picker__weekdays,
+.date-picker__days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  text-align: center;
+}
+.date-picker__weekdays {
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.date-picker__day {
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.date-picker__day:hover {
+  background: var(--surface);
+}
+.date-picker__day--today {
+  border-color: var(--accent);
+}
+.date-picker__day[aria-pressed="true"] {
+  background: #ffcc00;
+  color: #142b49;
+  font-weight: 600;
+}
+.date-picker__range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.date-picker__range label {
+  min-width: 0;
+  font-size: 0.75rem;
+}
+.date-picker__range input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.375rem;
+  font-size: 0.8125rem;
+}
+.date-picker__actions {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.events-sidebar .list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0.75rem 0.75rem;
+}
+.events-sidebar .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.events-sidebar .card {
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.events-sidebar .day__title {
+  font-size: 1rem;
+}
+.events-sidebar .notice {
+  font-size: 0.875rem;
+  background: #fff9e2;
+}
+.events-map {
+  overflow: hidden;
+}
+.events-map #map {
+  height: 100%;
+}
+.events-map #map > .notice,
+.events-map #map > [role="status"] {
+  margin: 1rem;
+}
+/* Holds the map's place (same size) until it loads; see createMapView. */
+.events-map #map > .map-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+/* Event detail pane (#14): occupies the map's column while an event is open. */
+.events-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.92);
+}
+.events-detail[hidden],
+.events-map[hidden] {
+  display: none;
+}
+.detail {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem clamp(0.75rem, 3vw, 1.5rem) 1.5rem;
+  overflow-wrap: anywhere;
+}
+.detail p {
+  margin: 0;
+}
+.detail__toolbar,
+.detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.detail__toolbar {
+  justify-content: space-between;
+}
+.detail__header {
+  display: grid;
+  gap: 0.375rem;
+}
+.detail__title {
+  margin: 0;
+  font-size: clamp(1.35rem, 4vw, 1.9rem);
+  line-height: 1.2;
+}
+.detail__title:focus {
+  outline: none;
+}
+.detail__ended {
+  font-weight: 600;
+}
+.detail__updated {
+  font-size: 0.875rem;
+}
+.detail__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.375rem 1rem;
+  margin: 0;
+}
+.detail__facts dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+.detail__facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.detail__address {
+  display: block;
+}
+.chip--static {
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+}
+.detail__map {
+  height: 14rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+.detail__map > p {
+  margin: 1rem;
+}
+.detail__section h3 {
+  margin: 0.5rem 0;
+  font-size: 1.05rem;
+}
+.detail--missing,
+.detail--error {
+  justify-items: start;
+}
+/* Subscriptions (#19): privacy help text and the My subscriptions page. */
+.detail__privacy {
+  font-size: 0.875rem;
+}
+.subscriptions__unavailable-list {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.subscriptions__unavailable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+@media (max-width: 47.99rem) {
+  .events-layout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  /* On phones the detail is a full-width page; "Back to map" returns to the list. */
+  .events-layout[data-view="detail"] .events-sidebar,
+  .events-layout[data-view="subscriptions"] .events-sidebar {
+    display: none;
+  }
+  .events-detail {
+    overflow-y: visible;
+  }
+  .detail__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detail__facts dd + dt {
+    margin-top: 0.25rem;
+  }
+  /*
+   * A fixed height (the list scrolls inside it), so the map below does not move down
+   * when the events arrive and replace "Loading events…".
+   */
+  .events-sidebar {
+    height: 24rem;
+  }
+  .events-map {
+    height: 28rem;
+  }
 }
 
 /* List */
@@ -298,6 +845,9 @@ textarea {
 .badge--updated {
   color: var(--accent);
 }
+.badge--ended {
+  color: var(--muted);
+}
 
 .notice {
   padding: 0.75rem 1rem;
@@ -307,6 +857,9 @@ textarea {
 }
 .notice--error {
   border-left-color: var(--danger);
+}
+.notice.detail__ended {
+  border-left-color: var(--muted);
 }
 .empty,
 .loading {
@@ -321,9 +874,9 @@ textarea {
 
 /* Map */
 .map {
-  height: min(70vh, 36rem);
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
+  height: 100%;
+  width: 100%;
+  background: var(--surface);
 }
 
 /* Dialogs */
@@ -357,6 +910,21 @@ textarea {
 .compose {
   display: grid;
   gap: 0.75rem;
+}
+/* Let form fields shrink inside the dialog on narrow phones instead of overflowing. */
+.compose .field-row,
+.compose .field,
+.compose input,
+.compose select,
+.compose textarea {
+  min-width: 0;
+}
+.compose input[type="datetime-local"] {
+  max-width: 100%;
+}
+/* Keep the start and end fields top-aligned when only one shows an inline error. */
+.compose .field-row {
+  align-items: start;
 }
 .field {
   display: grid;
@@ -394,6 +962,18 @@ textarea {
 .form-status:empty {
   display: none;
 }
+/* In-page "Delete this event?" panel (src/views/deleteConfirmation.js). In the
+   detail view's wrapping action row it takes a line of its own. */
+.delete-confirm {
+  flex-basis: 100%;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+}
+.delete-confirm p {
+  margin: 0;
+}
 
 /* Toasts */
 .toasts {
@@ -426,9 +1006,72 @@ textarea {
   }
 }
 
-.badge--ended {
-  color: var(--muted);
+/* Login dialog tabs (#4): "Bluesky" (OAuth, default) and "App password". */
+.login-tabs [role="tablist"] {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: var(--gap);
+  border-bottom: 1px solid var(--border);
 }
-.notice--ended {
-  border-left-color: var(--muted);
+.login-tabs [role="tab"] {
+  flex: 1;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.login-tabs [role="tab"][aria-selected="true"] {
+  margin-bottom: -1px;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.login-tabs [role="tab"]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Detail pane action menus: Get directions (#21), Add to calendar (#22)
+   (src/views/actionMenu.js). */
+.menu {
+  position: relative;
+}
+.menu__panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  display: grid;
+  gap: 0.125rem;
+}
+.menu__panel[hidden] {
+  display: none;
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--surface);
 }

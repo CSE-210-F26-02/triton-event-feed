@@ -1,0 +1,347 @@
+"""
+Turns live changes from the AT Protocol network into event-index updates.
+
+Background for newcomers (full glossary:
+docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md): every user keeps
+their own data, as JSON "records", in their own account (a "repository").
+Each time someone creates, edits or deletes a record, the network announces
+that change, called a "commit". Our Jetstream client (ingest/jetstream.py)
+receives those commits and hands each one to the CommitProcessor here, which
+decides what it means for Triton Event Feed:
+
+  * an event record (app.communitymap.event): add, update or remove the
+    event in our searchable index and tell its subscribers what changed;
+  * a listener record (app.communitymap.listener): remember that a host wants
+    their Bluesky posts with a hashtag shown on their event;
+  * a subscription record (app.communitymap.subscription): remember that the
+    account that saved it (its DID) wants notifications about an event;
+  * a Bluesky post (app.bsky.feed.post) from such a host: attach it to the
+    event as an announcement.
+
+Network-free: everything external (store, notifier, handle lookup, clock) is
+injected, so tests can drive it with plain dictionaries. The pieces it builds
+on live in their own modules: ingest/commit.py (parsing a commit),
+ingest/indexing.py (saving an event and announcing its changes) and
+ingest/hashtags.py (reading a post's hashtags).
+
+Each newly indexed event also leaves a propagation sample (createdAt to
+indexing time) in the store: the propagation-time metric of PRD 3.1.2.
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+from abc import abstractmethod
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any, Protocol
+
+from atproto_ids import (
+    EVENT_NSID,
+    LISTENER_NSID,
+    POST_NSID,
+    SUBSCRIPTION_NSID,
+    parse_at_uri,
+)
+from ingest.commit import Commit, parse_commit
+from ingest.hashtags import extract_hashtags
+from ingest.indexing import cancel_event, index_event
+from lexicon import (
+    InvalidRecord,
+    parse_event,
+    parse_listener,
+    parse_subscription,
+)
+from models import EventUpdate, IndexedEvent, Listener
+from notify.base import Notifier
+from store.base import EventStore
+from utils.clock import utcnow
+
+logger = logging.getLogger(__name__)
+
+_MAX_LOGGED_ERRORS = 3
+MILLISECONDS_PER_SECOND = 1000
+
+ListenersChanged = Callable[[list[str]], None | Awaitable[None]]
+
+
+def propagation_milliseconds(
+    created_at: datetime, indexed_at: datetime
+) -> int:
+    """
+    Time an event took from its creation to our index, in milliseconds.
+
+    :param created_at: the record's createdAt, as written by the host's app.
+    :param indexed_at: when we indexed it.
+    :returns: the whole milliseconds between the two, or 0 when createdAt is
+        later than indexed_at (the publisher's clock is ahead of ours).
+    """
+    elapsed_seconds = (indexed_at - created_at).total_seconds()
+    return max(int(elapsed_seconds * MILLISECONDS_PER_SECOND), 0)
+
+
+class HandleLookup(Protocol):
+    """
+    Anything that can turn an account id (DID) into a username (handle).
+
+    A DID such as "did:plc:ab12cd" is an account's permanent id; a handle such
+    as "tritonfood.bsky.social" is the readable name we show next to an event.
+    """
+
+    @abstractmethod
+    async def resolve(self, did: str) -> str | None:
+        """
+        Look up the current username of one account.
+
+        :param did: the account's permanent id, e.g. "did:plc:ab12cd".
+        :returns: the handle, e.g. "tritonfood.bsky.social", or None if it
+            cannot be found.
+        """
+        pass
+
+
+class CommitProcessor:
+    """
+    Applies record changes from the network to our event index.
+
+    Handles four record types: events, listeners (a host's "show my posts
+    with this hashtag on my event"), subscriptions (a user's "notify me about
+    this event") and Bluesky posts from hosts with a listener. Every other
+    record type is ignored.
+    """
+
+    def __init__(
+        self,
+        store: EventStore,
+        notifier: Notifier,
+        handle_resolver: HandleLookup | None = None,
+        on_listeners_changed: ListenersChanged | None = None,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        """
+        Create a processor.
+
+        :param store: the event store.
+        :param notifier: tells subscribers about changes.
+        :param handle_resolver: looks up each author's username (handle)
+            from their account id (DID), or None to skip.
+        :param on_listeners_changed: called with the account ids of every
+            host that now has a listener, whenever that list changes.
+        :param clock: returns the current time (injected for tests).
+        """
+        self.store = store
+        self.notifier = notifier
+        self.handle_resolver = handle_resolver
+        self.on_listeners_changed = on_listeners_changed
+        self.clock = clock
+
+    async def handle(self, message: dict[str, Any]) -> None:
+        """
+        Apply one Jetstream message; unusable messages are ignored.
+
+        :param message: one decoded Jetstream message (untrusted JSON).
+        """
+        commit = parse_commit(message)
+        if commit is None:
+            return
+        if commit.collection == EVENT_NSID:
+            await self._handle_event_commit(commit)
+        elif commit.collection == LISTENER_NSID:
+            await self._handle_listener_commit(commit)
+        elif commit.collection == SUBSCRIPTION_NSID:
+            self._handle_subscription_commit(commit)
+        elif commit.collection == POST_NSID and commit.operation == "create":
+            await self._handle_post_commit(commit)
+
+    # events
+
+    async def _handle_event_commit(self, commit: Commit) -> None:
+        """
+        Add, update or delete one event in the index.
+
+        :param commit: a change to an app.communitymap.event record.
+        """
+        if commit.operation == "delete":
+            await cancel_event(self.store, self.notifier, commit.uri)
+            return
+        try:
+            record = parse_event(commit.record or {})
+        except InvalidRecord as error:
+            logger.info(
+                "skipping invalid event %s: %s",
+                commit.uri,
+                error.problems[:_MAX_LOGGED_ERRORS],
+            )
+            return
+        existing = self.store.get_event(commit.uri)
+        now = self.clock()
+        event = IndexedEvent(
+            uri=commit.uri,
+            cid=commit.cid,
+            author_did=commit.did,
+            author_handle=await self._author_handle(commit.did, existing),
+            source="atproto",
+            record=record,
+            indexed_at=now,
+            updated_at=now,
+        )
+        result = await index_event(self.store, self.notifier, event, existing)
+        if result == "created":
+            self._record_propagation(event)
+
+    def _record_propagation(self, event: IndexedEvent) -> None:
+        """
+        Save how long a newly indexed event took to reach the index.
+
+        Measured from the record's own createdAt (set by the host's app) to
+        the moment we indexed it, so it includes the publisher's clock skew.
+
+        :param event: the event that was just indexed for the first time.
+        """
+        duration_milliseconds = propagation_milliseconds(
+            event.record.created_at, event.indexed_at
+        )
+        self.store.record_propagation(
+            event.uri, event.cid, duration_milliseconds, event.indexed_at
+        )
+        logger.info(
+            "indexed event %s after %dms", event.uri, duration_milliseconds
+        )
+
+    async def _author_handle(
+        self, did: str, existing: IndexedEvent | None
+    ) -> str | None:
+        """
+        Return the author's username, reusing the stored one if known.
+
+        :param did: the author's permanent account id.
+        :param existing: the stored version of the event, or None.
+        :returns: the handle, or None when it cannot be looked up.
+        """
+        if existing is not None and existing.author_handle:
+            return existing.author_handle
+        if self.handle_resolver is None:
+            return None
+        return await self.handle_resolver.resolve(did)
+
+    # listeners
+
+    async def _handle_listener_commit(self, commit: Commit) -> None:
+        """
+        Store or delete a listener record.
+
+        When the set of hosts with a listener changes, on_listeners_changed
+        is told, so the Jetstream client can start following the posts of
+        exactly those accounts.
+
+        :param commit: a change to an app.communitymap.listener record.
+        """
+        before = self.store.listener_dids()
+        if commit.operation == "delete":
+            self.store.delete_listener(commit.uri)
+        else:
+            listener = self._parse_listener(commit)
+            if listener is None:
+                return
+            self.store.upsert_listener(listener)
+        after = self.store.listener_dids()
+        if after != before and self.on_listeners_changed is not None:
+            callback_result = self.on_listeners_changed(after)
+            if inspect.isawaitable(callback_result):
+                await callback_result
+
+    def _parse_listener(self, commit: Commit) -> Listener | None:
+        """
+        Validate a listener record; it must point at the author's own event.
+
+        The check compares account ids: the event's AT URI must start with
+        at://<the listener author's DID>/app.communitymap.event/, so nobody
+        can attach their posts to someone else's event.
+
+        :param commit: a create or update of a listener record.
+        :returns: the listener, or None (and a log line) when it is invalid.
+        """
+        try:
+            record = parse_listener(commit.record)
+        except InvalidRecord as error:
+            logger.info(
+                "skipping invalid listener %s: %s",
+                commit.uri,
+                error.problems[:_MAX_LOGGED_ERRORS],
+            )
+            return None
+        subject = parse_at_uri(record.subject)
+        if (
+            subject is None
+            or subject.did != commit.did
+            or subject.collection != EVENT_NSID
+        ):
+            logger.info(
+                "rejecting listener %s: subject %s not owned by author",
+                commit.uri,
+                record.subject,
+            )
+            return None
+        return Listener(uri=commit.uri, author_did=commit.did, record=record)
+
+    # subscriptions
+
+    def _handle_subscription_commit(self, commit: Commit) -> None:
+        """
+        Store or forget a subscription record, keyed by its author's DID.
+
+        The record's author (commit.did) is the subscriber: only they can
+        write to their own account, so nobody can subscribe someone else.
+        A record that fails validation is forgotten, so an edit that breaks
+        a subscription also ends it.
+
+        :param commit: a change to an app.communitymap.subscription record.
+        """
+        if commit.operation == "delete":
+            self.store.delete_subscription(commit.uri)
+            return
+        try:
+            record = parse_subscription(commit.record)
+        except InvalidRecord as error:
+            logger.info(
+                "skipping invalid subscription %s: %s",
+                commit.uri,
+                error.problems[:_MAX_LOGGED_ERRORS],
+            )
+            self.store.delete_subscription(commit.uri)
+            return
+        self.store.save_subscription(
+            commit.uri, commit.did, record.subject.uri
+        )
+
+    # posts
+
+    async def _handle_post_commit(self, commit: Commit) -> None:
+        """
+        Attach a host's hashtagged Bluesky post to their events.
+
+        The post becomes an announcement on every event that has a listener
+        for one of the post's hashtags.
+
+        :param commit: the creation of an app.bsky.feed.post record.
+        """
+        listeners = self.store.listeners_for_did(commit.did)
+        if not listeners or commit.record is None:
+            return
+        tags = extract_hashtags(commit.record)
+        subjects = {
+            listener.record.subject
+            for listener in listeners
+            if listener.record.hashtag in tags
+        }
+        text = commit.record.get("text") or ""
+        for subject in sorted(subjects):
+            update = EventUpdate(
+                event_uri=subject,
+                text=text,
+                source_uri=commit.uri,
+                created_at=self.clock(),
+            )
+            self.store.add_update(update)
+            await self.notifier.publish(subject, "announcement", text)

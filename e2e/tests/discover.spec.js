@@ -1,6 +1,6 @@
 // Story: a new/transfer student browses what's happening on campus and filters by interest.
 import { test, expect } from '@playwright/test';
-import { card, openFeed } from './helpers.js';
+import { card, detailPane, openFeed } from './helpers.js';
 
 test.describe('Student discovers events', () => {
   test('feed is grouped by day, soonest first', async ({ page }) => {
@@ -19,6 +19,30 @@ test.describe('Student discovers events', () => {
     }
   });
 
+  // The group filter is applied by the backend (?group=), and in ?mock mode by the
+  // in-browser stand-in (frontend/src/stubs/mockApi.js), which must filter the same way.
+  // A group is a link to a group record; until group records exist (#17) its label is
+  // the record's key, e.g. "acm-at-ucsd". The option's value is the record's address.
+  for (const { path, group } of [
+    { path: '/', group: 'acm-at-ucsd' },
+    { path: '/?mock', group: 'rec-club' },
+  ]) {
+    test(`choosing a group shows only that group's events (${path})`, async ({ page }) => {
+      await page.goto(path);
+      await page.locator('article.card').first().waitFor();
+      const cardCountBefore = await page.locator('article.card').count();
+      const option = page.locator('#f-group option', { hasText: `${group} (` });
+      await page.locator('#f-group').selectOption(await option.getAttribute('value'));
+      const cards = page.locator('article.card');
+      await expect(cards.first()).toBeVisible();
+      await expect.poll(() => cards.count()).toBeLessThan(cardCountBefore);
+      for (const shownGroup of await cards.locator('.card__group').allInnerTexts()) {
+        expect(shownGroup).toBe(group);
+      }
+      expect(await cards.locator('.card__group').count()).toBe(await cards.count());
+    });
+  }
+
   test('text search narrows the feed', async ({ page }) => {
     await openFeed(page);
     await page.getByPlaceholder('Search events').fill('rust');
@@ -28,10 +52,13 @@ test.describe('Student discovers events', () => {
 
   test('opening an event shows its details', async ({ page }) => {
     await openFeed(page);
-    await page.getByRole('button', { name: 'Engineering Career Fair' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('heading', { name: 'Engineering Career Fair' })).toBeVisible();
-    await expect(dialog.getByText('Updates')).toBeVisible();
+    // Search first: events other stories add can push a seeded event off the first page.
+    await page.getByPlaceholder('Search events').fill('Engineering Career Fair');
+    await card(page, 'Engineering Career Fair').getByRole('button', { name: 'Engineering Career Fair' }).click();
+    const pane = detailPane(page);
+    await expect(pane.getByRole('heading', { name: 'Engineering Career Fair' })).toBeVisible();
+    await expect(pane.getByRole('heading', { name: 'Updates' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/event\//);
   });
 
   test('layout fits the screen without horizontal scrolling', async ({ page }) => {
