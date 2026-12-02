@@ -27,6 +27,17 @@ ETAG_HASH_LENGTH = 24
 ETAG_LIST_SEPARATOR = ","
 IF_NONE_MATCH_HEADER = "if-none-match"
 
+# The OpenAPI reference's entry for the 304 answer; routes that reply with
+# cached_json_response pass it as responses= so /docs lists it.
+NOT_MODIFIED_OPENAPI_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status.HTTP_304_NOT_MODIFIED: {
+        "description": (
+            "Not Modified: the If-None-Match header names the current ETag;"
+            " the body is empty."
+        )
+    }
+}
+
 
 def etag_for(payload: Any) -> str:
     """

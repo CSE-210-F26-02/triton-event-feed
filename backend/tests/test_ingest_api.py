@@ -181,6 +181,30 @@ def test_import_ical_unparseable_feed_is_reported_as_invalid() -> None:
     assert store.events == {}
 
 
+def test_import_ical_reports_only_unparseable_feeds_as_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A ValueError that is not InvalidCalendarFeedError is a bug, not a bad
+    # feed: it must not be answered with "not a valid iCalendar file".
+    async def failing_import(*arguments: object, **keywords: object) -> int:
+        """
+        Stand in for import_feed with an unrelated bug in it.
+
+        :param arguments: ignored.
+        :param keywords: ignored.
+        :returns: never.
+        :raises ValueError: always.
+        """
+        raise ValueError("a bug elsewhere")
+
+    monkeypatch.setattr(imports, "import_feed", failing_import)
+    client, _store = make_app()
+    with pytest.raises(ValueError, match="a bug elsewhere"):
+        client.post(
+            "/api/import/ical", json={"url": "https://cal.example.edu/x.ics"}
+        )
+
+
 def test_import_ical_rejects_private_host() -> None:
     client, _store = make_app()
     response = client.post(

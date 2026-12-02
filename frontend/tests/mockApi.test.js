@@ -68,6 +68,8 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
       `/api/event?uri=${encodeURIComponent("at://did:plc:x/app.communitymap.event/nope")}`,
     );
     expect(missing.status).toBe(404);
+    // The same body as the backend's (FastAPI's HTTPException).
+    expect(missing.body).toEqual({ detail: "event not found" });
   });
 
   it("uses strongRef groups and labels the group facets readably", async () => {

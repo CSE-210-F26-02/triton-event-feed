@@ -76,7 +76,7 @@ py-modules = ["main", "config", "models", "atproto_ids", "seed"]
 [tool.setuptools.packages.find]
 include = [
   "api*", "store*", "ingest*", "notify*", "utils*", "lexicon*", "identity*",
-  "jobs*",
+  "jobs*", "domain*",
 ]
 
 # Coverage of the backend's own code (`pytest --cov`, run by CI): the tests

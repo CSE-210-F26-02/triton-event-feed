@@ -42,7 +42,6 @@ from atproto_ids import EVENT_NSID, record_key_of
 # Paging limits for EventQuery: how many events one page holds.
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
-BBOX_PARTS = 4
 
 # Valid coordinate ranges, in degrees.
 MIN_LATITUDE, MAX_LATITUDE = -90.0, 90.0
@@ -263,14 +262,33 @@ class EventUpdate(_Camel):
 
 NotificationKind = Literal["updated", "deleted", "announcement", "expired"]
 
+# The JSON key of Notification.subscriber_did. The frontend and the live
+# stream already read "subscriberId", so the key keeps that name although
+# the value is a DID (and the store's column is subscriber_did).
+SUBSCRIBER_JSON_KEY = "subscriberId"
+
 
 class Notification(_Camel):
     """
-    One message for one subscriber about one event.
+    One message for one subscriber about one event; GET /api/notifications
+    and the live stream send it as camelCase JSON.
+
+    :ivar id: the notification's id, increasing; None until it is saved.
+    :ivar subscriber_did: the subscriber's DID (JSON key "subscriberId").
+    :ivar event_uri: the event it is about (its AT URI).
+    :ivar kind: what happened (updated, deleted, announcement, expired).
+    :ivar message: the readable text shown to the subscriber.
+    :ivar created_at: when it was created.
     """
 
     id: int | None = None
-    subscriber_id: str
+    # Spelled as validation_alias and serialization_alias, not alias=, so
+    # type checkers still take subscriber_did= in the constructor (as for
+    # every other field, whose alias comes from the alias generator).
+    subscriber_did: str = Field(
+        validation_alias=SUBSCRIBER_JSON_KEY,
+        serialization_alias=SUBSCRIBER_JSON_KEY,
+    )
     event_uri: str
     kind: NotificationKind
     message: str
@@ -337,25 +355,6 @@ class BoundingBox(_Camel):
             raise ValueError("bbox longitudes must be between -180 and 180")
         return self
 
-    @classmethod
-    def from_param(cls, bbox_param: str) -> BoundingBox:
-        """
-        Parse a "west,south,east,north" query-string value.
-
-        :param bbox_param: e.g. "-117.25,32.87,-117.22,32.89".
-        :returns: the bounding box.
-        :raises ValueError: when there are not four numbers, or they are out of
-            range.
-        """
-        parts = [part.strip() for part in bbox_param.split(",")]
-        if len(parts) != BBOX_PARTS:
-            raise ValueError("bbox must be 'west,south,east,north'")
-        try:
-            west, south, east, north = (float(part) for part in parts)
-        except ValueError as error:
-            raise ValueError("bbox values must be numbers") from error
-        return cls(west=west, south=south, east=east, north=north)
-
 
 class EventQuery(_Camel):
     """
@@ -366,7 +365,7 @@ class EventQuery(_Camel):
     tags: list[str] = Field(default_factory=list)
     group: str | None = None
     # Case-insensitive substring over name, description, place name and
-    # address (store/sqlite.py _search_text).
+    # address (build_search_text in store/sqlite/search_text.py).
     text: str | None = None
     starts_before: datetime | None = None
     # Default: now (hide expired events).

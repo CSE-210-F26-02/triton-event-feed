@@ -11,7 +11,12 @@ import httpx
 import pytest
 
 import ingest.ical
-from ingest.ical import event_uri, import_feed, parse_ics
+from ingest.ical import (
+    InvalidCalendarFeedError,
+    event_uri,
+    import_feed,
+    parse_ics,
+)
 from jobs.ical_poll import run_ical_loop
 from tests.ingest_fakes import FakeNotifier, FakeStore, utc_datetime
 
@@ -261,6 +266,18 @@ def test_long_text_and_tags_are_shortened_to_fit_the_lexicon() -> None:
 def test_not_a_calendar_raises() -> None:
     with pytest.raises(ValueError):
         parse_ics("<html>nope</html>", FEED_URL, FIXED_NOW)
+
+
+@pytest.mark.parametrize(
+    "feed_text", ["<html>nope</html>", "", "not a calendar at all"]
+)
+def test_unparseable_feeds_raise_invalid_calendar_feed_error(
+    feed_text: str,
+) -> None:
+    with pytest.raises(InvalidCalendarFeedError, match="not a valid"):
+        parse_ics(feed_text, FEED_URL, FIXED_NOW)
+    # Still a ValueError, for callers written before the class existed.
+    assert issubclass(InvalidCalendarFeedError, ValueError)
 
 
 @pytest.mark.parametrize(

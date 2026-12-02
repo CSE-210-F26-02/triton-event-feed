@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
 
 from api.deps import get_notifier, get_store
-from ingest.ical import import_feed
+from ingest.ical import InvalidCalendarFeedError, import_feed
 from notify.base import Notifier
 from store.base import EventStore
 from utils.netguard import UnsafeUrlError, UrlGuard, is_public_url
@@ -110,7 +110,7 @@ async def import_ical(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"could not fetch feed: {error}"
         ) from error
-    except ValueError as error:
+    except InvalidCalendarFeedError as error:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, "feed is not a valid iCalendar file"
         ) from error

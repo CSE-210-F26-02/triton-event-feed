@@ -36,6 +36,7 @@ from api import (
     service_identity,
     subscriptions,
 )
+from api.views import ensure_view_keys_are_distinct
 from config import Settings, configure_logging, load_settings_from_environment
 from identity.did_document_fetcher import DidDocumentFetcher
 from identity.did_documents import (
@@ -345,11 +346,14 @@ def create_app(
     :param background: False skips the expiry, iCal and Jetstream loops.
     :returns: The configured application.
     :raises ConfigError: when settings is None and the environment is invalid.
+    :raises TypeError: when a record field would overwrite index metadata in
+        the flat event JSON (api/views.ensure_view_keys_are_distinct).
     """
     if settings is None:
         settings = load_settings_from_environment()
         configure_logging(settings)
     warn_about_missing_site_url(settings)
+    ensure_view_keys_are_distinct()
     app = FastAPI(
         title=APP_TITLE,
         version=APP_VERSION,

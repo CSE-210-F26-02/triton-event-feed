@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import main
 import seed
+from api import views
 from config import ConfigError
 from main import create_app
 from models import EventQuery
@@ -165,19 +166,29 @@ def test_dev_route_disabled_by_default(tmp_path):
         )
 
 
-def test_health_check_router_is_mounted(tmp_path):
+def test_the_deprecated_health_check_route_is_gone(tmp_path):
+    # /api/health/check had no caller left (frontend, e2e, Dockerfile, CI
+    # all use /api/health), so it was removed.
     settings = make_test_settings(database_path=str(tmp_path / "t.db"))
-    with TestClient(create_app(settings, background=False)) as client:
-        response = client.get("/api/health/check")
-    assert response.status_code == 200
-    assert response.json() == {"status": "API is running"}
-
-
-def test_health_check_is_marked_deprecated_in_the_openapi_reference(tmp_path):
-    settings = make_test_settings(database_path=str(tmp_path / "t.db"))
-    paths = create_app(settings, background=False).openapi()["paths"]
-    assert paths["/api/health/check"]["get"]["deprecated"] is True
+    app = create_app(settings, background=False)
+    with TestClient(app) as client:
+        assert client.get("/api/health/check").status_code == 404
+        assert client.get("/api/health").json() == {"ok": True}
+    paths = app.openapi()["paths"]
+    assert "/api/health/check" not in paths
     assert "deprecated" not in paths["/api/health"]["get"]
+
+
+def test_create_app_refuses_a_record_field_that_overwrites_metadata(
+    tmp_path, monkeypatch
+):
+    # The flat EventView check runs when the app is built, not on import.
+    monkeypatch.setattr(
+        views, "json_field_names", lambda model, exclude: {"uri", "name"}
+    )
+    settings = make_test_settings(database_path=str(tmp_path / "t.db"))
+    with pytest.raises(TypeError, match="uri"):
+        create_app(settings, background=False)
 
 
 def test_create_app_reads_settings_from_the_environment(tmp_path, monkeypatch):

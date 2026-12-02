@@ -156,7 +156,8 @@ describe("eventQueryDateRange", () => {
 
 /**
  * What GET /api/events returns for a list of events, with the backend's time rules
- * (backend/store/sqlite.py _filter_clauses and backend/api/events.py _event_query):
+ * (filter_clauses in backend/store/sqlite/event_filters.py and _event_query in
+ * backend/api/events.py):
  * `ends_at >= (after or now - grace)` and, when sent, `starts_at < before`.
  * @param {object[]} events - every indexed event
  * @param {{after?: string|null, before?: string|null}} range - the time limits sent

@@ -8,6 +8,8 @@ import pytest
 
 from api import views
 from api.views import (
+    EventDetailView,
+    EventView,
     colliding_view_keys,
     ensure_view_keys_are_distinct,
     event_view,
@@ -99,3 +101,32 @@ def test_a_record_field_named_like_metadata_stops_startup(monkeypatch):
     )
     with pytest.raises(TypeError, match="uri"):
         views.ensure_view_keys_are_distinct()
+
+
+def test_the_event_view_model_declares_exactly_the_flattened_keys():
+    # EventView documents event_view's JSON: index metadata (without the
+    # nested record) beside the record's fields, plus the status. A field
+    # added to IndexedEvent or EventRecord must show up in the model too.
+    flattened_keys = (
+        json_field_names(IndexedEvent, exclude={"record"})
+        | json_field_names(EventRecord, exclude=set())
+        | {"status"}
+    )
+    assert json_field_names(EventView, exclude=set()) == flattened_keys
+    assert json_field_names(EventDetailView, exclude=set()) == (
+        flattened_keys | {"updates"}
+    )
+
+
+def test_event_views_validate_against_the_event_view_model(make_event, now):
+    for event in (
+        make_event(group="ACM", author_handle="acm.test"),
+        make_event("bare", cid=None, source="ical"),
+    ):
+        view = event_view(event, now)
+        model = EventView.model_validate(view)
+        assert model.status == "upcoming"
+        assert (
+            model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            == view
+        )

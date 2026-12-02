@@ -39,7 +39,7 @@ def make_notification(subscriber_did: str, now) -> Notification:
     :returns: the notification.
     """
     return Notification(
-        subscriber_id=subscriber_did,
+        subscriber_did=subscriber_did,
         event_uri=EVENT_URI,
         kind="updated",
         message="changed",
@@ -82,7 +82,7 @@ def test_add_notifications_saves_a_batch_in_order(store, now):
     saved = store.add_notifications(batch)
     saved_ids = [notification.id for notification in saved]
     assert saved_ids == sorted(saved_ids) and len(set(saved_ids)) == 3
-    assert [item.subscriber_id for item in saved] == [
+    assert [item.subscriber_did for item in saved] == [
         "did:plc:a",
         "did:plc:b",
         "did:plc:a",

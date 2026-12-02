@@ -1,5 +1,5 @@
 {
-  "description": "How GET /api/events filters, as query string -> expected event ids, over a fixed set of events and a fixed current time. The backend (backend/api/events.py, backend/store/sqlite.py) defines these rules; the ?mock stand-in (frontend/src/stubs/eventQueryMatcher.js) must follow them, and frontend/tests/eventQueryMatcher.test.js runs every case against it. Ids are listed soonest first; the order is not part of what is checked. The backend's expiry grace period is 0 here, so the default cutoff is `now`.",
+  "description": "How GET /api/events filters, as query string -> expected event ids, over a fixed set of events and a fixed current time. The backend (backend/api/events.py, backend/store/sqlite/event_filters.py) defines these rules and backend/tests/test_event_query_contract.py runs every case against it; the ?mock stand-in (frontend/src/stubs/eventQueryMatcher.js) must follow them, and frontend/tests/eventQueryMatcher.test.js runs every case against it. Ids are listed soonest first; the order is not part of what is checked. The backend's expiry grace period is 0 here, so the default cutoff is `now`.",
   "now": "2026-06-01T12:00:00.000Z",
   "authorDid": "did:plc:contracthost00000",
   "events": [

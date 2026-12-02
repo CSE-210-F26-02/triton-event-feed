@@ -6,8 +6,11 @@ paging, ETags and tag/group counts.
 from datetime import timedelta
 
 import pytest
+from pydantic import TypeAdapter, ValidationError
 
-from models import EventUpdate, Location
+from api.events import MAX_EVENT_URI_LENGTH, parse_bounding_box
+from api.views import EventDetailView, EventPage
+from models import Count, EventUpdate, Location
 from tests.conftest import group_ref
 
 
@@ -240,3 +243,145 @@ def test_routes_ask_the_injected_clock_for_now(app, client, store, make_event):
 )
 def test_list_events_refuses_oversized_or_invalid_parameters(client, params):
     assert client.get("/api/events", params=params).status_code == 422
+
+
+def test_get_event_refuses_an_oversized_uri(client):
+    longest_uri = "at://" + "u" * (MAX_EVENT_URI_LENGTH - len("at://"))
+    assert len(longest_uri) == MAX_EVENT_URI_LENGTH
+    assert (
+        client.get("/api/event", params={"uri": longest_uri}).status_code
+        == 404
+    )
+    response = client.get("/api/event", params={"uri": longest_uri + "u"})
+    assert response.status_code == 422
+
+
+def test_a_bad_cursor_is_400_but_other_store_errors_are_not(
+    client, store, monkeypatch
+):
+    def broken_query(query, now):
+        """
+        Stand in for query_events with a bug that raises ValueError.
+
+        :param query: ignored.
+        :param now: ignored.
+        :raises ValueError: always.
+        """
+        raise ValueError("a bug, not a cursor")
+
+    response = client.get("/api/events", params={"cursor": "garbage!"})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid cursor"}
+    monkeypatch.setattr(store, "query_events", broken_query)
+    with pytest.raises(ValueError, match="a bug"):
+        client.get("/api/events")
+
+
+@pytest.mark.parametrize(
+    ("bbox_parameter", "expected_box"),
+    [
+        ("-117.25,32.87,-117.22,32.89", (-117.25, 32.87, -117.22, 32.89)),
+        (" 139 , 35, 140 ,36 ", (139.0, 35.0, 140.0, 36.0)),
+    ],
+)
+def test_parse_bounding_box(bbox_parameter, expected_box):
+    box = parse_bounding_box(bbox_parameter)
+    assert (box.west, box.south, box.east, box.north) == expected_box
+
+
+@pytest.mark.parametrize(
+    ("bbox_parameter", "message"),
+    [
+        ("1,2,3", "west,south,east,north"),
+        ("1,2,3,4,5", "west,south,east,north"),
+        ("west,2,3,4", "must be numbers"),
+        ("0,10,1,5", "south <= north"),
+        ("-181,0,0,1", "between -180 and 180"),
+        ("nan,0,0,1", "finite"),
+    ],
+)
+def test_parse_bounding_box_refuses_bad_values(bbox_parameter, message):
+    with pytest.raises(ValueError, match=message):
+        parse_bounding_box(bbox_parameter)
+
+
+def _store_varied_events(store, make_event, now):
+    """
+    Store events that exercise every optional field of the view: one with
+    a group, handle and full location; one calendar event without a CID,
+    handle or group, but with a source URL; and an announcement.
+
+    :param store: the test's event index.
+    :param make_event: the event factory fixture.
+    :param now: the test's current time.
+    :returns: the URI of the first event.
+    """
+    grouped_event = make_event(
+        "grouped", tags=["food"], group="ACM", author_handle="acm.test"
+    )
+    located_record = grouped_event.record.model_copy(
+        update={
+            "location": Location(
+                name="Geisel", address="9500 Gilman Dr", lat="1", lng="2"
+            )
+        }
+    )
+    store.upsert_event(
+        grouped_event.model_copy(update={"record": located_record})
+    )
+    store.upsert_event(
+        make_event(
+            "calendar",
+            cid=None,
+            source="ical",
+            source_url="https://calendar.example.edu/taco",
+        )
+    )
+    store.add_update(
+        EventUpdate(event_uri=grouped_event.uri, text="Moved", created_at=now)
+    )
+    return grouped_event.uri
+
+
+def _round_trip(model_type, payload):
+    """
+    Validate a response body against its declared model and dump it back
+    the way the body was built (camelCase, absent optional keys left out).
+
+    :param model_type: the response model, or a list of one.
+    :param payload: the decoded JSON body.
+    :returns: the re-dumped body; equal to payload when the model
+        describes it exactly.
+    """
+    adapter = TypeAdapter(model_type)
+    return adapter.dump_python(
+        adapter.validate_python(payload),
+        mode="json",
+        by_alias=True,
+        exclude_unset=True,
+    )
+
+
+def test_real_responses_match_their_declared_models(
+    client, store, make_event, now
+):
+    event_uri = _store_varied_events(store, make_event, now)
+    page = client.get("/api/events").json()
+    assert len(page["events"]) == 2
+    assert _round_trip(EventPage, page) == page
+    detail = client.get("/api/event", params={"uri": event_uri}).json()
+    assert detail["updates"] and "address" in detail["location"]
+    assert _round_trip(EventDetailView, detail) == detail
+    for path in ("/api/tags", "/api/groups"):
+        counts = client.get(path).json()
+        assert counts and _round_trip(list[Count], counts) == counts
+
+
+def test_the_models_refuse_a_response_with_an_undeclared_key(
+    client, store, make_event, now
+):
+    _store_varied_events(store, make_event, now)
+    page = client.get("/api/events").json()
+    page["events"][0]["surprise"] = True
+    with pytest.raises(ValidationError, match="surprise"):
+        EventPage.model_validate(page)

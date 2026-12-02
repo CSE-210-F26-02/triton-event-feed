@@ -277,7 +277,7 @@ def test_renamed_columns_keep_their_values(version_3_database_path, now):
         notifications = upgraded.list_notifications(SUBSCRIBER_DID)
         assert [item.message for item in notifications] == ["changed"] * 2
         assert all(
-            item.subscriber_id == SUBSCRIBER_DID for item in notifications
+            item.subscriber_did == SUBSCRIBER_DID for item in notifications
         )
     finally:
         upgraded.close()
@@ -419,7 +419,7 @@ def test_notifications_from_before_the_upgrade_keep_their_ids(
         before = upgraded.list_notifications(SUBSCRIBER_DID)
         added = upgraded.add_notification(
             Notification(
-                subscriber_id=SUBSCRIBER_DID,
+                subscriber_did=SUBSCRIBER_DID,
                 event_uri="at://e",
                 kind="updated",
                 message="new",

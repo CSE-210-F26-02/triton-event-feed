@@ -1,20 +1,19 @@
 """
-Notifier that persists one Notification per subscriber and pushes it to
-live SSE queues.
+Notifier that persists one Notification per subscriber (all of one
+publish in a single transaction) and pushes each to that subscriber's live
+connections.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from models import Notification, NotificationKind
+from notify.live_connection import DEFAULT_QUEUE_CAPACITY, QueueLiveConnection
 from store.base import SubscriberNotificationStore
 from utils.clock import Clock, utcnow
 
 logger = logging.getLogger(__name__)
-
-QUEUE_MAXSIZE = 100
 
 
 class SubscriptionNotifier:
@@ -23,7 +22,10 @@ class SubscriptionNotifier:
     """
 
     def __init__(
-        self, store: SubscriberNotificationStore, clock: Clock = utcnow
+        self,
+        store: SubscriberNotificationStore,
+        clock: Clock = utcnow,
+        queue_capacity: int = DEFAULT_QUEUE_CAPACITY,
     ) -> None:
         """
         Create a notifier that persists into store.
@@ -31,16 +33,20 @@ class SubscriptionNotifier:
         :param store: where notifications and subscriptions live.
         :param clock: returns the current time, stamped on each notification
             (tests pass a fixed one).
+        :param queue_capacity: how many unread notifications one live
+            connection holds before it drops live copies.
         """
         self._store = store
         self._clock = clock
-        self._queues: dict[str, set[asyncio.Queue[Notification]]] = {}
+        self._queue_capacity = queue_capacity
+        self._connections: dict[str, set[QueueLiveConnection]] = {}
 
     async def publish(
         self, event_uri: str, kind: NotificationKind, message: str
     ) -> int:
         """
-        Save and push one notification per subscriber of an event.
+        Save one notification per subscriber of an event, all at once, and
+        push each to its subscriber's live connections.
 
         :param event_uri: the event's id (its AT URI).
         :param kind: what happened, e.g. "updated" or "deleted".
@@ -49,63 +55,71 @@ class SubscriptionNotifier:
         """
         now = self._clock()
         subscribers = self._store.subscribers_of(event_uri)
-        for subscriber in subscribers:
-            notification = self._store.add_notification(
+        saved_notifications = self._store.add_notifications(
+            [
                 Notification(
-                    subscriber_id=subscriber,
+                    subscriber_did=subscriber_did,
                     event_uri=event_uri,
                     kind=kind,
                     message=message,
                     created_at=now,
                 )
-            )
-            self._push(subscriber, notification)
+                for subscriber_did in subscribers
+            ]
+        )
+        for notification in saved_notifications:
+            self._push(notification)
         return len(subscribers)
 
-    def _push(self, subscriber_id: str, notification: Notification) -> None:
+    def _push(self, notification: Notification) -> None:
         """
-        Queue a notification on every live connection of a subscriber.
+        Offer a saved notification to every live connection of its
+        subscriber.
 
-        A full queue (a slow client) drops the live copy; the stored
+        A full connection (a slow client) drops the live copy; the stored
         notification is still delivered when the client catches up.
 
-        :param subscriber_id: the subscriber's DID.
         :param notification: the saved notification.
         """
-        for queue in self._queues.get(subscriber_id, ()):
-            try:
-                queue.put_nowait(notification)
-            except asyncio.QueueFull:
+        subscriber_did = notification.subscriber_did
+        for connection in self._connections.get(subscriber_did, ()):
+            if not connection.offer(notification):
                 logger.warning(
                     "dropping live notification for slow client %s",
-                    subscriber_id,
+                    subscriber_did,
                 )
 
-    def connect(self, subscriber_id: str) -> asyncio.Queue[Notification]:
+    def connect(self, subscriber_did: str) -> QueueLiveConnection:
         """
-        Register a live connection.
+        Open a live connection; closing it makes the notifier forget it.
 
-        :param subscriber_id: the subscriber's DID.
-        :returns: the queue that the connection's notifications arrive on.
+        :param subscriber_did: the subscriber's DID.
+        :returns: the connection the subscriber's notifications arrive on.
         """
-        queue: asyncio.Queue[Notification] = asyncio.Queue(
-            maxsize=QUEUE_MAXSIZE
+        connection = QueueLiveConnection(
+            subscriber_did, self._forget, self._queue_capacity
         )
-        self._queues.setdefault(subscriber_id, set()).add(queue)
-        return queue
+        self._connections.setdefault(subscriber_did, set()).add(connection)
+        return connection
 
-    def disconnect(
-        self, subscriber_id: str, queue: asyncio.Queue[Notification]
-    ) -> None:
+    def live_connection_count(self, subscriber_did: str) -> int:
         """
-        Forget a live connection (safe to call more than once).
+        How many live connections a subscriber has open (e.g. browser tabs).
 
-        :param subscriber_id: the subscriber's DID.
-        :param queue: the queue that connect returned.
+        :param subscriber_did: the subscriber's DID.
+        :returns: the number of open connections; 0 when there are none.
         """
-        queues = self._queues.get(subscriber_id)
-        if queues is None:
+        return len(self._connections.get(subscriber_did, ()))
+
+    def _forget(self, connection: QueueLiveConnection) -> None:
+        """
+        Drop a closed connection (safe to call more than once).
+
+        :param connection: the connection that was closed.
+        """
+        connections = self._connections.get(connection.subscriber_did)
+        if connections is None:
             return
-        queues.discard(queue)
-        if not queues:
-            del self._queues[subscriber_id]
+        connections.discard(connection)
+        if not connections:
+            del self._connections[connection.subscriber_did]

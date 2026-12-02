@@ -49,8 +49,11 @@ const MOCK_EVENT_SOURCE = "atproto";
 /** The status the AppView would compute; the app re-checks "ended" itself. */
 const MOCK_EVENT_STATUS = "upcoming";
 
-/** The error name the mock answers unknown paths and records with. */
+/** The error name the mock answers unknown paths with. */
 const NOT_FOUND_ERROR = "NotFound";
+
+/** GET /api/event's 404 detail, as the backend words it (backend/api/events.py). */
+const EVENT_NOT_FOUND_DETAIL = "event not found";
 
 /** GET /api/config, shaped like the real backend's (backend/api/meta.py). */
 const MOCK_APP_CONFIG = Object.freeze({
@@ -264,14 +267,14 @@ export function listEventsResponse(events, searchParameters) {
  * Answer GET /api/event: one event by its AT URI.
  * @param {object[]} events - every mock event
  * @param {URLSearchParams} searchParameters - the request's query string (?uri=)
- * @returns {Response} - the event, or a 404
+ * @returns {Response} - the event, or a 404 with the backend's {detail} body
  */
 function getEventResponse(events, searchParameters) {
   const requestedUri = searchParameters.get("uri");
   const event = events.find((candidate) => candidate.uri === requestedUri);
   return event
     ? respond(event)
-    : respond({ error: NOT_FOUND_ERROR }, HTTP_STATUS.NOT_FOUND);
+    : respond({ detail: EVENT_NOT_FOUND_DETAIL }, HTTP_STATUS.NOT_FOUND);
 }
 
 /**

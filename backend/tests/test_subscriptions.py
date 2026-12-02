@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 from api.deps import get_live_notifier
-from api.subscriptions import sse_messages
 from models import Notification
 from notify.service import SubscriptionNotifier
+from notify.sse import sse_messages
 from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 from tests.ingest_fakes import FakeNotifier
 from tests.service_auth_fakes import FakeAccount, make_test_account
@@ -128,24 +128,37 @@ async def test_publish_persists_and_lists(
     assert since.json() == []
 
 
+async def next_message(connection) -> str:
+    """
+    Read the next notification a live connection received, failing fast
+    instead of hanging when none arrives.
+
+    :param connection: the live connection to read.
+    :returns: the notification's message.
+    """
+    notification = await asyncio.wait_for(anext(connection), timeout=1)
+    return notification.message
+
+
 async def test_publish_pushes_to_all_tabs(store, notifier):
     subscribe(store, SUBSCRIBER_DID, "at://e")
-    first_tab_queue, second_tab_queue = (
+    first_tab, second_tab = (
         notifier.connect(SUBSCRIBER_DID),
         notifier.connect(SUBSCRIBER_DID),
     )
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 2
     await notifier.publish("at://e", "announcement", "Doors open")
-    assert (
-        first_tab_queue.get_nowait().message
-        == second_tab_queue.get_nowait().message
-        == "Doors open"
-    )
-    notifier.disconnect(SUBSCRIBER_DID, first_tab_queue)
+    assert await next_message(first_tab) == "Doors open"
+    assert await next_message(second_tab) == "Doors open"
+    first_tab.close()
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 1
     await notifier.publish("at://e", "announcement", "Second")
-    assert first_tab_queue.empty()
-    assert second_tab_queue.get_nowait().message == "Second"
-    notifier.disconnect(SUBSCRIBER_DID, second_tab_queue)
-    notifier.disconnect(SUBSCRIBER_DID, second_tab_queue)  # idempotent
+    with pytest.raises(StopAsyncIteration):  # a closed tab gets nothing
+        await anext(first_tab)
+    assert await next_message(second_tab) == "Second"
+    second_tab.close()
+    second_tab.close()  # idempotent
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 0
 
 
 async def test_sse_messages_stream(store, notifier):
@@ -176,13 +189,13 @@ async def test_sse_messages_stream(store, notifier):
     assert (
         notification.kind,
         notification.message,
-        notification.subscriber_id,
+        notification.subscriber_did,
     ) == ("deleted", "Cancelled", SUBSCRIBER_DID)
 
     disconnected = True
     await asyncio.sleep(0.02)
     assert [frame async for frame in sse_stream] in ([], [": ping\n\n"])
-    assert notifier._queues == {}
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 0
 
 
 async def test_sse_releases_queue_on_close(notifier):
@@ -198,9 +211,9 @@ async def test_sse_releases_queue_on_close(notifier):
         notifier, SUBSCRIBER_DID, never, ping_interval_seconds=10
     )
     await anext(sse_stream)
-    assert SUBSCRIBER_DID in notifier._queues
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 1
     await sse_stream.aclose()
-    assert notifier._queues == {}
+    assert notifier.live_connection_count(SUBSCRIBER_DID) == 0
 
 
 def test_live_notifier_dependency_accepts_only_live_notifiers(app, notifier):

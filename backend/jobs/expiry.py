@@ -9,10 +9,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
+from domain.event_lifecycle import visible_cutoff
 from models import IndexedEvent
 from notify.base import Notifier
 from store.base import EventStore
-from utils.clock import Clock, as_utc, utcnow
+from utils.clock import Clock, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ async def sweep_once(
     :param purge_days: how long after that an event is deleted.
     :returns: The URIs of the deleted events.
     """
-    expiry_cutoff = as_utc(now) - timedelta(seconds=grace_seconds)
+    expiry_cutoff = visible_cutoff(now, grace_seconds)
     for event in store.ended_events_with_subscribers(expiry_cutoff):
         await _notify_and_unsubscribe(store, notifier, event)
 

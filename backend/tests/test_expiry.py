@@ -41,7 +41,7 @@ async def test_sweep_notifies_then_deletes(store, notifier, make_event, now):
         SUBSCRIBER_DID,
         live_event.uri,
     )
-    queue = notifier.connect(SUBSCRIBER_DID)
+    connection = notifier.connect(SUBSCRIBER_DID)
 
     assert await sweep_once(store, notifier, now, grace_seconds=0) == [
         ended_event.uri
@@ -53,7 +53,7 @@ async def test_sweep_notifies_then_deletes(store, notifier, make_event, now):
         notification.event_uri,
         notification.message,
     ) == ("expired", ended_event.uri, "Taco Tuesday has ended")
-    assert queue.get_nowait() == notification
+    assert await asyncio.wait_for(anext(connection), 1) == notification
     assert store.get_event(ended_event.uri) is None
     assert store.get_event(live_event.uri) is not None
 

@@ -307,15 +307,15 @@ def test_obsolete_anonymous_subscriptions_table_is_dropped(tmp_path):
 
 
 def test_notifications(store, now):
-    def make_notification(subscriber_id: str) -> Notification:
+    def make_notification(subscriber_did: str) -> Notification:
         """
         Build an unsaved notification for one subscriber.
 
-        :param subscriber_id: who it is for.
+        :param subscriber_did: who it is for.
         :returns: the notification.
         """
         return Notification(
-            subscriber_id=subscriber_id,
+            subscriber_did=subscriber_did,
             event_uri="at://e",
             kind="updated",
             message="m",

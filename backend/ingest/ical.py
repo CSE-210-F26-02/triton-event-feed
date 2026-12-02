@@ -63,11 +63,22 @@ MAX_URL_LENGTH = 2000
 # before using them.
 MALFORMED_VEVENT_ERRORS = (ValueError, ValidationError, OverflowError)
 
-# What icalendar raises, besides ValueError, for a feed it cannot parse:
-# TypeError when a property's VALUE type does not fit it (for example
-# "CATEGORIES;VALUE=DATE:2026xx"). Only Calendar.from_ical is guarded.
-UNPARSEABLE_FEED_ERRORS = (TypeError,)
+# What icalendar raises for a feed it cannot parse: ValueError for most bad
+# input, and TypeError when a property's VALUE type does not fit it (for
+# example "CATEGORIES;VALUE=DATE:2026xx"). Only Calendar.from_ical is
+# guarded, so errors in this module's own code are not hidden.
+UNPARSEABLE_FEED_ERRORS = (ValueError, TypeError)
 UNPARSEABLE_FEED_MESSAGE = "feed is not a valid iCalendar file"
+
+
+class InvalidCalendarFeedError(ValueError):
+    """
+    A feed body that is not an iCalendar file icalendar can parse.
+
+    A ValueError, so callers that already handled ValueError keep working;
+    new callers (api/imports.py) catch this class alone, so an unrelated
+    ValueError is never reported as a bad feed.
+    """
 
 
 def _sha1_hex(text: str) -> str:
@@ -335,16 +346,18 @@ def _parse_calendar(text: str) -> Calendar:
 
     icalendar raises ValueError for most bad input but TypeError for some;
     both mean "this is not a calendar we can read", so callers only need to
-    handle ValueError.
+    handle InvalidCalendarFeedError.
 
     :param text: the feed body.
     :returns: the parsed calendar.
-    :raises ValueError: when icalendar cannot parse the text.
+    :raises InvalidCalendarFeedError: when icalendar cannot parse the text.
     """
     try:
         return Calendar.from_ical(text)
     except UNPARSEABLE_FEED_ERRORS as error:
-        raise ValueError(f"{UNPARSEABLE_FEED_MESSAGE}: {error}") from error
+        raise InvalidCalendarFeedError(
+            f"{UNPARSEABLE_FEED_MESSAGE}: {error}"
+        ) from error
 
 
 def parse_ics(text: str, feed_url: str, now: datetime) -> list[IndexedEvent]:
@@ -355,8 +368,8 @@ def parse_ics(text: str, feed_url: str, now: datetime) -> list[IndexedEvent]:
     :param feed_url: where the feed came from (part of each event's URI).
     :param now: the current time; events that have ended are dropped.
     :returns: The feed's current events.
-    :raises ValueError: if text is not a calendar at all, or one icalendar
-        cannot parse.
+    :raises InvalidCalendarFeedError: if text is not a calendar at all, or
+        one icalendar cannot parse.
     """
     calendar = _parse_calendar(text)
     host = urlsplit(feed_url).hostname or UNKNOWN_HOST
@@ -419,8 +432,8 @@ async def import_feed(
     :returns: The number of current events imported.
     :raises UnsafeUrlError: when the URL or a redirect fails url_guard.
     :raises httpx.HTTPError: when the feed cannot be fetched.
-    :raises ValueError: when the body is not iCalendar that icalendar
-        can parse.
+    :raises InvalidCalendarFeedError: when the body is not iCalendar that
+        icalendar can parse.
     """
     response = await get_with_guarded_redirects(
         client, url, url_guard, FETCH_TIMEOUT_SECONDS

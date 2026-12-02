@@ -26,7 +26,7 @@ def row_to_notification(row: sqlite3.Row) -> Notification:
     """
     return Notification(
         id=row["id"],
-        subscriber_id=row["subscriber_did"],
+        subscriber_did=row["subscriber_did"],
         event_uri=row["event_uri"],
         kind=row["kind"],
         message=row["message"],
@@ -52,7 +52,7 @@ def insert_notification(
     cursor = connection.execute(
         INSERT_NOTIFICATION_SQL,
         (
-            notification.subscriber_id,
+            notification.subscriber_did,
             notification.event_uri,
             notification.kind,
             notification.message,
@@ -100,18 +100,18 @@ class SqliteNotificationLog(SqliteRole):
             ]
 
     def list_notifications(
-        self, subscriber_id: str, since_id: int = 0
+        self, subscriber_did: str, since_id: int = 0
     ) -> list[Notification]:
         """
         Return a client's notifications newer than since_id, oldest first.
 
-        :param subscriber_id: the subscriber's DID.
+        :param subscriber_did: the subscriber's DID.
         :param since_id: the id of the last notification the client has seen.
         :returns: the notifications with an id greater than since_id.
         """
         rows = self.database.fetch_all(
             "SELECT * FROM notifications WHERE subscriber_did = ? AND id > ?"
             " ORDER BY id",
-            (subscriber_id, since_id),
+            (subscriber_did, since_id),
         )
         return [row_to_notification(row) for row in rows]

@@ -2,18 +2,21 @@
 Notifier interfaces: ingest calls publish(); the API streams results to
 clients.
 
-Notifier is all that ingest and expiry need. LiveNotifier adds the
-connect/disconnect pair that the Server-Sent Events route needs to push
-notifications to a connected browser as they happen. Depending on these
-interfaces, never on notify/service.py, keeps the API and ingest code
-unaware of how notifications are stored or queued.
+Notifier is all that ingest and expiry need. LiveNotifier adds connect(),
+which the Server-Sent Events route needs to push notifications to a
+connected browser as they happen. connect() hands back a LiveConnection:
+an async iterator of notifications that is also an async context manager,
+so the route only iterates and the connection is released however the
+stream ends. How notifications are queued stays inside the notifier.
+Depending on these interfaces, never on notify/service.py, keeps the API
+and ingest code unaware of how notifications are stored or queued.
 """
 
 from __future__ import annotations
 
-import asyncio
 from abc import abstractmethod
-from typing import Protocol, runtime_checkable
+from types import TracebackType
+from typing import Protocol, Self, runtime_checkable
 
 from models import Notification, NotificationKind
 
@@ -38,6 +41,65 @@ class Notifier(Protocol):
         pass
 
 
+class LiveConnection(Protocol):
+    """
+    One open live connection of one subscriber: iterate it for the
+    notifications pushed to it, and close it when the client leaves (or use
+    it in `async with`, which closes it on the way out).
+    """
+
+    def __aiter__(self) -> Self:
+        """
+        Iterate the connection itself.
+
+        :returns: the connection.
+        """
+        ...
+
+    async def __anext__(self) -> Notification:
+        """
+        Wait for the next notification pushed to this connection.
+
+        Cancelling the wait (e.g. with asyncio.wait_for) loses nothing: a
+        notification that arrives later is returned by the next call.
+
+        :returns: the notification.
+        :raises StopAsyncIteration: once the connection is closed.
+        """
+        ...
+
+    def close(self) -> None:
+        """
+        Stop receiving notifications (safe to call more than once).
+        """
+        ...
+
+    async def __aenter__(self) -> Self:
+        """
+        Enter `async with`.
+
+        :returns: the connection.
+        """
+        ...
+
+    async def __aexit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """
+        Close the connection when the `async with` block ends, however it
+        ends.
+
+        :param exception_type: the class of the exception that ended the
+            block, or None.
+        :param exception: that exception, or None.
+        :param traceback: its traceback, or None.
+        """
+        ...
+
+
 @runtime_checkable
 class LiveNotifier(Notifier, Protocol):
     """
@@ -45,23 +107,12 @@ class LiveNotifier(Notifier, Protocol):
     """
 
     @abstractmethod
-    def connect(self, subscriber_id: str) -> asyncio.Queue[Notification]:
+    def connect(self, subscriber_did: str) -> LiveConnection:
         """
-        Register a live connection for one subscriber.
+        Open a live connection for one subscriber.
 
-        :param subscriber_id: the subscriber's id.
-        :returns: the queue that the connection's notifications arrive on.
-        """
-        pass
-
-    @abstractmethod
-    def disconnect(
-        self, subscriber_id: str, queue: asyncio.Queue[Notification]
-    ) -> None:
-        """
-        Forget a live connection (must be safe to call more than once).
-
-        :param subscriber_id: the subscriber's id.
-        :param queue: the queue that connect returned.
+        :param subscriber_did: the subscriber's DID.
+        :returns: the connection; close it (or use it in `async with`)
+            when the client leaves.
         """
         pass

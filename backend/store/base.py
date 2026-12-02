@@ -308,12 +308,12 @@ class NotificationLog(Protocol):
 
     @abstractmethod
     def list_notifications(
-        self, subscriber_id: str, since_id: int = 0
+        self, subscriber_did: str, since_id: int = 0
     ) -> list[Notification]:
         """
         Return a client's notifications newer than since_id, oldest first.
 
-        :param subscriber_id: the subscriber's DID.
+        :param subscriber_did: the subscriber's DID.
         :param since_id: the id of the last notification the client has seen.
         :returns: the notifications with an id greater than since_id.
         """

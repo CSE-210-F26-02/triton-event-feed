@@ -1,6 +1,5 @@
 """
-GET /api/health, GET /api/health/check and GET /api/config: liveness and
-public app config.
+GET /api/health and GET /api/config: liveness and public app config.
 """
 
 from typing import Annotated
@@ -14,8 +13,6 @@ from identity.service_auth import GET_NOTIFICATIONS_METHOD, service_audience
 
 router = APIRouter(prefix="/api")
 
-HEALTH_CHECK_STATUS = "API is running"
-
 
 @router.get("/health")
 def health() -> dict[str, bool]:
@@ -25,19 +22,6 @@ def health() -> dict[str, bool]:
     :returns: {"ok": True}.
     """
     return {"ok": True}
-
-
-@router.get("/health/check", deprecated=True)
-def health_check() -> dict[str, str]:
-    """
-    Report that the API is up, as a readable status message.
-
-    Deprecated: use /api/health. Kept only for callers that already use
-    this path; the OpenAPI reference (/docs) marks it deprecated.
-
-    :returns: {"status": "API is running"}.
-    """
-    return {"status": HEALTH_CHECK_STATUS}
 
 
 @router.get("/config")
