@@ -80,6 +80,10 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts
+      # The stories follow the app's lint rules (e2e/eslint.config.js reads them from
+      # frontend/lintRules.js) and its Prettier formatting.
+      - run: npm run lint
+      - run: npm run format-check
       # serve.sh builds the frontend (Vite) before starting the backend that serves it.
       - run: npm ci --ignore-scripts && cp .env.example .env
         working-directory: frontend

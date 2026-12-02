@@ -24,10 +24,13 @@ const MAX_PORT = 65535;
  * @throws {Error} when E2E_PORT is set but is not a whole number from 1 to 65535
  */
 export function e2ePortFrom(configuredPort) {
-  if (configuredPort === undefined || configuredPort.trim() === '') return DEFAULT_E2E_PORT;
+  if (configuredPort === undefined || configuredPort.trim() === "")
+    return DEFAULT_E2E_PORT;
   const port = Number(configuredPort);
   if (!Number.isInteger(port) || port < MIN_PORT || port > MAX_PORT)
-    throw new Error(`E2E_PORT must be a port number from ${MIN_PORT} to ${MAX_PORT}, got "${configuredPort}"`);
+    throw new Error(
+      `E2E_PORT must be a port number from ${MIN_PORT} to ${MAX_PORT}, got "${configuredPort}"`,
+    );
   return port;
 }
 

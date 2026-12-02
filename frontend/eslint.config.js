@@ -1,20 +1,13 @@
-import { readFileSync } from "node:fs";
 import eslintJavascript from "@eslint/js";
 import globals from "globals";
 import { defineConfig } from "eslint/config";
 import jsdoc from "eslint-plugin-jsdoc";
-
-/**
- * Abbreviations a newcomer cannot guess, refused in every name. Read from
- * shared/naming-abbreviations.json, which backend/tests/test_naming.py reads too, so
- * both stacks refuse exactly the same words.
- */
-const ABBREVIATIONS = JSON.parse(
-  readFileSync(
-    new URL("../shared/naming-abbreviations.json", import.meta.url),
-    "utf8",
-  ),
-).abbreviations;
+import {
+  FUNCTION_SIZE_RULES,
+  JSDOC_RULES,
+  NAMING_RULES,
+  UNUSED_VARIABLE_RULE,
+} from "./lintRules.js";
 
 /**
  * Files written before the JSDoc rules were enforced that do not pass them yet. The
@@ -24,28 +17,14 @@ const ABBREVIATIONS = JSON.parse(
  */
 const JSDOC_BACKLOG = [];
 
-/**
- * The CLAUDE.md JSDoc rule as lint rules: every function declaration, method and class
- * has a description, and every parameter and return value is typed and described.
- */
-const JSDOC_RULES = {
-  "jsdoc/require-jsdoc": [
-    "error",
-    {
-      require: {
-        FunctionDeclaration: true,
-        MethodDefinition: true,
-        ClassDeclaration: true,
-      },
-    },
-  ],
-  "jsdoc/require-description": "error",
-  "jsdoc/require-param": "error",
-  "jsdoc/require-param-type": "error",
-  "jsdoc/require-param-description": "error",
-  "jsdoc/require-returns": "error",
-  "jsdoc/require-returns-description": "error",
-};
+/** The app's own code (tests excluded), which the JSDoc and size rules cover. */
+const APP_SOURCE_FILES = [
+  "src/**/*.js",
+  "auth/**/*.js",
+  "build/**/*.js",
+  "sw.js",
+  "lintRules.js",
+];
 
 export default defineConfig([
   {
@@ -62,36 +41,24 @@ export default defineConfig([
     rules: {
       semi: "error",
       "prefer-const": "error",
-      // Names must say what a value is, so someone new to the project can tell its
-      // purpose from the name and the code around it: `event`, not `e` or `ev`.
-      // Same rule as backend/tests/test_naming.py. Property names are exempt
-      // because some are fixed by others: the AppView's `q` query parameter,
-      // Leaflet's `window.L`.
-      "id-length": [
-        "error",
-        { min: 3, properties: "never", exceptions: ["id"] },
-      ],
-      // Cryptic abbreviations: spell them out (`message`, not `msg`).
-      "id-denylist": ["error", ...ABBREVIATIONS],
-      // `const { uri: _uri, ...rest } = event` drops a field on purpose; a leading
-      // underscore marks any other intentionally unused name.
-      "no-unused-vars": [
-        "error",
-        {
-          ignoreRestSiblings: true,
-          varsIgnorePattern: "^_",
-          argsIgnorePattern: "^_",
-          caughtErrorsIgnorePattern: "^_",
-        },
-      ],
+      // Naming, unused-variable rules shared with e2e/ (see lintRules.js).
+      ...NAMING_RULES,
+      ...UNUSED_VARIABLE_RULE,
     },
   },
   {
     // JSDoc on the app's own code (tests are exempt: their names say what they check).
-    files: ["src/**/*.js", "auth/**/*.js", "build/**/*.js", "sw.js"],
+    files: APP_SOURCE_FILES,
     ignores: JSDOC_BACKLOG,
     plugins: { jsdoc },
     rules: JSDOC_RULES,
+  },
+  {
+    // Function size on the app's own code. Tests are exempt: a `describe` callback is
+    // one long function by design (it groups many short `it` cases), and each case's
+    // length is set by the scenario it spells out step by step.
+    files: APP_SOURCE_FILES,
+    rules: FUNCTION_SIZE_RULES,
   },
   {
     // Tests, build helpers and tool configs also run under Node (vitest, `node:fs`).
@@ -100,6 +67,7 @@ export default defineConfig([
       "src/**/*.test.js",
       "build/**/*.js",
       "*.config.{js,mjs}",
+      "lintRules.js",
     ],
     languageOptions: { globals: { ...globals.browser, ...globals.node } },
   },

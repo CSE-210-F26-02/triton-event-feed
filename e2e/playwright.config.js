@@ -1,5 +1,5 @@
-import { defineConfig, devices } from '@playwright/test';
-import { APP_ORIGIN, E2E_PORT } from './appOrigin.js';
+import { defineConfig, devices } from "@playwright/test";
+import { APP_ORIGIN, E2E_PORT } from "./appOrigin.js";
 
 /*
  * APP_ORIGIN is 127.0.0.1, not localhost: Bluesky login (OAuth) only redirects a local
@@ -13,22 +13,26 @@ import { APP_ORIGIN, E2E_PORT } from './appOrigin.js';
 const REUSE_RUNNING_SERVER = !process.env.CI && !process.env.E2E_PORT;
 
 export default defineConfig({
-  testDir: './tests',
+  testDir: "./tests",
   fullyParallel: false, // stories share one seeded backend
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: APP_ORIGIN,
-    serviceWorkers: 'block', // the offline story opts back in
-    trace: 'retain-on-failure',
+    serviceWorkers: "block", // the offline story opts back in
+    trace: "retain-on-failure",
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /create-event|discover|mobile/ },
+    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "mobile",
+      use: { ...devices["Pixel 7"] },
+      testMatch: /create-event|discover|mobile/,
+    },
   ],
   webServer: {
-    command: './serve.sh',
+    command: "./serve.sh",
     url: `${APP_ORIGIN}/api/health`,
     reuseExistingServer: REUSE_RUNNING_SERVER,
     env: { PORT: String(E2E_PORT) },

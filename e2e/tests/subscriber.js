@@ -12,17 +12,21 @@
  * tokens that prove "these notifications are mine" without the real PLC directory.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  */
-import { expect } from '@playwright/test';
-import { card, commit, detailPane } from './helpers.js';
-import { OAUTH_ACCOUNT, OAUTH_ACCOUNT_DID_DOCUMENT, installMockOAuthServer } from './mockOAuthServer.js';
-import { OAUTH_BASE_URL, logInWithBluesky } from './oauthHelpers.js';
+import { expect } from "@playwright/test";
+import { card, commit, detailPane } from "./helpers.js";
+import {
+  OAUTH_ACCOUNT,
+  OAUTH_ACCOUNT_DID_DOCUMENT,
+  installMockOAuthServer,
+} from "./mockOAuthServer.js";
+import { OAUTH_BASE_URL, logInWithBluesky } from "./oauthHelpers.js";
 
 /** The record type of a subscription (its NSID). */
-const SUBSCRIPTION_NSID = 'app.communitymap.subscription';
+const SUBSCRIPTION_NSID = "app.communitymap.subscription";
 /** The backend path of the live notification stream (Server-Sent Events). */
-const NOTIFICATION_STREAM_PATH = '/api/notifications/stream';
+const NOTIFICATION_STREAM_PATH = "/api/notifications/stream";
 /** The backend path the app catches up from (the notifications it missed). */
-const NOTIFICATIONS_PATH = '/api/notifications';
+const NOTIFICATIONS_PATH = "/api/notifications";
 
 /**
  * Open a new browser for the student and log them in with Bluesky (OAuth).
@@ -48,24 +52,48 @@ export async function loggedInStudent(browser) {
  * @returns {Promise<void>} - resolves once the backend knows about the subscription
  */
 export async function subscribeAndIndex({ page, seen }, request, eventName) {
-  const published = await request.post('/api/dev/did-documents', { data: OAUTH_ACCOUNT_DID_DOCUMENT });
-  expect(published.ok(), 'the backend accepted the student\'s DID document').toBe(true);
-  await page.getByPlaceholder('Search events').fill(eventName);
-  await card(page, eventName).getByRole('button', { name: eventName }).click();
+  const published = await request.post("/api/dev/did-documents", {
+    data: OAUTH_ACCOUNT_DID_DOCUMENT,
+  });
+  expect(
+    published.ok(),
+    "the backend accepted the student's DID document",
+  ).toBe(true);
+  await page.getByPlaceholder("Search events").fill(eventName);
+  await card(page, eventName).getByRole("button", { name: eventName }).click();
   // After the first subscription the app proves who it is (a service auth token buys a
   // stream ticket) and opens the live stream. Once it is open the app catches up once;
   // on a first visit that catch-up only records "everything so far is old history".
   // Wait for both, so a notification sent afterwards is the only thing that can show.
-  const streamOpened = page.waitForRequest((request) =>
-    new URL(request.url()).pathname === NOTIFICATION_STREAM_PATH);
-  const firstCatchUpDone = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === NOTIFICATIONS_PATH);
-  await detailPane(page).getByRole('button', { name: 'Subscribe' }).click();
-  await expect(detailPane(page).getByRole('button', { name: 'Subscribed ✓' })).toBeVisible();
-  const saved = seen.createdRecords.find((created) => created.collection === SUBSCRIPTION_NSID);
-  expect(saved, "the subscription was saved in the student's account").toBeTruthy();
-  await commit(request, OAUTH_ACCOUNT.did, SUBSCRIPTION_NSID, 'create', saved.rkey, saved.record);
+  const streamOpened = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === NOTIFICATION_STREAM_PATH,
+  );
+  const firstCatchUpDone = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === NOTIFICATIONS_PATH,
+  );
+  await detailPane(page).getByRole("button", { name: "Subscribe" }).click();
+  await expect(
+    detailPane(page).getByRole("button", { name: "Subscribed ✓" }),
+  ).toBeVisible();
+  const saved = seen.createdRecords.find(
+    (created) => created.collection === SUBSCRIPTION_NSID,
+  );
+  expect(
+    saved,
+    "the subscription was saved in the student's account",
+  ).toBeTruthy();
+  await commit(
+    request,
+    OAUTH_ACCOUNT.did,
+    SUBSCRIPTION_NSID,
+    "create",
+    saved.rkey,
+    saved.record,
+  );
   const streamRequest = await streamOpened;
-  expect(new URL(streamRequest.url()).searchParams.get('ticket'), 'the stream is opened with a ticket').toBeTruthy();
+  expect(
+    new URL(streamRequest.url()).searchParams.get("ticket"),
+    "the stream is opened with a ticket",
+  ).toBeTruthy();
   await firstCatchUpDone;
 }
