@@ -6,11 +6,22 @@ deleted, and a failing sweep does not stop the loop.
 import asyncio
 from datetime import datetime, timedelta
 
+import pytest
+
 from jobs.expiry import run_expiry_loop, sweep_once
 from models import IndexedEvent
 from tests.conftest import SUBSCRIBER_DID, subscription_record_uri
 from tests.ingest_fakes import FakeStore
-from tests.settings_factory import make_test_settings
+
+# The fake sleep's record of the wait the loop asked for.
+TEST_INTERVAL_SECONDS = 42
+ONE_HOUR_IN_SECONDS = 3600
+
+
+class StopLoop(Exception):
+    """
+    Raised by the fake sleep to end run_expiry_loop after one sweep.
+    """
 
 
 async def test_sweep_notifies_then_deletes(store, notifier, make_event, now):
@@ -91,8 +102,11 @@ class BoomStore(FakeStore):
 
 async def test_loop_survives_exceptions(notifier):
     store = BoomStore()
-    settings = make_test_settings(expiry_interval_seconds=0)
-    task = asyncio.create_task(run_expiry_loop(store, notifier, settings))
+    task = asyncio.create_task(
+        run_expiry_loop(
+            store, notifier, interval_seconds=0, grace_seconds=0, purge_days=0
+        )
+    )
     for _attempt in range(20):
         await asyncio.sleep(0)
     task.cancel()
@@ -119,3 +133,37 @@ async def test_subscribers_are_told_once_even_when_the_event_is_kept(
     assert len(store.list_notifications(SUBSCRIBER_DID)) == 1
     assert store.get_event(ended_event.uri) is not None
     assert store.subscribers_of(ended_event.uri) == []
+
+
+async def test_loop_sweeps_at_the_injected_clock_time(
+    store, notifier, make_event, now
+):
+    # The event ended 30 minutes ago, inside a one-hour grace period, so it
+    # is purged only if the loop asks the injected clock (one hour ahead)
+    # for the time instead of the real clock.
+    ended_event = make_event(start_in_hours=-2, end_in_hours=-0.5)
+    store.upsert_event(ended_event)
+    requested_waits = []
+
+    async def stop_after_one_sweep(seconds):
+        """
+        Record the wait, then end the loop.
+
+        :param seconds: how long the loop asked to wait.
+        :raises StopLoop: always.
+        """
+        requested_waits.append(seconds)
+        raise StopLoop
+
+    with pytest.raises(StopLoop):
+        await run_expiry_loop(
+            store,
+            notifier,
+            interval_seconds=TEST_INTERVAL_SECONDS,
+            grace_seconds=ONE_HOUR_IN_SECONDS,
+            purge_days=0,
+            sleep=stop_after_one_sweep,
+            clock=lambda: now + timedelta(hours=1),
+        )
+    assert requested_waits == [TEST_INTERVAL_SECONDS]
+    assert store.get_event(ended_event.uri) is None

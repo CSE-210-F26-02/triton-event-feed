@@ -49,7 +49,7 @@ from notify.base import Notifier
 from notify.service import SubscriptionNotifier
 from store.base import EventStore
 from store.sqlite import SqliteStore
-from utils.clock import utcnow
+from utils.clock import Clock, utcnow
 from utils.security_headers import SecurityHeadersMiddleware
 from utils.static_files import FrontendStaticFiles
 
@@ -105,9 +105,12 @@ def _start_background_tasks(
     notifier: Notifier,
     processor: CommitProcessor,
     listener_changes: ListenerChangeSignal,
+    clock: Clock,
 ) -> list[asyncio.Task]:
     """
     Start the expiry sweep, the iCal poller and (if enabled) Jetstream.
+
+    Each job gets plain values from settings, plus the app's clock.
 
     :param settings: the validated settings.
     :param store: the event store the loops read and write.
@@ -116,16 +119,27 @@ def _start_background_tasks(
         commits) into index changes.
     :param listener_changes: fired by the processor when the hosts with a
         listener change, so Jetstream re-filters the posts it follows.
+    :param clock: returns the current time; the same clock as app.state.
     :returns: The started tasks, so the caller can cancel them on shutdown.
     """
     tasks = [
-        asyncio.create_task(run_expiry_loop(store, notifier, settings)),
+        asyncio.create_task(
+            run_expiry_loop(
+                store,
+                notifier,
+                interval_seconds=settings.expiry_interval_seconds,
+                grace_seconds=settings.expiry_grace_seconds,
+                purge_days=settings.expiry_purge_days,
+                clock=clock,
+            )
+        ),
         asyncio.create_task(
             run_ical_loop(
                 store,
                 notifier,
-                settings.ical_feed_urls,
-                settings.ical_interval_seconds,
+                feed_urls=settings.ical_feed_urls,
+                interval_seconds=settings.ical_interval_seconds,
+                clock=clock,
             )
         ),
     ]
@@ -163,12 +177,16 @@ def _build_signing_key_resolver(settings: Settings) -> SigningKeyResolver:
     return SigningKeyResolver()
 
 
-def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
+def _build_lifespan(
+    settings: Settings, background: bool, clock: Clock = utcnow
+) -> Lifespan:
     """
     Build the startup/shutdown handler that owns every service.
 
     :param settings: the validated settings.
     :param background: False skips the background loops (used by tests).
+    :param clock: returns the current time, for the API (app.state.clock)
+        and the background jobs alike.
     :returns: A FastAPI lifespan function.
     """
 
@@ -198,11 +216,16 @@ def _build_lifespan(settings: Settings, background: bool) -> Lifespan:
             service_audience(settings.service_did), signing_keys
         )
         app.state.stream_tickets = StreamTickets()
-        app.state.clock = utcnow
+        app.state.clock = clock
         tasks = []
         if background:
             tasks = _start_background_tasks(
-                settings, store, notifier, processor, listener_changes
+                settings,
+                store,
+                notifier,
+                processor,
+                listener_changes,
+                clock,
             )
         try:
             yield

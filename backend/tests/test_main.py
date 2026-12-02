@@ -383,3 +383,70 @@ def test_the_site_publishes_its_did_document_only_in_production(tmp_path):
     development = make_test_settings(database_path=str(tmp_path / "d.db"))
     with TestClient(create_app(development, background=False)) as client:
         assert client.get("/.well-known/did.json").status_code == 404
+
+
+def fixed_clock() -> datetime:
+    """
+    A clock that always says the epoch.
+
+    :returns: EPOCH.
+    """
+    return EPOCH
+
+
+def recording_job(job_arguments: dict, job_name: str):
+    """
+    Build a stand-in for a job loop that records how it was called.
+
+    :param job_arguments: where the stand-in records its keyword arguments.
+    :param job_name: the key its arguments are recorded under.
+    :returns: the stand-in coroutine function.
+    """
+
+    async def record_arguments(*positional_arguments, **keyword_arguments):
+        """
+        Record the keyword arguments, then return at once.
+
+        :param positional_arguments: the store and notifier (ignored).
+        :param keyword_arguments: the job's settings values and clock.
+        """
+        job_arguments[job_name] = keyword_arguments
+
+    return record_arguments
+
+
+def test_background_jobs_get_settings_values_and_the_app_clock(
+    tmp_path, monkeypatch
+):
+    job_arguments: dict[str, dict[str, object]] = {}
+    for attribute_name, job_name in (
+        ("run_expiry_loop", "expiry"),
+        ("run_ical_loop", "ical"),
+    ):
+        monkeypatch.setattr(
+            main, attribute_name, recording_job(job_arguments, job_name)
+        )
+    settings = make_test_settings(
+        database_path=str(tmp_path / "t.db"),
+        ical_feed_urls=["https://calendar.example.edu/events.ics"],
+        expiry_interval_seconds=5,
+        expiry_grace_seconds=30,
+        expiry_purge_days=2,
+        ical_interval_seconds=60,
+    )
+    app = main.FastAPI(
+        lifespan=main._build_lifespan(settings, True, clock=fixed_clock)
+    )
+    with TestClient(app):
+        assert app.state.clock is fixed_clock
+    assert job_arguments["expiry"] == {
+        "interval_seconds": 5,
+        "grace_seconds": 30,
+        "purge_days": 2,
+        "clock": fixed_clock,
+    }
+    assert job_arguments["ical"] == {
+        "feed_urls": ["https://calendar.example.edu/events.ics"],
+        "interval_seconds": 60,
+        "clock": fixed_clock,
+    }

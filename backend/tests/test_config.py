@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
+from pydantic import ValidationError
+from pydantic_core import ErrorDetails
 
+import config
 from config import (
     ANY_ORIGIN,
     DEFAULT_EXPIRY_GRACE_SECONDS,
@@ -19,6 +22,8 @@ from config import (
     DEFAULT_JETSTREAM_URL,
     SAME_ORIGIN_ONLY,
     ConfigError,
+    EnvironmentVariables,
+    Settings,
     load_env_file,
     load_settings,
     load_settings_from_environment,
@@ -369,3 +374,136 @@ def test_service_did_can_be_set_and_must_be_a_did():
     assert problems_for(env_with(SERVICE_DID="api.ucsd.edu")) == [
         "SERVICE_DID must be a DID, got 'api.ucsd.edu'"
     ]
+
+
+def test_reports_every_problem_including_cross_variable_ones():
+    problems = problems_for(
+        env_with(API_PORT="x", DEV_CORS_ORIGINS=None, LOG_LEVEL="LOUD")
+    )
+    assert problems[0] == "DEV_CORS_ORIGINS is required"
+    assert problems[1].startswith("API_PORT must be a port number")
+    assert problems[2].startswith("LOG_LEVEL must be one of")
+
+
+def test_invalid_is_prod_skips_the_origin_checks():
+    problems = problems_for(env_with(IS_PROD="maybe", DEV_CORS_ORIGINS=None))
+    assert len(problems) == 1
+    assert problems[0].startswith('IS_PROD must be "true" or "false"')
+
+
+def test_development_ignores_an_invalid_production_site_url():
+    settings = load_settings(env_with(PRODUCTION_SITE_URL="not a url"))
+    assert settings.cors_allowed_origins == [ANY_ORIGIN]
+
+
+def test_production_ignores_invalid_dev_origins():
+    settings = load_settings(env_with(IS_PROD="true", DEV_CORS_ORIGINS=","))
+    assert settings.cors_allowed_origins == ["https://events.example.edu"]
+
+
+@pytest.mark.parametrize("name", ["API_PORT", "EXPIRY_PURGE_DAYS"])
+def test_digits_that_are_not_decimal_are_problems_not_crashes(name):
+    problems = problems_for(env_with(**{name: "²"}))
+    assert problems[0].startswith(f"{name} must be")
+
+
+def test_values_are_trimmed():
+    settings = load_settings(env_with(API_HOST="  0.0.0.0 ", API_PORT=" 9 "))
+    assert (settings.api_host, settings.api_port) == ("0.0.0.0", 9)
+
+
+def test_only_exact_variable_names_are_read():
+    lower_case = {
+        variable_name.lower(): value
+        for variable_name, value in DEV_ENV.items()
+    }
+    assert "IS_PROD is required" in problems_for(lower_case)
+
+
+def test_non_text_values_count_as_unset():
+    environ = {**DEV_ENV, "API_PORT": 8000, "EXPIRY_PURGE_DAYS": None}
+    assert problems_for(environ) == ["API_PORT is required"]
+
+
+def test_load_settings_ignores_the_real_environment(clean_environment):
+    clean_environment.setenv("IS_PROD", "true")
+    assert "IS_PROD is required" in problems_for({})
+
+
+def test_settings_are_immutable():
+    settings = load_settings(DEV_ENV)
+    with pytest.raises(ValidationError):
+        settings.api_port = 1
+
+
+def test_settings_refuse_unknown_fields():
+    with pytest.raises(ValidationError):
+        Settings.model_validate(
+            {**load_settings(DEV_ENV).model_dump(), "api_prot": 1}
+        )
+
+
+def test_every_settings_field_comes_from_a_variable_or_is_derived():
+    derived_fields = {"cors_allowed_origins", "public_site_url", "service_did"}
+    shared_fields = set(Settings.model_fields) - derived_fields
+    assert shared_fields <= set(EnvironmentVariables.model_fields)
+
+
+def test_every_variable_name_constant_is_a_field_alias():
+    names = set(EnvironmentVariables.variable_names_by_field().values())
+    assert names == {
+        "IS_PROD",
+        "PRODUCTION_SITE_URL",
+        "DEV_CORS_ORIGINS",
+        "API_HOST",
+        "API_PORT",
+        "LOG_LEVEL",
+        "DATABASE_PATH",
+        "FRONTEND_DIR",
+        "DEV_MODE",
+        "JETSTREAM_ENABLED",
+        "JETSTREAM_URL",
+        "ICAL_FEED_URLS",
+        "ICAL_INTERVAL_SECONDS",
+        "EXPIRY_INTERVAL_SECONDS",
+        "EXPIRY_GRACE_SECONDS",
+        "EXPIRY_PURGE_DAYS",
+        "SERVICE_DID",
+    }
+
+
+@pytest.mark.parametrize(
+    "parser",
+    [
+        config._parse_environment_boolean,
+        config._parse_port_number,
+        config._parse_websocket_url,
+        config._parse_origin_list,
+    ],
+)
+def test_parsers_refuse_values_that_are_not_text(parser):
+    with pytest.raises(ValueError, match="must be text"):
+        parser(8000)
+
+
+def test_problem_without_a_location_names_the_configuration():
+    error_details = ErrorDetails(
+        type="model_type", loc=(), msg="Input should be a mapping", input=1
+    )
+    assert (
+        config._describe_problem(error_details, {})
+        == "configuration: Input should be a mapping"
+    )
+
+
+def test_problem_without_a_value_error_uses_the_pydantic_message():
+    error_details = ErrorDetails(
+        type="string_type",
+        loc=("api_host",),
+        msg="Input should be a valid string",
+        input=1,
+    )
+    assert (
+        config._describe_problem(error_details, {"api_host": "API_HOST"})
+        == "API_HOST: Input should be a valid string"
+    )

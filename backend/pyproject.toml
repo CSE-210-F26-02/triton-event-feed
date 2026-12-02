@@ -3,7 +3,7 @@ name = "triton-event-feed-backend"
 version = "0.1.0"
 description = "Backend for the Triton Event Feed application."
 readme = "README.md"
-# ci.yml, backend.yml and the Dockerfile all run Python 3.12.
+# .github/workflows/ci.yml and the Dockerfile both run Python 3.12.
 requires-python = ">=3.12"
 dependencies = [
   "atproto==0.0.75",

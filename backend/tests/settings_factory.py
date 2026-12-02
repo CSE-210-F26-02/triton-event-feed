@@ -2,8 +2,6 @@
 Builds complete Settings for tests, so no test reads backend/.env.
 """
 
-from dataclasses import replace
-
 from config import (
     ANY_ORIGIN,
     DEFAULT_EXPIRY_GRACE_SECONDS,
@@ -40,7 +38,12 @@ def make_test_settings(**overrides: object) -> Settings:
     """
     Return BASE_TEST_SETTINGS with some fields replaced.
 
+    The result is validated again, so a misspelt field name or a value of
+    the wrong type fails the test instead of slipping through.
+
     :param overrides: Settings field names and the values to use instead.
     :returns: A new, complete Settings.
     """
-    return replace(BASE_TEST_SETTINGS, **overrides)
+    return Settings.model_validate(
+        {**BASE_TEST_SETTINGS.model_dump(), **overrides}
+    )

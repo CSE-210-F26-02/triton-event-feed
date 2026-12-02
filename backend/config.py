@@ -13,9 +13,19 @@ optional: when they are unset, the documented default below is used.
 Real environment variables (e.g. set by a hosting provider) win over the
 .env file, so production can configure the app without a file on disk.
 
-load_settings() checks every variable and reports all problems at once, so a
-misconfigured server fails immediately with a clear message instead of
-misbehaving later.
+How it works: EnvironmentVariables (a pydantic-settings model) declares each
+variable once, with its name, type, default and validation rule; pydantic
+checks them all and reports every problem at once. Settings is the
+validated, immutable result the rest of the backend uses, including the
+values derived from several variables (CORS origins, public site address,
+service DID).
+
+A misconfigured server therefore fails immediately with a clear message
+instead of misbehaving later.
+
+To add a setting: add a field to EnvironmentVariables (validation_alias is
+the variable name), the same field to Settings, and the variable to
+backend/.env.example.
 
 Example:
     >>> from config import load_settings
@@ -25,12 +35,27 @@ Example:
 
 import logging
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainValidator,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
+from pydantic_core import ErrorDetails
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from atproto_ids import is_valid_did
 
@@ -75,12 +100,15 @@ DEFAULT_EXPIRY_PURGE_DAYS = 7
 # site (local development): service auth tokens are addressed to it.
 DEFAULT_DEVELOPMENT_SERVICE_DID = "did:web:localhost"
 _DID_WEB_PREFIX = "did:web:"
+# did:web writes a port's ":" as "%3A" (e.g. did:web:a.test%3A8443).
+_HOST_PORT_SEPARATOR = ":"
+_DID_WEB_ENCODED_PORT_SEPARATOR = "%3A"
 
 # Smallest accepted values: a 0-second polling interval would spin the CPU.
 _MIN_INTERVAL_SECONDS = 1
 _MIN_NON_NEGATIVE = 0
 
-# Accepted spellings for boolean variables.
+# Accepted spellings for boolean variables (compared in lower case).
 _TRUE_VALUES = {"true", "1", "yes"}
 _FALSE_VALUES = {"false", "0", "no"}
 
@@ -97,6 +125,9 @@ _WEBSOCKET_SCHEMES = {"ws", "wss"}
 # Separator for list-valued variables such as DEV_CORS_ORIGINS.
 _LIST_SEPARATOR = ","
 
+# A site address never ends in this, so "https://a.edu/" becomes "https://a.edu".
+_TRAILING_SLASH = "/"
+
 # Valid TCP port range.
 _MIN_PORT = 1
 _MAX_PORT = 65535
@@ -105,6 +136,14 @@ _MAX_PORT = 65535
 _LOG_LEVELS = {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 _LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+# Problem text for a required variable that is missing or blank; each
+# problem is reported as "<VARIABLE_NAME> <problem text>".
+_REQUIRED_PROBLEM = "is required"
+# pydantic's error type for a required field that has no value.
+_PYDANTIC_MISSING_ERROR_TYPE = "missing"
+# Named in a problem that pydantic cannot tie to one variable.
+_UNKNOWN_VARIABLE_NAME = "configuration"
 
 
 class ConfigError(ValueError):
@@ -128,10 +167,9 @@ class ConfigError(ValueError):
         )
 
 
-@dataclass(frozen=True)
-class Settings:
+class Settings(BaseModel):
     """
-    Validated backend settings.
+    Validated backend settings (immutable).
 
     :ivar is_prod: True when running in production.
     :ivar cors_allowed_origins: origins allowed to call the API; empty means
@@ -160,6 +198,10 @@ class Settings:
     :ivar expiry_grace_seconds: seconds an event stays visible after it ends.
     :ivar expiry_purge_days: days an expired event is kept before deletion.
     """
+
+    # frozen: settings never change after startup; forbid: a misspelt field
+    # name is an error instead of being silently dropped.
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     is_prod: bool
     cors_allowed_origins: list[str]
@@ -193,57 +235,96 @@ def load_env_file(path: Path = ENV_PATH) -> bool:
     return load_dotenv(path, override=False)
 
 
-def _optional(environ: Environ, name: str) -> str | None:
+def _require_text(value: object) -> str:
     """
-    Return a variable's trimmed value, or None when unset or blank.
+    Check that a variable's raw value is text.
 
-    :param environ: where to read variables from.
-    :param name: the variable to read.
-    :returns: The trimmed value, or None if the variable is missing or blank.
+    :param value: the raw value (always a string when read from Environ).
+    :returns: the value, now known to be a string.
+    :raises ValueError: when the value is not a string.
     """
-    value = environ.get(name)
-    if value is None or value.strip() == "":
-        return None
-    return value.strip()
-
-
-def _require(environ: Environ, name: str, problems: list[str]) -> str | None:
-    """
-    Read a required variable.
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: its trimmed value, or None (and a problem) when it is
-        missing or empty.
-    """
-    value = _optional(environ, name)
-    if value is None:
-        problems.append(f"{name} is required")
+    if not isinstance(value, str):
+        raise ValueError(f"must be text, got {value!r}")
     return value
 
 
-def _parse_bool(
-    environ: Environ, name: str, problems: list[str]
-) -> bool | None:
+def _parse_environment_boolean(value: object) -> bool:
     """
     Parse a true/false variable (true/false, 1/0, yes/no; any case).
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the value, or None (and a problem) when it is missing or
-        not a boolean.
+    :param value: the raw value.
+    :returns: the boolean it spells.
+    :raises ValueError: when it is not one of the accepted spellings.
     """
-    value = _require(environ, name, problems)
-    if value is None:
-        return None
-    if value.lower() in _TRUE_VALUES:
+    text = _require_text(value)
+    if text.lower() in _TRUE_VALUES:
         return True
-    if value.lower() in _FALSE_VALUES:
+    if text.lower() in _FALSE_VALUES:
         return False
-    problems.append(f'{name} must be "true" or "false", got {value!r}')
-    return None
+    raise ValueError(f'must be "true" or "false", got {text!r}')
+
+
+# isdecimal() (not isdigit()) accepts exactly the digits int() can read, so
+# "²" is reported as a problem instead of crashing int(); it also refuses a
+# sign, a decimal point and spaces, like the old isdigit() check did.
+
+
+def _parse_port_number(value: object) -> int:
+    """
+    Parse a TCP port number (1-65535).
+
+    :param value: the raw value.
+    :returns: the port.
+    :raises ValueError: when it is not a port number.
+    """
+    text = _require_text(value)
+    if not text.isdecimal() or not (_MIN_PORT <= int(text) <= _MAX_PORT):
+        raise ValueError(
+            f"must be a port number from {_MIN_PORT} to {_MAX_PORT}, "
+            f"got {text!r}"
+        )
+    return int(text)
+
+
+def _parse_log_level_name(value: object) -> str:
+    """
+    Parse a logging level name such as INFO (any case).
+
+    :param value: the raw value.
+    :returns: the upper-cased level, e.g. "INFO".
+    :raises ValueError: when it is not a logging level.
+    """
+    text = _require_text(value)
+    if text.upper() not in _LOG_LEVELS:
+        levels = ", ".join(sorted(_LOG_LEVELS))
+        raise ValueError(f"must be one of {levels}, got {text!r}")
+    return text.upper()
+
+
+def _whole_number_parser(minimum: int) -> Callable[[object], int]:
+    """
+    Build a parser for whole numbers that must be at least minimum.
+
+    :param minimum: smallest accepted value.
+    :returns: a function that parses one raw value.
+    """
+
+    def parse_whole_number(value: object) -> int:
+        """
+        Parse a whole number that must be at least minimum.
+
+        :param value: the raw value.
+        :returns: the number.
+        :raises ValueError: when it is not a whole number >= minimum.
+        """
+        text = _require_text(value)
+        if not text.isdecimal() or int(text) < minimum:
+            raise ValueError(
+                f"must be a whole number of at least {minimum}, got {text!r}"
+            )
+        return int(text)
+
+    return parse_whole_number
 
 
 def _has_scheme_and_host(value: str, allowed_schemes: set[str]) -> bool:
@@ -269,21 +350,50 @@ def _split_list(value: str) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
-def _parse_origins(
-    environ: Environ, name: str, problems: list[str]
-) -> list[str] | None:
+def _parse_websocket_url(value: object) -> str:
+    """
+    Parse the Jetstream WebSocket URL (ws:// or wss://).
+
+    :param value: the raw value.
+    :returns: the URL.
+    :raises ValueError: when it is not a ws(s):// URL with a host.
+    """
+    text = _require_text(value)
+    if not _has_scheme_and_host(text, _WEBSOCKET_SCHEMES):
+        raise ValueError(f"must be a ws(s):// URL, got {text!r}")
+    return text
+
+
+def _parse_http_url_list(value: object) -> list[str]:
+    """
+    Parse a comma-separated list of http(s) URLs (empty entries skipped).
+
+    :param value: the raw value.
+    :returns: the URLs.
+    :raises ValueError: naming every URL that is not http(s).
+    """
+    urls = _split_list(_require_text(value))
+    invalid_urls = [
+        url for url in urls if not _has_scheme_and_host(url, _HTTP_SCHEMES)
+    ]
+    if invalid_urls:
+        raise ValueError(
+            "must be comma-separated http(s) URLs, "
+            f"got {', '.join(invalid_urls)!r}"
+        )
+    return urls
+
+
+def _parse_origin_list(value: object) -> list[str]:
     """
     Parse a comma-separated list of http(s) origins, or "*".
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the origins, or None (and a problem) when one is invalid.
+    :param value: the raw value.
+    :returns: the origins, or [ANY_ORIGIN].
+    :raises ValueError: when the list is empty or an origin is invalid.
     """
-    value = _require(environ, name, problems)
-    if value is None:
-        return None
-    origins = _split_list(value)
+    text = _require_text(value)
+    origins = _split_list(text)
     if origins == [ANY_ORIGIN]:
         return origins
     invalid_origins = [
@@ -292,187 +402,247 @@ def _parse_origins(
         if not _has_scheme_and_host(origin, _HTTP_SCHEMES)
     ]
     if invalid_origins or not origins:
-        problems.append(
-            f'{name} must be "*" or comma-separated http(s) origins, '
-            f"got {value!r}"
+        raise ValueError(
+            f'must be "*" or comma-separated http(s) origins, got {text!r}'
         )
-        return None
     return origins
 
 
-def _parse_port(
-    environ: Environ, name: str, problems: list[str]
-) -> int | None:
+def _parse_did(value: object) -> str:
     """
-    Parse a TCP port number (1-65535).
+    Parse a DID such as "did:web:events.ucsd.edu".
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the port, or None (and a problem) when it is invalid.
+    :param value: the raw value.
+    :returns: the DID.
+    :raises ValueError: when it is not a DID.
     """
-    value = _require(environ, name, problems)
-    if value is None:
-        return None
-    if not value.isdigit() or not _MIN_PORT <= int(value) <= _MAX_PORT:
-        problems.append(
-            f"{name} must be a port number from {_MIN_PORT} to {_MAX_PORT}, "
-            f"got {value!r}"
-        )
-        return None
-    return int(value)
+    text = _require_text(value)
+    if not is_valid_did(text):
+        raise ValueError(f"must be a DID, got {text!r}")
+    return text
 
 
-def _parse_log_level(
-    environ: Environ, name: str, problems: list[str]
-) -> str | None:
+# Field types that parse a raw environment variable string; each parser's
+# ValueError becomes one "<VARIABLE_NAME> <message>" problem.
+EnvironmentBoolean = Annotated[
+    bool, PlainValidator(_parse_environment_boolean)
+]
+PortNumber = Annotated[int, PlainValidator(_parse_port_number)]
+LogLevelName = Annotated[str, PlainValidator(_parse_log_level_name)]
+IntervalSeconds = Annotated[
+    int, PlainValidator(_whole_number_parser(_MIN_INTERVAL_SECONDS))
+]
+NonNegativeWholeNumber = Annotated[
+    int, PlainValidator(_whole_number_parser(_MIN_NON_NEGATIVE))
+]
+WebSocketUrl = Annotated[str, PlainValidator(_parse_websocket_url)]
+HttpUrlList = Annotated[list[str], PlainValidator(_parse_http_url_list)]
+Did = Annotated[str, PlainValidator(_parse_did)]
+
+
+class EnvironmentVariables(BaseSettings):
     """
-    Parse a logging level name such as INFO (any case).
+    The backend's environment variables, each parsed and checked.
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the upper-cased level, e.g. "INFO", or None (and a
-        problem) when it is not a level.
+    Every field's validation_alias is its variable name. Fields shared with
+    Settings have the same name there and are copied as they are; the rest
+    only feed the values derived in _settings_from().
+
+    :ivar production_site_origins: parsed PRODUCTION_SITE_URL in production;
+        None in development or when it is unset.
+    :ivar development_cors_origins: parsed DEV_CORS_ORIGINS in development;
+        None in production (where it is not needed).
+    :ivar configured_service_did: SERVICE_DID, or None when it is unset.
     """
-    value = _require(environ, name, problems)
-    if value is None:
-        return None
-    if value.upper() not in _LOG_LEVELS:
-        levels = ", ".join(sorted(_LOG_LEVELS))
-        problems.append(f"{name} must be one of {levels}, got {value!r}")
-        return None
-    return value.upper()
+
+    # validate_default=False: defaults are already valid values, not raw
+    # text (pydantic-settings validates them by default).
+    model_config = SettingsConfigDict(
+        frozen=True, extra="ignore", validate_default=False
+    )
+
+    # Order matters: problems are reported in this order, and the CORS
+    # validators below read the already-validated is_prod.
+    is_prod: EnvironmentBoolean = Field(validation_alias=IS_PROD)
+    production_site_origins: list[str] | None = Field(
+        default=None, validation_alias=PRODUCTION_SITE_URL
+    )
+    # validate_default: an unset DEV_CORS_ORIGINS is a problem in development.
+    development_cors_origins: list[str] | None = Field(
+        default=None, validation_alias=DEV_CORS_ORIGINS, validate_default=True
+    )
+    configured_service_did: Did | None = Field(
+        default=None, validation_alias=SERVICE_DID
+    )
+    api_host: str = Field(validation_alias=API_HOST)
+    api_port: PortNumber = Field(validation_alias=API_PORT)
+    log_level: LogLevelName = Field(validation_alias=LOG_LEVEL)
+    database_path: str = Field(validation_alias=DATABASE_PATH)
+    frontend_dir: str = Field(validation_alias=FRONTEND_DIR)
+    dev_mode: EnvironmentBoolean = Field(validation_alias=DEV_MODE)
+    jetstream_enabled: EnvironmentBoolean = Field(
+        validation_alias=JETSTREAM_ENABLED
+    )
+    jetstream_url: WebSocketUrl = Field(
+        default=DEFAULT_JETSTREAM_URL, validation_alias=JETSTREAM_URL
+    )
+    ical_feed_urls: HttpUrlList = Field(
+        default_factory=list, validation_alias=ICAL_FEED_URLS
+    )
+    ical_interval_seconds: IntervalSeconds = Field(
+        default=DEFAULT_ICAL_INTERVAL_SECONDS,
+        validation_alias=ICAL_INTERVAL_SECONDS,
+    )
+    expiry_interval_seconds: IntervalSeconds = Field(
+        default=DEFAULT_EXPIRY_INTERVAL_SECONDS,
+        validation_alias=EXPIRY_INTERVAL_SECONDS,
+    )
+    expiry_grace_seconds: NonNegativeWholeNumber = Field(
+        default=DEFAULT_EXPIRY_GRACE_SECONDS,
+        validation_alias=EXPIRY_GRACE_SECONDS,
+    )
+    expiry_purge_days: NonNegativeWholeNumber = Field(
+        default=DEFAULT_EXPIRY_PURGE_DAYS, validation_alias=EXPIRY_PURGE_DAYS
+    )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """
+        Read only the values passed in, never os.environ or a file.
+
+        load_settings() passes the environment in, so tests can use a plain
+        dict whatever the developer's shell has set; load_env_file() is
+        what reads backend/.env.
+
+        :param settings_cls: this class.
+        :param init_settings: the values passed to the constructor.
+        :param env_settings: os.environ (not used).
+        :param dotenv_settings: a .env file (not used).
+        :param file_secret_settings: secret files (not used).
+        :returns: the sources to read, in priority order.
+        """
+        return (init_settings,)
+
+    @classmethod
+    def variable_names_by_field(cls) -> dict[str, str]:
+        """
+        Map each field name to its environment variable name.
+
+        :returns: e.g. {"api_port": "API_PORT", ...}.
+        """
+        return {
+            field_name: str(field_info.validation_alias)
+            for field_name, field_info in cls.model_fields.items()
+        }
+
+    @field_validator("production_site_origins", mode="plain")
+    @classmethod
+    def _parse_production_site_url(
+        cls, value: object, validation_info: ValidationInfo
+    ) -> list[str] | None:
+        """
+        Parse PRODUCTION_SITE_URL in production; ignore it otherwise.
+
+        Only runs when the variable is set (unset means same-origin only).
+
+        :param value: the raw value.
+        :param validation_info: holds the already-validated is_prod.
+        :returns: the origins in production, else None.
+        :raises ValueError: when an origin is invalid or it is "*".
+        """
+        if validation_info.data.get("is_prod") is not True:
+            return None
+        origins = _parse_origin_list(value)
+        if origins == [ANY_ORIGIN]:
+            raise ValueError(f'cannot be "{ANY_ORIGIN}" in production')
+        return origins
+
+    @field_validator("development_cors_origins", mode="plain")
+    @classmethod
+    def _parse_development_cors_origins(
+        cls, value: object, validation_info: ValidationInfo
+    ) -> list[str] | None:
+        """
+        Parse DEV_CORS_ORIGINS in development, where it is required.
+
+        :param value: the raw value, or None when it is unset.
+        :param validation_info: holds the already-validated is_prod.
+        :returns: the origins in development, else None (production, or
+            IS_PROD itself is invalid).
+        :raises ValueError: when it is missing or an origin is invalid.
+        """
+        if validation_info.data.get("is_prod") is not False:
+            return None
+        if value is None:
+            raise ValueError(_REQUIRED_PROBLEM)
+        return _parse_origin_list(value)
 
 
-def _parse_optional_integer(
-    environ: Environ,
-    name: str,
-    problems: list[str],
-    default: int,
-    minimum: int,
-) -> int | None:
+def _present_variables(
+    environ: Environ, variable_names: list[str]
+) -> dict[str, str]:
     """
-    Parse an optional whole number that must be at least minimum.
+    Pick the backend's variables that are set, with their values trimmed.
+
+    A blank value counts as unset, so a required variable is reported as
+    missing and an optional one gets its default. Unrelated variables
+    (PATH, HOME, ...) are left out.
 
     :param environ: where to read variables from.
-    :param name: the variable to read.
-    :param problems: list that collects one message per bad variable.
-    :param default: value used when the variable is unset or blank.
-    :param minimum: smallest accepted value.
-    :returns: The parsed number, the default, or None after recording a
-        problem.
+    :param variable_names: the variables to pick.
+    :returns: each set, non-blank variable's trimmed value by name.
     """
-    value = _optional(environ, name)
-    if value is None:
-        return default
-    if not value.isdigit() or int(value) < minimum:
-        problems.append(
-            f"{name} must be a whole number of at least {minimum}, "
-            f"got {value!r}"
-        )
+    present_variables: dict[str, str] = {}
+    for variable_name in variable_names:
+        value = environ.get(variable_name)
+        if isinstance(value, str) and value.strip():
+            present_variables[variable_name] = value.strip()
+    return present_variables
+
+
+def _describe_problem(
+    error_details: ErrorDetails, variable_names_by_field: Mapping[str, str]
+) -> str:
+    """
+    Turn one pydantic validation error into "<VARIABLE_NAME> <problem>".
+
+    :param error_details: one entry of ValidationError.errors().
+    :param variable_names_by_field: environment variable name by field name.
+    :returns: e.g. "API_PORT must be a port number from 1 to 65535, ...".
+    """
+    error_location = error_details["loc"]
+    field_or_variable = (
+        str(error_location[0]) if error_location else _UNKNOWN_VARIABLE_NAME
+    )
+    variable_name = variable_names_by_field.get(
+        field_or_variable, field_or_variable
+    )
+    if error_details["type"] == _PYDANTIC_MISSING_ERROR_TYPE:
+        return f"{variable_name} {_REQUIRED_PROBLEM}"
+    cause = error_details.get("ctx", {}).get("error")
+    if isinstance(cause, ValueError):
+        return f"{variable_name} {cause}"
+    return f"{variable_name}: {error_details['msg']}"
+
+
+def _public_site_url(production_site_origins: list[str] | None) -> str | None:
+    """
+    The site's public address: the first PRODUCTION_SITE_URL origin.
+
+    :param production_site_origins: the parsed production origins, or None
+        outside production or when PRODUCTION_SITE_URL is unset.
+    :returns: e.g. "https://events.example.edu" (no trailing "/"), or None.
+    """
+    if not production_site_origins:
         return None
-    return int(value)
-
-
-def _parse_optional_jetstream_url(
-    environ: Environ, name: str, problems: list[str]
-) -> str | None:
-    """
-    Parse the optional Jetstream WebSocket URL (ws:// or wss://).
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the URL, DEFAULT_JETSTREAM_URL when unset, or None (and a
-        problem) when it is invalid.
-    """
-    value = _optional(environ, name)
-    if value is None:
-        return DEFAULT_JETSTREAM_URL
-    if not _has_scheme_and_host(value, _WEBSOCKET_SCHEMES):
-        problems.append(f"{name} must be a ws(s):// URL, got {value!r}")
-        return None
-    return value
-
-
-def _parse_optional_feed_urls(
-    environ: Environ, name: str, problems: list[str]
-) -> list[str] | None:
-    """
-    Parse an optional comma-separated list of http(s) iCal feed URLs.
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param name: the variable's name.
-    :param problems: collects a message for each invalid variable.
-    :returns: the URLs, [] when unset, or None (and a problem) when one
-        is invalid.
-    """
-    value = _optional(environ, name)
-    if value is None:
-        return []
-    feed_urls = _split_list(value)
-    invalid_feed_urls = [
-        feed_url
-        for feed_url in feed_urls
-        if not _has_scheme_and_host(feed_url, _HTTP_SCHEMES)
-    ]
-    if invalid_feed_urls:
-        problems.append(
-            f"{name} must be comma-separated http(s) URLs, "
-            f"got {', '.join(invalid_feed_urls)!r}"
-        )
-        return None
-    return feed_urls
-
-
-def _cors_origins(
-    environ: Environ, is_prod: bool | None, problems: list[str]
-) -> list[str] | None:
-    """
-    Choose which web origins may call the API.
-
-    Production allows only PRODUCTION_SITE_URL; development uses
-    DEV_CORS_ORIGINS (often "*"). The wildcard is refused in production.
-
-    PRODUCTION_SITE_URL is optional: when unset, no other origin may call
-    the API (SAME_ORIGIN_ONLY). The frontend this server hosts itself is
-    same-origin, so it keeps working without any CORS origin.
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param is_prod: the parsed IS_PROD, or None when it was invalid.
-    :param problems: collects a message for each invalid variable.
-    :returns: the allowed origins, or None when they cannot be decided.
-    """
-    if is_prod is None:
-        return None
-    if is_prod and _optional(environ, PRODUCTION_SITE_URL) is None:
-        return list(SAME_ORIGIN_ONLY)
-    name = PRODUCTION_SITE_URL if is_prod else DEV_CORS_ORIGINS
-    origins = _parse_origins(environ, name, problems)
-    if is_prod and origins == [ANY_ORIGIN]:
-        problems.append(f'{name} cannot be "*" in production')
-        return None
-    return origins
-
-
-def _public_site_url(
-    is_prod: bool | None, cors_allowed_origins: list[str] | None
-) -> str | None:
-    """
-    The site's public address, derived from the production CORS origins.
-
-    PRODUCTION_SITE_URL names the site's public address; the first origin it
-    lists is the address the OAuth client id is built from.
-
-    :param is_prod: the parsed IS_PROD, or None when it was invalid.
-    :param cors_allowed_origins: the parsed origins, or None when invalid.
-    :returns: e.g. "https://events.example.edu", or None outside production
-        or when PRODUCTION_SITE_URL is unset (same-origin only).
-    """
-    if not is_prod or not cors_allowed_origins:
-        return None
-    return cors_allowed_origins[0].rstrip("/")
+    return production_site_origins[0].rstrip(_TRAILING_SLASH)
 
 
 def did_web_for_site(site_url: str) -> str:
@@ -483,119 +653,59 @@ def did_web_for_site(site_url: str) -> str:
     :param site_url: the site's public address.
     :returns: its did:web DID.
     """
-    return _DID_WEB_PREFIX + urlparse(site_url).netloc.replace(":", "%3A")
+    host = urlparse(site_url).netloc
+    return _DID_WEB_PREFIX + host.replace(
+        _HOST_PORT_SEPARATOR, _DID_WEB_ENCODED_PORT_SEPARATOR
+    )
 
 
 def _service_did(
-    environ: Environ, public_site_url: str | None, problems: list[str]
-) -> str | None:
+    configured_service_did: str | None, public_site_url: str | None
+) -> str:
     """
     Choose this backend's own DID.
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param public_site_url: the parsed public site address, or None.
-    :param problems: collects a message for each invalid variable.
-    :returns: the DID, or None (and a problem) when SERVICE_DID is invalid.
+    :param configured_service_did: SERVICE_DID, or None when it is unset.
+    :param public_site_url: the public site address, or None.
+    :returns: SERVICE_DID, else did:web:<public site host>, else
+        DEFAULT_DEVELOPMENT_SERVICE_DID.
     """
-    value = _optional(environ, SERVICE_DID)
-    if value is None:
-        if public_site_url is None:
-            return DEFAULT_DEVELOPMENT_SERVICE_DID
-        return did_web_for_site(public_site_url)
-    if not is_valid_did(value):
-        problems.append(f"{SERVICE_DID} must be a DID, got {value!r}")
-        return None
-    return value
+    if configured_service_did is not None:
+        return configured_service_did
+    if public_site_url is None:
+        return DEFAULT_DEVELOPMENT_SERVICE_DID
+    return did_web_for_site(public_site_url)
 
 
-def _server_settings(
-    environ: Environ, problems: list[str]
-) -> dict[str, object]:
+def _settings_from(environment_variables: EnvironmentVariables) -> Settings:
     """
-    Parse the settings for the web server itself (CORS, host, logs).
+    Build Settings from validated variables, deriving the combined values.
 
-    :param environ: where to read variables from (e.g. os.environ).
-    :param problems: collects a message for each invalid variable.
-    :returns: Settings field values by field name (None where invalid).
+    Production allows only PRODUCTION_SITE_URL as a CORS origin (none when it
+    is unset: SAME_ORIGIN_ONLY); development allows DEV_CORS_ORIGINS.
+
+    :param environment_variables: the validated variables.
+    :returns: the validated Settings.
     """
-    is_prod = _parse_bool(environ, IS_PROD, problems)
-    cors_allowed_origins = _cors_origins(environ, is_prod, problems)
-    public_site_url = _public_site_url(is_prod, cors_allowed_origins)
-    return {
-        "is_prod": is_prod,
-        "cors_allowed_origins": cors_allowed_origins,
-        "public_site_url": public_site_url,
-        "service_did": _service_did(environ, public_site_url, problems),
-        "api_host": _require(environ, API_HOST, problems),
-        "api_port": _parse_port(environ, API_PORT, problems),
-        "log_level": _parse_log_level(environ, LOG_LEVEL, problems),
-        "database_path": _require(environ, DATABASE_PATH, problems),
-        "frontend_dir": _require(environ, FRONTEND_DIR, problems),
-        "dev_mode": _parse_bool(environ, DEV_MODE, problems),
-    }
-
-
-def _ingest_settings(
-    environ: Environ, problems: list[str]
-) -> dict[str, object]:
-    """
-    Parse the settings for Jetstream and iCal ingestion.
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param problems: collects a message for each invalid variable.
-    :returns: Settings field values by field name (None where invalid).
-    """
-    return {
-        "jetstream_enabled": _parse_bool(environ, JETSTREAM_ENABLED, problems),
-        "jetstream_url": _parse_optional_jetstream_url(
-            environ, JETSTREAM_URL, problems
+    if environment_variables.is_prod:
+        chosen_origins = environment_variables.production_site_origins
+    else:
+        chosen_origins = environment_variables.development_cors_origins
+    public_site_url = _public_site_url(
+        environment_variables.production_site_origins
+    )
+    # Fields with the same name in both models are copied as they are.
+    shared_values: dict[str, Any] = environment_variables.model_dump(
+        include=set(Settings.model_fields)
+    )
+    return Settings(
+        **shared_values,
+        cors_allowed_origins=list(chosen_origins or SAME_ORIGIN_ONLY),
+        public_site_url=public_site_url,
+        service_did=_service_did(
+            environment_variables.configured_service_did, public_site_url
         ),
-        "ical_feed_urls": _parse_optional_feed_urls(
-            environ, ICAL_FEED_URLS, problems
-        ),
-        "ical_interval_seconds": _parse_optional_integer(
-            environ,
-            ICAL_INTERVAL_SECONDS,
-            problems,
-            DEFAULT_ICAL_INTERVAL_SECONDS,
-            _MIN_INTERVAL_SECONDS,
-        ),
-    }
-
-
-def _expiry_settings(
-    environ: Environ, problems: list[str]
-) -> dict[str, object]:
-    """
-    Parse the settings for the background expiry sweep.
-
-    :param environ: where to read variables from (e.g. os.environ).
-    :param problems: collects a message for each invalid variable.
-    :returns: Settings field values by field name (None where invalid).
-    """
-    return {
-        "expiry_interval_seconds": _parse_optional_integer(
-            environ,
-            EXPIRY_INTERVAL_SECONDS,
-            problems,
-            DEFAULT_EXPIRY_INTERVAL_SECONDS,
-            _MIN_INTERVAL_SECONDS,
-        ),
-        "expiry_grace_seconds": _parse_optional_integer(
-            environ,
-            EXPIRY_GRACE_SECONDS,
-            problems,
-            DEFAULT_EXPIRY_GRACE_SECONDS,
-            _MIN_NON_NEGATIVE,
-        ),
-        "expiry_purge_days": _parse_optional_integer(
-            environ,
-            EXPIRY_PURGE_DAYS,
-            problems,
-            DEFAULT_EXPIRY_PURGE_DAYS,
-            _MIN_NON_NEGATIVE,
-        ),
-    }
+    )
 
 
 def load_settings(environ: Environ) -> Settings:
@@ -607,89 +717,22 @@ def load_settings(environ: Environ) -> Settings:
     :returns: The validated Settings.
     :raises ConfigError: listing every missing or invalid variable.
     """
-    problems: list[str] = []
-    values = {
-        **_server_settings(environ, problems),
-        **_ingest_settings(environ, problems),
-        **_expiry_settings(environ, problems),
-    }
-    if problems:
-        raise ConfigError(problems)
-    return _build_settings(values)
-
-
-def _typed_field[FieldType](
-    values: Mapping[str, object], name: str, expected_type: type[FieldType]
-) -> FieldType:
-    """
-    Return one parsed value, checking it has the type its field needs.
-
-    :param values: every parsed value, keyed by Settings field name.
-    :param name: the field to read.
-    :param expected_type: the type the field holds, e.g. bool or list.
-    :returns: the value, now known to be of expected_type.
-    :raises TypeError: when a parser returned the wrong type (a bug here,
-        not a configuration mistake).
-    """
-    value = values.get(name)
-    if not isinstance(value, expected_type):
-        raise TypeError(
-            f"setting {name} should be {expected_type.__name__}, "
-            f"got {type(value).__name__}"
-        )
-    return value
-
-
-def _optional_text_field(
-    values: Mapping[str, object], name: str
-) -> str | None:
-    """
-    Return one parsed value that may be missing (None) or a string.
-
-    :param values: every parsed value, keyed by Settings field name.
-    :param name: the field to read.
-    :returns: the string, or None.
-    :raises TypeError: when a parser returned something else (a bug here,
-        not a configuration mistake).
-    """
-    value = values.get(name)
-    if value is None:
-        return None
-    return _typed_field(values, name, str)
-
-
-def _build_settings(values: Mapping[str, object]) -> Settings:
-    """
-    Turn the parsed values (all valid, no problems recorded) into Settings.
-
-    :param values: every parsed value, keyed by Settings field name.
-    :returns: the validated Settings.
-    """
-    return Settings(
-        is_prod=_typed_field(values, "is_prod", bool),
-        cors_allowed_origins=_typed_field(
-            values, "cors_allowed_origins", list
-        ),
-        public_site_url=_optional_text_field(values, "public_site_url"),
-        service_did=_typed_field(values, "service_did", str),
-        api_host=_typed_field(values, "api_host", str),
-        api_port=_typed_field(values, "api_port", int),
-        log_level=_typed_field(values, "log_level", str),
-        database_path=_typed_field(values, "database_path", str),
-        frontend_dir=_typed_field(values, "frontend_dir", str),
-        dev_mode=_typed_field(values, "dev_mode", bool),
-        jetstream_enabled=_typed_field(values, "jetstream_enabled", bool),
-        jetstream_url=_typed_field(values, "jetstream_url", str),
-        ical_feed_urls=_typed_field(values, "ical_feed_urls", list),
-        ical_interval_seconds=_typed_field(
-            values, "ical_interval_seconds", int
-        ),
-        expiry_interval_seconds=_typed_field(
-            values, "expiry_interval_seconds", int
-        ),
-        expiry_grace_seconds=_typed_field(values, "expiry_grace_seconds", int),
-        expiry_purge_days=_typed_field(values, "expiry_purge_days", int),
+    variable_names_by_field = EnvironmentVariables.variable_names_by_field()
+    # Any: the fields' types are the parsed values (bool, int, ...); what
+    # goes in is the raw text, which the fields' validators parse.
+    present_variables: dict[str, Any] = _present_variables(
+        environ, list(variable_names_by_field.values())
     )
+    try:
+        environment_variables = EnvironmentVariables(**present_variables)
+    except ValidationError as validation_error:
+        raise ConfigError(
+            [
+                _describe_problem(error_details, variable_names_by_field)
+                for error_details in validation_error.errors()
+            ]
+        ) from validation_error
+    return _settings_from(environment_variables)
 
 
 def load_settings_from_environment(env_path: Path = ENV_PATH) -> Settings:

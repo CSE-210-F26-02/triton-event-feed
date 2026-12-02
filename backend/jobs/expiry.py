@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
-from config import Settings
 from models import IndexedEvent
 from notify.base import Notifier
 from store.base import EventStore
-from utils.clock import as_utc, utcnow
+from utils.clock import Clock, as_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -66,24 +66,33 @@ async def sweep_once(
 
 
 async def run_expiry_loop(
-    store: EventStore, notifier: Notifier, settings: Settings
+    store: EventStore,
+    notifier: Notifier,
+    interval_seconds: float,
+    grace_seconds: int,
+    purge_days: float,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    clock: Clock = utcnow,
 ) -> None:
     """
     Run sweep_once forever; a failed sweep is logged, not fatal.
 
     :param store: the event store.
     :param notifier: tells subscribers their event has ended.
-    :param settings: supplies the grace period, purge age and interval.
+    :param interval_seconds: the wait between sweeps
+        (settings.expiry_interval_seconds).
+    :param grace_seconds: how long after endsAt an event counts as ended
+        (settings.expiry_grace_seconds).
+    :param purge_days: how long after that an event is deleted
+        (settings.expiry_purge_days).
+    :param sleep: waits between sweeps (injected for tests).
+    :param clock: returns the current time (injected for tests).
     """
     while True:
         try:
             await sweep_once(
-                store,
-                notifier,
-                utcnow(),
-                settings.expiry_grace_seconds,
-                settings.expiry_purge_days,
+                store, notifier, clock(), grace_seconds, purge_days
             )
         except Exception:
             logger.exception("expiry sweep failed")
-        await asyncio.sleep(settings.expiry_interval_seconds)
+        await sleep(interval_seconds)
