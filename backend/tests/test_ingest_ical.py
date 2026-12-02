@@ -263,6 +263,41 @@ def test_not_a_calendar_raises() -> None:
         parse_ics("<html>nope</html>", FEED_URL, FIXED_NOW)
 
 
+@pytest.mark.parametrize(
+    "unparseable_line",
+    [
+        "CATEGORIES;VALUE=DATE:2026xx",
+        "CATEGORIES;VALUE=INTEGER:x",
+        "CATEGORIES;VALUE=DURATION:x",
+    ],
+)
+def test_feed_icalendar_cannot_parse_raises_value_error(
+    unparseable_line: str,
+) -> None:
+    # Regression: icalendar raises TypeError for these, which used to escape
+    # as a crash instead of "not a valid iCalendar file".
+    text = calendar(vevent("UID:x", unparseable_line), TACO_NIGHT_VEVENT)
+    with pytest.raises(ValueError, match="not a valid iCalendar") as caught:
+        parse_ics(text, FEED_URL, FIXED_NOW)
+    assert isinstance(caught.value.__cause__, TypeError)
+
+
+def test_type_errors_after_parsing_are_not_reported_as_bad_feeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_event_record(*arguments: object) -> None:
+        """
+        Stand in for _event_record with a bug in it.
+
+        :param arguments: whatever parse_ics passes on (ignored).
+        """
+        raise TypeError("a bug, not a bad feed")
+
+    monkeypatch.setattr(ingest.ical, "_event_record", broken_event_record)
+    with pytest.raises(TypeError):
+        parse_ics(calendar(TACO_NIGHT_VEVENT), FEED_URL, FIXED_NOW)
+
+
 def mock_client(bodies: list[str], status: int = 200) -> httpx.AsyncClient:
     """
     Build an HTTP client that serves scripted feed bodies.

@@ -31,6 +31,10 @@ GEO:32.88;-117.24
 END:VEVENT
 END:VCALENDAR
 """
+# A feed icalendar cannot parse: it raises TypeError for this CATEGORIES.
+UNPARSEABLE_ICAL_FEED_TEXT = ICAL_FEED_TEXT.replace(
+    "GEO:", "CATEGORIES;VALUE=DATE:2026xx\nGEO:"
+)
 
 
 def feed_handler(request: httpx.Request) -> httpx.Response:
@@ -38,8 +42,9 @@ def feed_handler(request: httpx.Request) -> httpx.Response:
     Answer the fake feed requests made by the import route.
 
     :param request: the outgoing request.
-    :returns: an iCal feed, an HTML page for /html, or a redirect for
-        /to-internal (to a private host) and /to-public (to a public feed).
+    :returns: an iCal feed, an HTML page for /html, a feed icalendar
+        cannot parse for /unparseable.ics, or a redirect for /to-internal
+        (to a private host) and /to-public (to a public feed).
     :raises httpx.ConnectError: for the host down.example.
     :raises AssertionError: if a request ever reaches internal.local.
     """
@@ -56,6 +61,8 @@ def feed_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"location": "/feed.ics"})
     if request.url.path == "/html":
         return httpx.Response(200, text="<html>hi</html>")
+    if request.url.path == "/unparseable.ics":
+        return httpx.Response(200, text=UNPARSEABLE_ICAL_FEED_TEXT)
     return httpx.Response(200, text=ICAL_FEED_TEXT)
 
 
@@ -160,6 +167,17 @@ def test_dev_records_feeds_processor() -> None:
 def test_dev_records_404_when_not_dev_mode() -> None:
     client, store = make_app(dev_mode=False)
     assert client.post("/api/dev/records", json=COMMIT).status_code == 404
+    assert store.events == {}
+
+
+def test_import_ical_unparseable_feed_is_reported_as_invalid() -> None:
+    client, store = make_app()
+    response = client.post(
+        "/api/import/ical",
+        json={"url": "https://cal.example.edu/unparseable.ics"},
+    )
+    assert response.status_code == 502
+    assert response.json() == {"detail": "feed is not a valid iCalendar file"}
     assert store.events == {}
 
 
