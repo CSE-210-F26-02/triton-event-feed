@@ -21,11 +21,7 @@ const ABBREVIATIONS = JSON.parse(
  * rules are errors everywhere else, including every new file. Fix a file's JSDoc,
  * then delete it from this list (`npm run lint` shows what is missing); never add one.
  */
-const JSDOC_BACKLOG = [
-  "src/config.js",
-  "src/dom.js",
-  "src/util.js",
-];
+const JSDOC_BACKLOG = ["src/config.js", "src/dom.js", "src/util.js"];
 
 /**
  * The CLAUDE.md JSDoc rule as lint rules: every function declaration, method and class
