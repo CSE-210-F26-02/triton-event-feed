@@ -17,6 +17,7 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module records/devWriter
  */
+import { BROWSER_STORAGE_KEY_PREFIX } from "../browserStorageKeyPrefix.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { LISTENER_NSID } from "../lexicon/listenerSchema.js";
 import {
@@ -29,8 +30,10 @@ import {
 import { buildListenerRecord } from "./listenerRecord.js";
 import { buildAtUri, generateTimestampRecordKey } from "./recordIdentifiers.js";
 
-/** Where the made-up demo account id is kept, so it survives page reloads. */
-export const DEMO_DID_STORAGE_KEY = "cm:demo-did";
+/**
+ * Where the made-up demo account id is kept, so it survives page reloads: "cm:demo-did".
+ */
+export const DEMO_DID_STORAGE_KEY = `${BROWSER_STORAGE_KEY_PREFIX}demo-did`;
 /** Start of every made-up demo account id. */
 export const DEMO_DID_PREFIX = "did:plc:demo-";
 /** Random characters after DEMO_DID_PREFIX. */

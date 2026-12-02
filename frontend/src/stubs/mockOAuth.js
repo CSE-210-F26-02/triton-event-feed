@@ -144,14 +144,14 @@ function savePendingLogin(pendingStorage, handle, returnTo) {
  * @returns {object} - oAuthSession, oAuthRestore, startOAuthLogin, logout,
  *   invalidateSession: the OAuthProvider members OAuthLogin uses
  */
-export function createMockAuthProvider({
+export function createMockOAuthProvider({
   pdsFetch,
   storage = getStorage("sessionStorage"),
   pendingStorage = getStorage("sessionStorage"),
   reload = () => globalThis.location.reload(),
 }) {
   if (typeof pdsFetch !== "function")
-    throw new TypeError("createMockAuthProvider needs pdsFetch");
+    throw new TypeError("createMockOAuthProvider needs pdsFetch");
   let savedSession = readJson(storage, MOCK_OAUTH_SESSION_KEY);
   const forget = () => {
     savedSession = null;

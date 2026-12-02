@@ -75,13 +75,6 @@
 export const SESSION_EXPIRED_ERROR = "ExpiredToken";
 
 /**
- * Message of the error every login method's transport (postXrpc / getXrpc) throws while
- * nobody is logged in. Owned by the login code; recordWriterFor in records/accountWriter.js and
- * the save-error messages in records/eventPublisher.js read it from here.
- */
-export const NOT_LOGGED_IN_MESSAGE = "Not logged in";
-
-/**
  * The error a login method throws once its session has ended by itself, the same for
  * every method so the forms report it the same way.
  * @param {string} message - what to tell the user, e.g. "Your Bluesky session has expired"

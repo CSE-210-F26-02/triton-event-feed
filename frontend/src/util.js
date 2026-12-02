@@ -4,11 +4,13 @@
  */
 
 /**
- * Debounce a function.
+ * Debounce a function: calls made within `delayMs` of each other collapse into one
+ * call, made `delayMs` after the last of them, with that last call's arguments.
  * @template {(...a: any[]) => void} F
- * @param {F} callback
- * @param {number} delayMs
- * @returns {F & {cancel: () => void}}
+ * @param {F} callback - the function to call once the calls stop
+ * @param {number} delayMs - how long to wait after the last call, in milliseconds
+ * @returns {F & {cancel: () => void}} - the debounced function; `cancel()` drops a call
+ *   that is still waiting
  */
 export function debounce(callback, delayMs) {
   let timer;
@@ -20,7 +22,9 @@ export function debounce(callback, delayMs) {
   return debounced;
 }
 
+/** The 32 characters of a randomId: lowercase base32 (letters, then the digits 2-7). */
 const RANDOM_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+/** Length of a randomId when the caller does not choose one. */
 const DEFAULT_RANDOM_ID_LENGTH = 16;
 
 /**
@@ -28,9 +32,10 @@ const DEFAULT_RANDOM_ID_LENGTH = 16;
  * There is deliberately no `Math.random` fallback: ids may identify subscribers,
  * so a predictable generator is unsafe. Web Crypto exists in every supported
  * browser and in Node 19+.
- * @param {number} [length=16] number of characters (a positive integer)
- * @param {{getRandomValues?: Function}|undefined} [cryptoImpl=globalThis.crypto]
- * @returns {string}
+ * @param {number} [length=16] - number of characters (a positive integer)
+ * @param {{getRandomValues?: Function}|undefined} [cryptoImpl=globalThis.crypto] - the
+ *   Web Crypto implementation to draw from (tests pass a fake)
+ * @returns {string} - `length` characters from RANDOM_ID_ALPHABET
  * @throws {RangeError} when `length` is not a positive integer
  * @throws {Error} when no secure random number generator is available
  */
@@ -56,11 +61,11 @@ export function randomId(
  * Start an async task without waiting for it ("fire and forget"), and log it if it
  * fails, so a rejection is never silently dropped. Use for work whose result the
  * caller does not need, such as refreshing data in the background.
- * @param {Promise<unknown>|unknown} task the promise (or value) the task returned
- * @param {string} description what the task does, for the log, e.g. "Loading events"
- * @param {{logError?: (message: string, error: unknown) => void}} [options]
- *   logError defaults to console.error (tests pass a spy)
- * @returns {void}
+ * @param {Promise<unknown>|unknown} task - the promise (or value) the task returned
+ * @param {string} description - what the task does, for the log, e.g. "Loading events"
+ * @param {{logError?: (message: string, error: unknown) => void}} [options] - logError
+ *   defaults to console.error (tests pass a spy)
+ * @returns {void} - nothing; a failure is logged, not thrown
  */
 export function runInBackground(
   task,
@@ -123,8 +128,8 @@ export function createLazyLoader(load) {
 
 /**
  * Safely obtain a Web Storage object (access itself can throw in private modes).
- * @param {'localStorage'|'sessionStorage'} name
- * @returns {Storage|null}
+ * @param {'localStorage'|'sessionStorage'} name - which of the two storages
+ * @returns {Storage|null} - the storage, or null when the browser refuses access to it
  */
 export function getStorage(name) {
   try {
@@ -136,9 +141,9 @@ export function getStorage(name) {
 
 /**
  * Storage read that never throws.
- * @param {Storage|null} storage
- * @param {string} key
- * @returns {string|null}
+ * @param {Storage|null} storage - where to read (null: storage is unavailable)
+ * @param {string} key - the key to read
+ * @returns {string|null} - the stored value, or null when missing or unreadable
  */
 export function storageGet(storage, key) {
   try {
@@ -149,11 +154,11 @@ export function storageGet(storage, key) {
 }
 
 /**
- * Storage write that never throws. Returns false if it failed.
- * @param {Storage|null} storage
- * @param {string} key
- * @param {string|null} value null removes the key
- * @returns {boolean}
+ * Storage write that never throws.
+ * @param {Storage|null} storage - where to write (null: storage is unavailable)
+ * @param {string} key - the key to write
+ * @param {string|null} value - the value to store; null removes the key
+ * @returns {boolean} - true when the write worked, false when it failed
  */
 export function storageSet(storage, key, value) {
   try {

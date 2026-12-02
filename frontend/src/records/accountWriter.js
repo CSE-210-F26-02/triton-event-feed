@@ -17,10 +17,10 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module records/accountWriter
  */
+import { NOT_LOGGED_IN_MESSAGE } from "../accountErrors.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { LISTENER_NSID } from "../lexicon/listenerSchema.js";
 import { SUBSCRIPTION_NSID } from "../lexicon/subscriptionSchema.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../login/loginMethod.js";
 import { buildListenerRecord } from "./listenerRecord.js";
 import { buildAtUri } from "./recordIdentifiers.js";
 

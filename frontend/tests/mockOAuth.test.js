@@ -3,7 +3,7 @@ import {
   MOCK_HANDLE_REQUIRED_MESSAGE,
   MOCK_OAUTH_PENDING_KEY,
   MOCK_OAUTH_SESSION_KEY,
-  createMockAuthProvider,
+  createMockOAuthProvider,
 } from "../src/stubs/mockOAuth.js";
 import { createMockPdsFetch, mockDidForHandle } from "../src/stubs/mockPds.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
@@ -30,7 +30,7 @@ function setup(overrides = {}) {
   });
   const reload = vi.fn();
   const create = () =>
-    createMockAuthProvider({
+    createMockOAuthProvider({
       pdsFetch,
       storage: storages.storage,
       pendingStorage: storages.pendingStorage,
@@ -107,7 +107,7 @@ describe("stubs/mockOAuth", () => {
   });
 
   it("needs the fake PDS", () => {
-    expect(() => createMockAuthProvider({})).toThrow(TypeError);
+    expect(() => createMockOAuthProvider({})).toThrow(TypeError);
   });
 });
 
@@ -123,10 +123,10 @@ describe("stubs/mockOAuth keeps its session out of localStorage", () => {
         storage: memoryStorage(),
       });
       const reload = vi.fn();
-      await createMockAuthProvider({ pdsFetch, reload }).startOAuthLogin(
+      await createMockOAuthProvider({ pdsFetch, reload }).startOAuthLogin(
         HANDLE,
       );
-      const restored = createMockAuthProvider({ pdsFetch, reload });
+      const restored = createMockOAuthProvider({ pdsFetch, reload });
       await restored.oAuthRestore();
       expect(restored.oAuthSession).not.toBeNull();
       expect(local.length).toBe(0);

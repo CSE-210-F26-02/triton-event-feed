@@ -1,25 +1,15 @@
 /**
- * The subscriptions/ feature folder: the old module paths still re-export it (app.js
- * imports them), and the parts the split added (option checks, record helpers,
- * SubscriptionStore) behave. The store's behaviour is in subscriptions.test.js and the
- * controller's in subscriptionController.test.js.
+ * The subscriptions/ feature folder: the parts the split added (option checks, record
+ * helpers, SubscriptionStore) behave. The store's behaviour is in
+ * subscriptionStore.test.js and the controller's in subscriptionController.test.js.
  */
 import { describe, expect, it, vi } from "vitest";
 import fullFixture from "../../fixtures/event/valid/full.json";
-import * as oldNotificationsModule from "../src/notifications.js";
-import * as oldSubscriptionsModule from "../src/subscriptions.js";
-import * as oldControllerModule from "../src/subscriptionController.js";
 import { createNotifications } from "../src/subscriptions/liveNotifications.js";
-import { backoffMs } from "../src/subscriptions/notificationClient.js";
-import { mergeNotifications } from "../src/subscriptions/lastSeenNotifications.js";
 import { createSubscriptionController } from "../src/subscriptions/subscriptionController.js";
-import {
-  SUBSCRIPTION_ERROR,
-  SubscriptionError,
-} from "../src/subscriptions/subscriptionErrors.js";
+import { SUBSCRIPTION_ERROR } from "../src/subscriptions/subscriptionErrors.js";
 import {
   createdRecordKey,
-  indexSubscriptionRecords,
   loadSubscriptionValidator,
   subscriptionRecordFor,
 } from "../src/subscriptions/subscriptionRecords.js";
@@ -36,30 +26,6 @@ const BEFORE_EVENT = new Date("2026-12-01T00:00:00Z");
 const AFTER_EVENT = new Date("2026-12-10T00:00:00Z");
 const EVENT = lexiconEventView(fullFixture.record, {
   uri: "at://did:plc:host/app.communitymap.event/3aaa",
-});
-
-describe("the old module paths (kept for app.js)", () => {
-  it("re-export the same functions", () => {
-    expect(oldNotificationsModule.createNotifications).toBe(
-      createNotifications,
-    );
-    expect(oldNotificationsModule.backoffMs).toBe(backoffMs);
-    expect(oldNotificationsModule.mergeNotifications).toBe(mergeNotifications);
-    expect(oldSubscriptionsModule.createSubscriptions).toBe(
-      createSubscriptions,
-    );
-    expect(oldSubscriptionsModule.SubscriptionError).toBe(SubscriptionError);
-    expect(oldSubscriptionsModule.SUBSCRIPTION_ERROR).toBe(SUBSCRIPTION_ERROR);
-    expect(oldSubscriptionsModule.indexSubscriptionRecords).toBe(
-      indexSubscriptionRecords,
-    );
-    expect(oldSubscriptionsModule.loadSubscriptionValidator).toBe(
-      loadSubscriptionValidator,
-    );
-    expect(oldControllerModule.createSubscriptionController).toBe(
-      createSubscriptionController,
-    );
-  });
 });
 
 describe("subscriptionRecords", () => {

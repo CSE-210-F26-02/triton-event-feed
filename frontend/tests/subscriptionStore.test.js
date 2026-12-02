@@ -5,9 +5,9 @@ import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import {
   SUBSCRIPTION_ERROR,
   SubscriptionError,
-  createSubscriptions,
-  indexSubscriptionRecords,
-} from "../src/subscriptions.js";
+} from "../src/subscriptions/subscriptionErrors.js";
+import { indexSubscriptionRecords } from "../src/subscriptions/subscriptionRecords.js";
+import { createSubscriptions } from "../src/subscriptions/subscriptionStore.js";
 import { lexiconEventView, sampleEvent } from "./helpers.js";
 
 const MY_DID = "did:plc:me";

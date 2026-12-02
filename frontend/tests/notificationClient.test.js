@@ -2,7 +2,7 @@
  * subscriptions/notificationClient.js: the live stream's state machine (idle →
  * connecting → open → waiting-to-reconnect), driven with fake requests, storage and
  * EventSource. The end-to-end behaviour through createNotifications is in
- * notifications.test.js.
+ * liveNotifications.test.js.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +13,7 @@ import { createLastSeenNotificationStore } from "../src/subscriptions/lastSeenNo
 import { memoryStorage } from "./helpers.js";
 
 const SUBSCRIBER_DID = "did:plc:me";
+const OTHER_SUBSCRIBER_DID = "did:plc:other";
 const RECONNECT_DELAY_MS = 10;
 
 /** A fake EventSource that records every instance. */
@@ -143,6 +144,49 @@ describe("NotificationStreamClient states", () => {
     failTicket(new Error("offline"));
     await flush();
     expect(client.state).toBe(NOTIFICATION_CONNECTION_STATE.idle);
+  });
+
+  it("connects for the new account when the watched account changed while a ticket was bought", async () => {
+    const pendingTickets = [];
+    const buyStreamTicket = vi.fn(
+      (subscriberId) =>
+        new Promise((resolveTicket) =>
+          pendingTickets.push({ subscriberId, resolveTicket }),
+        ),
+    );
+    const { client } = setup({ buyStreamTicket });
+    client.watch(SUBSCRIBER_DID);
+    client.watch(OTHER_SUBSCRIBER_DID);
+    pendingTickets[0].resolveTicket("ticket-for-the-old-account");
+    await flush();
+    expect(buyStreamTicket).toHaveBeenLastCalledWith(OTHER_SUBSCRIBER_DID);
+    expect(client.state).toBe(NOTIFICATION_CONNECTION_STATE.connecting);
+    pendingTickets[1].resolveTicket("ticket");
+    await flush();
+    expect(client.state).toBe(NOTIFICATION_CONNECTION_STATE.open);
+    expect(FakeEventSource.instances.map((stream) => stream.url)).toEqual([
+      `/stream/${OTHER_SUBSCRIBER_DID}/ticket`,
+    ]);
+  });
+
+  it("connects for the new account at once when the old account's ticket failed", async () => {
+    let failFirstTicket;
+    const buyStreamTicket = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise(
+            (_resolve, rejectTicket) => (failFirstTicket = rejectTicket),
+          ),
+      )
+      .mockResolvedValue("ticket");
+    const { client } = setup({ buyStreamTicket });
+    client.watch(SUBSCRIBER_DID);
+    client.watch(OTHER_SUBSCRIBER_DID);
+    failFirstTicket(new Error("offline"));
+    await flush();
+    expect(buyStreamTicket).toHaveBeenLastCalledWith(OTHER_SUBSCRIBER_DID);
+    expect(client.state).toBe(NOTIFICATION_CONNECTION_STATE.open);
   });
 
   it("disconnect cancels a pending reconnect; reconnectNow connects at once", async () => {

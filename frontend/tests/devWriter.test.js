@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { cidForLex } from "@atproto/lex-cbor";
 import {
+  DEMO_DID_STORAGE_KEY,
   buildCommit,
   createDevWriter,
   recordCid,
@@ -165,5 +166,11 @@ describe("dev writer", () => {
     const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
     await createDevWriter({ api, storage: memoryStorage() }).deleteEvent("3k");
     expect(api.postDevRecord.mock.calls[0][0].commit).not.toHaveProperty("cid");
+  });
+});
+
+describe("DEMO_DID_STORAGE_KEY", () => {
+  it("stays byte-identical to the key saved before it used the shared prefix", () => {
+    expect(DEMO_DID_STORAGE_KEY).toBe("cm:demo-did");
   });
 });

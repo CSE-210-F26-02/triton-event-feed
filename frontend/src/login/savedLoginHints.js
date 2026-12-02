@@ -14,6 +14,7 @@
  * and fails if a new version stops using it.
  * @module login/savedLoginHints
  */
+import { BROWSER_STORAGE_KEY_PREFIX } from "../browserStorageKeyPrefix.js";
 import { getStorage } from "../util.js";
 import { isOAuthCallbackUrl } from "./loginSetup.js";
 
@@ -25,14 +26,20 @@ import { isOAuthCallbackUrl } from "./loginSetup.js";
  */
 export const OAUTH_CLIENT_SESSION_KEY = "@@atproto/oauth-client-browser(sub)";
 
-/** sessionStorage key of the app-password session (login/appPasswordLogin.js). */
-export const APP_PASSWORD_SESSION_KEY = "cm:atproto-session";
+/** sessionStorage key of the app-password session (login/appPasswordLogin.js): "cm:atproto-session". */
+export const APP_PASSWORD_SESSION_KEY = `${BROWSER_STORAGE_KEY_PREFIX}atproto-session`;
 
-/** sessionStorage key of a ?mock OAuth login on its way to the pretend sign-in page. */
-export const MOCK_OAUTH_PENDING_KEY = "cm:mock-oauth-pending";
+/**
+ * sessionStorage key of a ?mock OAuth login on its way to the pretend sign-in page:
+ * "cm:mock-oauth-pending".
+ */
+export const MOCK_OAUTH_PENDING_KEY = `${BROWSER_STORAGE_KEY_PREFIX}mock-oauth-pending`;
 
-/** sessionStorage key of the logged-in ?mock OAuth session (stubs/mockOAuth.js). */
-export const MOCK_OAUTH_SESSION_KEY = "cm:mock-oauth-session";
+/**
+ * sessionStorage key of the logged-in ?mock OAuth session (stubs/mockOAuth.js):
+ * "cm:mock-oauth-session".
+ */
+export const MOCK_OAUTH_SESSION_KEY = `${BROWSER_STORAGE_KEY_PREFIX}mock-oauth-session`;
 
 /** Where each login method leaves a trace of a saved (or half-finished) login. */
 export const SAVED_LOGIN_TRACES = Object.freeze([

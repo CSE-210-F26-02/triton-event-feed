@@ -34,7 +34,7 @@ export const createDefaultOAuthProvider = (appConfig) =>
  * (mockSetup.atproto.fetchImpl reaches AppPasswordLogin).
  * @param {{appConfig: import('../config.js').AppConfig,
  *   mockSetup: import('../mockMode.js').MockSetup,
- *   createAuthProvider?: ((appConfig: object) =>
+ *   createOAuthProvider?: ((appConfig: object) =>
  *     (import('./oauthLogin.js').OAuthProvider|null))|null,
  *   onSessionExpired: () => void}} options - the config, the ?mock overrides, the OAuth
  *   factory (returning null turns OAuth off; left out, the real one is used) and what
@@ -45,7 +45,7 @@ export const createDefaultOAuthProvider = (appConfig) =>
 export function createLoginMethods({
   appConfig,
   mockSetup,
-  createAuthProvider,
+  createOAuthProvider,
   onSessionExpired,
 } = {}) {
   if (!appConfig?.atproto)
@@ -53,11 +53,11 @@ export function createLoginMethods({
   if (!mockSetup)
     throw new TypeError("createLoginMethods needs mockSetup (see mockMode.js)");
   const methods = [];
-  const authProviderFactory =
-    mockSetup.createAuthProvider ??
-    createAuthProvider ??
+  const oauthProviderFactory =
+    mockSetup.createOAuthProvider ??
+    createOAuthProvider ??
     createDefaultOAuthProvider;
-  const authProvider = authProviderFactory(appConfig);
+  const authProvider = oauthProviderFactory(appConfig);
   if (authProvider)
     methods.push(new OAuthLogin({ authProvider, onSessionExpired }));
   methods.push(

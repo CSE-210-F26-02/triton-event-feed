@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  backoffMs,
-  createNotifications,
-  mergeNotifications,
-} from "../src/notifications.js";
+import { mergeNotifications } from "../src/subscriptions/lastSeenNotifications.js";
+import { createNotifications } from "../src/subscriptions/liveNotifications.js";
+import { backoffMs } from "../src/subscriptions/notificationClient.js";
 import { memoryStorage } from "./helpers.js";
 
 const SUBSCRIBER_DID = "did:plc:me";

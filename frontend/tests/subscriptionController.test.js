@@ -7,8 +7,11 @@ import {
   UNSUBSCRIBED_TOAST,
   createSubscriptionController,
   subscriptionErrorMessage,
-} from "../src/subscriptionController.js";
-import { SUBSCRIPTION_ERROR, SubscriptionError } from "../src/subscriptions.js";
+} from "../src/subscriptions/subscriptionController.js";
+import {
+  SUBSCRIPTION_ERROR,
+  SubscriptionError,
+} from "../src/subscriptions/subscriptionErrors.js";
 
 const EVENT = { uri: "at://did:plc:h/app.communitymap.event/3k", cid: "c" };
 

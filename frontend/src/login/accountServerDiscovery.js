@@ -17,9 +17,13 @@
  */
 import { getXrpcJson } from "../xrpc/xrpcRequests.js";
 
-/** "service" id suffix and type of the PDS entry in a DID document. */
-const PDS_SERVICE_ID_SUFFIX = "#atproto_pds";
-const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
+/**
+ * "service" id suffix of the PDS entry in a DID document. Exported so the ?mock fake
+ * PDS (stubs/mockPds.js) publishes exactly what this module looks for.
+ */
+export const PDS_SERVICE_ID_SUFFIX = "#atproto_pds";
+/** "service" type of the PDS entry in a DID document (exported like the id suffix). */
+export const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
 
 /** DID prefixes ("methods") and where their documents live. */
 const DID_PREFIX = "did:";

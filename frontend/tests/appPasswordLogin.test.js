@@ -15,10 +15,8 @@ import {
   PASSWORD_SESSION_EXPIRED_MESSAGE,
 } from "../src/login/appPasswordLogin.js";
 import { XrpcError } from "../src/xrpc/xrpcRequests.js";
-import {
-  NOT_LOGGED_IN_MESSAGE,
-  SESSION_EXPIRED_ERROR,
-} from "../src/login/loginMethod.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../src/accountErrors.js";
+import { SESSION_EXPIRED_ERROR } from "../src/login/loginMethod.js";
 import { APP_PASSWORD_SESSION_KEY } from "../src/login/savedLoginHints.js";
 import {
   SUBSCRIPTION_NSID,

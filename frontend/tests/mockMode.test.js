@@ -15,7 +15,7 @@ describe("mockMode", () => {
     expect(await mockOptions(readMockConfig, "")).toEqual({
       api: {},
       atproto: {},
-      createAuthProvider: null,
+      createOAuthProvider: null,
       isMock: false,
     });
     expect(readMockConfig).not.toHaveBeenCalled();
@@ -34,7 +34,7 @@ describe("mockMode", () => {
     const setup = await mockOptions(() => mockConfig, "?mock");
     expect(setup.isMock).toBe(true);
     expect(typeof setup.atproto.fetchImpl).toBe("function");
-    const provider = setup.createAuthProvider({});
+    const provider = setup.createOAuthProvider({});
     expect(provider.oAuthSession).toBeNull();
     expect(typeof provider.startOAuthLogin).toBe("function");
   });

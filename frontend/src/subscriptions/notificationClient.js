@@ -7,7 +7,9 @@
  *    │                    └─ request failed ──▶ waiting-to-reconnect ◀──┘
  *    └──────────── stop (watch another account, disconnect) ─────────── timer: connect
  *
- * - connecting: a stream ticket is being bought (notificationRequests.js).
+ * - connecting: a stream ticket is being bought (notificationRequests.js). An attempt
+ *   that finishes for an account no longer watched returns to idle and connects for the
+ *   account watched now.
  * - open: an EventSource exists (opening or open). Once it opens, the client catches up
  *   on anything missed while disconnected, then delivers each streamed notification.
  * - waiting-to-reconnect: a reconnect is scheduled, waiting longer after each failure.
@@ -220,8 +222,9 @@ export class NotificationStreamClient {
 
   /**
    * Any state → idle: close the stream and cancel a pending reconnect. A ticket being
-   * bought is not cancelled: that attempt ends by itself, and drops its ticket when the
-   * watched account changed meanwhile (so the state stays "connecting" until then).
+   * bought is not cancelled: that attempt ends by itself (so the state stays
+   * "connecting" until then), and when the watched account changed meanwhile it drops
+   * its ticket and connects for the account watched now (#connectForCurrentSubscriber).
    * @returns {void}
    */
   #stop() {
@@ -258,13 +261,28 @@ export class NotificationStreamClient {
     try {
       const ticket = await this.#requests.buyStreamTicket(forSubscriber);
       this.#state = NOTIFICATION_CONNECTION_STATE.idle;
-      // Stop when logged out (no ticket), or the watched account changed meanwhile.
-      if (ticket && forSubscriber === this.#subscriberId)
+      if (forSubscriber !== this.#subscriberId)
+        return this.#connectForCurrentSubscriber();
+      // Stop when logged out (no ticket).
+      if (ticket)
         this.#openStream(this.#requests.streamUrl(forSubscriber, ticket));
     } catch {
       this.#state = NOTIFICATION_CONNECTION_STATE.idle;
-      if (this.#subscriberId) this.#waitToReconnect();
+      if (forSubscriber !== this.#subscriberId)
+        this.#connectForCurrentSubscriber();
+      else if (this.#subscriberId) this.#waitToReconnect();
     }
+  }
+
+  /**
+   * connecting → idle → connecting: an attempt finished for an account that is no longer
+   * watched. Its ticket (or failure) is dropped, and a connect starts for the account
+   * watched now, whose own connect was skipped while the attempt was running.
+   * @returns {void}
+   */
+  #connectForCurrentSubscriber() {
+    if (this.#subscriberId)
+      runInBackground(this.#connect(), "Connecting to live notifications");
   }
 
   /**

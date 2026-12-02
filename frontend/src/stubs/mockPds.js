@@ -21,6 +21,11 @@
  * - Only the XRPC calls the app makes are implemented.
  * @module stubs/mockPds
  */
+import { BROWSER_STORAGE_KEY_PREFIX } from "../browserStorageKeyPrefix.js";
+import {
+  PDS_SERVICE_ID_SUFFIX,
+  PDS_SERVICE_TYPE,
+} from "../login/accountServerDiscovery.js";
 import {
   buildAtUri,
   generateTimestampRecordKey,
@@ -34,10 +39,13 @@ import {
 
 /** Origin of the fake PDS (never contacted: every request is answered in-page). */
 export const MOCK_PDS_ORIGIN = "https://pds.mock.test";
-/** localStorage key holding every mock account's records (its "repo"). */
-export const MOCK_PDS_STORAGE_KEY = "cm:mock-pds";
-/** localStorage key holding each mock account's handle, by DID (for describeRepo). */
-export const MOCK_PDS_HANDLES_STORAGE_KEY = "cm:mock-pds-handles";
+/** localStorage key holding every mock account's records (its "repo"): "cm:mock-pds". */
+export const MOCK_PDS_STORAGE_KEY = `${BROWSER_STORAGE_KEY_PREFIX}mock-pds`;
+/**
+ * localStorage key holding each mock account's handle, by DID (for describeRepo):
+ * "cm:mock-pds-handles".
+ */
+export const MOCK_PDS_HANDLES_STORAGE_KEY = `${BROWSER_STORAGE_KEY_PREFIX}mock-pds-handles`;
 /** Page size when listRecords is called without `limit`. */
 const DEFAULT_LIST_LIMIT = 50;
 /** Where a listRecords page starts when the request has no cursor. */
@@ -52,12 +60,6 @@ const RESOLVE_HANDLE_PATH_SUFFIX = "/com.atproto.identity.resolveHandle";
  * (VITE_ATPROTO_PLC_DIRECTORY_URL in frontend/.env.example).
  */
 const PLC_DIRECTORY_HOSTNAME = "plc.directory";
-/**
- * Id and type of the PDS entry in a DID document; login/accountServerDiscovery.js
- * looks for exactly these.
- */
-const PDS_SERVICE_ID = "#atproto_pds";
-const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
 /** Start of the stand-in service auth tokens (the ?mock API never checks them). */
 const MOCK_SERVICE_AUTH_TOKEN_PREFIX = "mock-service-auth";
 /** Separates the parts of a stand-in service auth token. */
@@ -419,7 +421,7 @@ function resolveIdentity(url) {
       id: requestedDid,
       service: [
         {
-          id: PDS_SERVICE_ID,
+          id: PDS_SERVICE_ID_SUFFIX,
           type: PDS_SERVICE_TYPE,
           serviceEndpoint: MOCK_PDS_ORIGIN,
         },

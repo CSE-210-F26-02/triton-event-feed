@@ -3,7 +3,7 @@
  * the same pane as the event detail (it replaces the map while open).
  *
  * The subscribed URIs come from the subscription records in the user's own account
- * (subscriptions.js). Each event is taken
+ * (subscriptions/subscriptionStore.js). Each event is taken
  * from the feed when it is already loaded, otherwise fetched with GET /api/event.
  *
  * Ended events are left out (the page lists upcoming events). Events that no longer

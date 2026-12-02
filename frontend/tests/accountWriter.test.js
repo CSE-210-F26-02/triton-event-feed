@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EVENT_NSID } from "../src/lexicon/eventSchema.js";
 import { LISTENER_NSID } from "../src/lexicon/listenerSchema.js";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../src/login/loginMethod.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../src/accountErrors.js";
 import {
   LIST_RECORDS_PAGE_LIMIT,
   createRecordOperations,

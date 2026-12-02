@@ -23,7 +23,7 @@ export const MOCK_QUERY_PARAMETER = "mock";
 export const REAL_SERVICES = Object.freeze({
   api: {},
   atproto: {},
-  createAuthProvider: null,
+  createOAuthProvider: null,
   isMock: false,
 });
 
@@ -34,7 +34,7 @@ const NO_CACHE = Object.freeze({ get: () => null, set: () => {} });
  * @typedef {object} MockSetup
  * @property {{fetchImpl?: typeof fetch, cache?: object}} api - extra createApi options
  * @property {{fetchImpl?: typeof fetch}} atproto - extra AppPasswordLogin options
- * @property {((appConfig: object) => object)|null} createAuthProvider - the mock
+ * @property {((appConfig: object) => object)|null} createOAuthProvider - the mock
  *   "Log in with Bluesky" provider (stubs/mockOAuth.js), or null to use the real one
  * @property {boolean} isMock - whether mock mode is on
  */
@@ -62,7 +62,7 @@ export async function mockOptions(readMockConfig, search) {
   const [
     { createMockFetch },
     { createMockPdsFetch },
-    { createMockAuthProvider },
+    { createMockOAuthProvider },
   ] = await Promise.all([
     import("./stubs/mockApi.js"),
     import("./stubs/mockPds.js"),
@@ -73,7 +73,7 @@ export async function mockOptions(readMockConfig, search) {
   return {
     api: { fetchImpl: createMockFetch(), cache: NO_CACHE },
     atproto: { fetchImpl: pdsFetch },
-    createAuthProvider: () => createMockAuthProvider({ pdsFetch }),
+    createOAuthProvider: () => createMockOAuthProvider({ pdsFetch }),
     isMock: true,
   };
 }

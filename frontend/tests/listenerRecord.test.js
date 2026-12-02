@@ -16,6 +16,7 @@ import {
   utf8ByteLength,
 } from "../src/lexicon/listenerSchema.js";
 import {
+  HASHTAG_MESSAGES,
   buildListenerRecord,
   validateHashtag,
 } from "../src/records/listenerRecord.js";
@@ -68,7 +69,24 @@ describe("listener schema", () => {
 describe("validateHashtag", () => {
   it("treats an empty hashtag as no listener", () => {
     expect(validateHashtag("")).toBeNull();
-    expect(validateHashtag("#")).toBeNull();
+    expect(validateHashtag("   ")).toBeNull();
+    expect(validateHashtag(null)).toBeNull();
+    expect(validateHashtag(undefined)).toBeNull();
+  });
+
+  it('refuses a hashtag that is only "#" marks, which the backend rejects', () => {
+    expect(HASHTAG_MESSAGES.onlyHashMarks).toBe(
+      'Hashtag needs text after the "#".',
+    );
+    for (const onlyHashMarks of ["#", "##", " # ", "#\t"])
+      expect(validateHashtag(onlyHashMarks)).toBe(
+        HASHTAG_MESSAGES.onlyHashMarks,
+      );
+  });
+
+  it('accepts a hashtag with text after the "#"', () => {
+    expect(validateHashtag("#a")).toBeNull();
+    expect(validateHashtag(" #TacoNight ")).toBeNull();
   });
 
   it("counts bytes, not characters", () => {

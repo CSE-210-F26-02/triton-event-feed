@@ -272,4 +272,21 @@ describe("app startup with a bad config", () => {
     expect(errors).toHaveBeenCalled();
     errors.mockRestore();
   });
+
+  it("shows what is wrong with the ?mock config instead of starting the demo", async () => {
+    const { start } = await import("../src/app.js");
+    document.body.innerHTML = '<div id="list" aria-busy="true"></div>';
+    history.replaceState(null, "", "/?mock");
+    vi.stubEnv(MOCK_ENV_KEYS.accessTokenPrefix, "has spaces");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await start({ config: loadConfig(TEST_ENV) });
+      const notice = document.querySelector("#list [role=alert]");
+      expect(notice.textContent).toContain(MOCK_ENV_KEYS.accessTokenPrefix);
+      expect(document.querySelector("#list article")).toBeNull();
+    } finally {
+      errors.mockRestore();
+      history.replaceState(null, "", "/");
+    }
+  });
 });

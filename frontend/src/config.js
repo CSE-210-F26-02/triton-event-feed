@@ -49,10 +49,21 @@ const TOKEN_PREFIX_PATTERN = /^[A-Za-z0-9._~-]+$/;
 const TILE_PLACEHOLDERS = Object.freeze(["{z}", "{x}", "{y}"]);
 /** Leaflet zoom levels accepted for the zoom variables. */
 const ZOOM_RANGE = Object.freeze({ min: 0, max: 22 });
+/** One or more slashes at the end of a URL (removed, so paths can be appended). */
+const TRAILING_SLASHES_PATTERN = /\/+$/;
+/** Separator of the URLs in a list variable such as VITE_ATPROTO_HANDLE_RESOLVER_URLS. */
+const URL_LIST_SEPARATOR = ",";
+/** Leaflet's tile URL placeholders ({z}, {x}, {y}), matched to check the rest is a URL. */
+const TILE_PLACEHOLDER_PATTERN = /\{[a-z]\}/g;
+/** Stands in for each tile placeholder while the tile URL is checked. */
+const TILE_PLACEHOLDER_SAMPLE_VALUE = "0";
 
 /** Raised when variables are missing or invalid; `problems` has one entry per variable. */
 export class ConfigError extends Error {
-  /** @param {string[]} problems */
+  /**
+   * Create the error, its message listing every problem on its own line.
+   * @param {string[]} problems - one entry per missing or invalid variable
+   */
   constructor(problems) {
     super(
       `Invalid frontend configuration (see frontend/.env.example):\n  - ${problems.join("\n  - ")}`,
@@ -64,35 +75,50 @@ export class ConfigError extends Error {
 
 /**
  * @typedef {object} MapConfig
- * @property {string} leafletJs URL of leaflet.js
- * @property {string} leafletCss URL of leaflet.css
- * @property {string} leafletJsIntegrity SRI hash of leaflet.js (the browser refuses a
+ * @property {string} leafletJs - URL of leaflet.js
+ * @property {string} leafletCss - URL of leaflet.css
+ * @property {string} leafletJsIntegrity - SRI hash of leaflet.js (the browser refuses a
  *   copy with other contents; see src/subresourceIntegrity.js)
- * @property {string} leafletCssIntegrity SRI hash of leaflet.css
- * @property {string} tileUrl tile URL template with {z}/{x}/{y}
- * @property {string} attribution HTML credit required by the tile provider
- * @property {number} maxZoom
- * @property {[number, number]} center default [lat, lng]
- * @property {number} zoom default zoom
+ * @property {string} leafletCssIntegrity - SRI hash of leaflet.css
+ * @property {string} tileUrl - tile URL template with {z}/{x}/{y}
+ * @property {string} attribution - HTML credit required by the tile provider
+ * @property {number} maxZoom - the closest zoom level the map allows
+ * @property {[number, number]} center - default [lat, lng]
+ * @property {number} zoom - default zoom
  */
 
 /**
  * @typedef {object} AppConfig
- * @property {string} apiBaseUrl AppView origin/prefix; "" means same origin
- * @property {{plcBase: string, resolverBases: string[]}} atproto AT Protocol lookup
+ * @property {string} apiBaseUrl - AppView origin/prefix; "" means same origin
+ * @property {{plcBase: string, resolverBases: string[]}} atproto - AT Protocol lookup
  *   services: the PLC directory (lists did:plc account ids) and the handle resolvers
  *   (turn a username into an account id)
- * @property {MapConfig} map
+ * @property {MapConfig} map - the map's settings
  */
 
 /**
- * Collects problems while reading variables from one env object.
- * @param {Record<string, unknown>} env
+ * @typedef {object} ConfigReader
+ * @property {string[]} problems - every problem found so far, one per variable
+ * @property {(name: string) => (string|null)} required - reads a variable that must be
+ *   set: its trimmed value, or null (recording the problem) when absent or blank
+ * @property {(name: string, message: string, value: unknown) => null} fail - records
+ *   that a variable is invalid, and returns null in its place
+ */
+
+/**
+ * Create a reader that collects problems while reading variables from one env object.
+ * @param {Record<string, unknown>} env - the variables (untrusted until checked)
+ * @returns {ConfigReader} - reads variables and keeps every problem found
  */
 function createReader(env) {
   const problems = [];
 
-  /** Trimmed string value, or null (recording "is required") when absent/blank. */
+  /**
+   * Read a variable that must be set.
+   * @param {string} name - the variable to read
+   * @returns {string|null} - its trimmed value, or null (recording "is required") when
+   *   absent or blank
+   */
   function required(name) {
     const value = env?.[name];
     if (typeof value !== "string" || value.trim() === "") {
@@ -102,7 +128,13 @@ function createReader(env) {
     return value.trim();
   }
 
-  /** Record a problem and return null. */
+  /**
+   * Record that a variable is invalid.
+   * @param {string} name - the variable
+   * @param {string} message - what it must be, e.g. "must be an http(s) URL"
+   * @param {unknown} value - the value it had
+   * @returns {null} - always null, so callers can `return reader.fail(...)`
+   */
   function fail(name, message, value) {
     problems.push(`${name} ${message}, got ${JSON.stringify(value)}`);
     return null;
@@ -113,8 +145,8 @@ function createReader(env) {
 
 /**
  * True for an absolute http(s) URL.
- * @param {string} value
- * @returns {boolean}
+ * @param {string} value - the text to check
+ * @returns {boolean} - true when it parses as an http: or https: URL
  */
 function isHttpUrl(value) {
   try {
@@ -125,18 +157,24 @@ function isHttpUrl(value) {
   }
 }
 
-/** Absolute http(s) URL without a trailing slash. */
+/**
+ * Read a required absolute http(s) URL.
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @returns {string|null} - the URL without a trailing slash, or null when missing or
+ *   invalid
+ */
 function readHttpUrl(reader, name) {
   const value = reader.required(name);
   if (value === null) return null;
   if (!isHttpUrl(value))
     return reader.fail(name, "must be an http(s) URL", value);
-  return value.replace(/\/+$/, "");
+  return value.replace(TRAILING_SLASHES_PATTERN, "");
 }
 
 /**
  * A required Subresource Integrity value, e.g. "sha384-..." (see subresourceIntegrity.js).
- * @param {ReturnType<typeof createReader>} reader - collects problems
+ * @param {ConfigReader} reader - collects problems
  * @param {string} name - the variable to read
  * @returns {string|null} - the value, or null when missing or malformed
  */
@@ -152,33 +190,51 @@ function readIntegrity(reader, name) {
   return value;
 }
 
-/** Comma-separated list of http(s) URLs (at least one). */
+/**
+ * Read a required comma-separated list of http(s) URLs (at least one).
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @returns {string[]|null} - the URLs without trailing slashes, or null when missing or
+ *   invalid
+ */
 function readHttpUrlList(reader, name) {
   const value = reader.required(name);
   if (value === null) return null;
   const urls = value
-    .split(",")
+    .split(URL_LIST_SEPARATOR)
     .map((listEntry) => listEntry.trim())
     .filter(Boolean);
   if (!urls.length || !urls.every(isHttpUrl))
     return reader.fail(name, "must be comma-separated http(s) URLs", value);
-  return urls.map((url) => url.replace(/\/+$/, ""));
+  return urls.map((url) => url.replace(TRAILING_SLASHES_PATTERN, ""));
 }
 
 /**
- * The API base may be empty (same origin), a path ("/api-prefix") or an http(s) URL.
+ * Read the API base: empty (same origin), a path ("/api-prefix") or an http(s) URL.
  * It is the one variable allowed to be blank, but it must still be defined.
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @param {Record<string, unknown>} env - the variables (read directly, since blank is
+ *   allowed)
+ * @returns {string|null} - the base without a trailing slash, or null when invalid
  */
 function readApiBase(reader, name, env) {
   const value = env?.[name];
   if (typeof value !== "string") return reader.fail(name, "must be set", value);
   const trimmed = value.trim();
   if (trimmed === "" || trimmed.startsWith("/") || isHttpUrl(trimmed))
-    return trimmed.replace(/\/+$/, "");
+    return trimmed.replace(TRAILING_SLASHES_PATTERN, "");
   return reader.fail(name, 'must be "", a path or an http(s) URL', value);
 }
 
-/** Number within [min, max]; `integer` additionally requires a whole number. */
+/**
+ * Read a required number within [min, max].
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @param {{min: number, max: number, integer?: boolean}} range - the allowed range;
+ *   `integer` additionally requires a whole number
+ * @returns {number|null} - the number, or null when missing or out of range
+ */
 function readNumber(reader, name, { min, max, integer = false }) {
   const value = reader.required(name);
   if (value === null) return null;
@@ -194,14 +250,22 @@ function readNumber(reader, name, { min, max, integer = false }) {
     : reader.fail(name, `must be ${kind} ${min}–${max}`, value);
 }
 
-/** Tile URL template: an http(s) URL containing {z}, {x} and {y}. */
+/**
+ * Read the tile URL template: an http(s) URL containing {z}, {x} and {y}.
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @returns {string|null} - the template, or null when missing or invalid
+ */
 function readTileUrl(reader, name) {
   const value = reader.required(name);
   if (value === null) return null;
   const hasPlaceholders = TILE_PLACEHOLDERS.every((placeholder) =>
     value.includes(placeholder),
   );
-  const withoutPlaceholders = value.replace(/\{[a-z]\}/g, "0");
+  const withoutPlaceholders = value.replace(
+    TILE_PLACEHOLDER_PATTERN,
+    TILE_PLACEHOLDER_SAMPLE_VALUE,
+  );
   if (!hasPlaceholders || !isHttpUrl(withoutPlaceholders))
     return reader.fail(
       name,
@@ -213,8 +277,9 @@ function readTileUrl(reader, name) {
 
 /**
  * Read the map settings.
- * @param {ReturnType<typeof createReader>} reader
- * @returns {MapConfig}
+ * @param {ConfigReader} reader - collects problems
+ * @returns {MapConfig} - the settings (fields are null where a variable was invalid;
+ *   the caller then throws)
  */
 function readMapConfig(reader) {
   const zoom = { ...ZOOM_RANGE, integer: true };
@@ -236,8 +301,8 @@ function readMapConfig(reader) {
 
 /**
  * Read and validate the whole frontend configuration.
- * @param {Record<string, unknown>} env usually import.meta.env
- * @returns {AppConfig} frozen
+ * @param {Record<string, unknown>} env - usually import.meta.env
+ * @returns {AppConfig} - the configuration, frozen
  * @throws {ConfigError} listing every missing or invalid variable
  */
 export function loadConfig(env) {
@@ -256,11 +321,17 @@ export function loadConfig(env) {
 
 /**
  * @typedef {object} MockConfig
- * @property {{accessTokenPrefix: string, refreshTokenPrefix: string}} tokenPrefixes fake token
- *   prefixes for the mock PDS; each token is the prefix followed by the user's DID
+ * @property {{accessTokenPrefix: string, refreshTokenPrefix: string}} tokenPrefixes -
+ *   fake token prefixes for the mock PDS; each token is the prefix followed by the
+ *   user's DID
  */
 
-/** A token prefix: required, header-safe characters only. */
+/**
+ * Read a mock token prefix: required, header-safe characters only.
+ * @param {ConfigReader} reader - collects problems
+ * @param {string} name - the variable to read
+ * @returns {string|null} - the prefix, or null when missing or invalid
+ */
 function readTokenPrefix(reader, name) {
   const value = reader.required(name);
   if (value === null) return null;
@@ -275,8 +346,8 @@ function readTokenPrefix(reader, name) {
 
 /**
  * Read and validate the `?mock` demo-mode configuration. Only called in mock mode.
- * @param {Record<string, unknown>} env usually import.meta.env
- * @returns {MockConfig} frozen
+ * @param {Record<string, unknown>} env - usually import.meta.env
+ * @returns {MockConfig} - the configuration, frozen
  * @throws {ConfigError} listing every missing or invalid variable
  */
 export function loadMockConfig(env) {
@@ -303,8 +374,8 @@ export function loadMockConfig(env) {
 /**
  * Freeze an object and everything inside it.
  * @template T
- * @param {T} value
- * @returns {T}
+ * @param {T} value - the value to freeze (anything that is not an object is returned)
+ * @returns {T} - the same value, now frozen all the way down
  */
 function deepFreeze(value) {
   if (value && typeof value === "object") {

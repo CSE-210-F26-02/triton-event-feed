@@ -38,23 +38,23 @@ const fakeOAuthProvider = () => ({
 
 describe("createLoginMethods", () => {
   it("offers Bluesky OAuth first, then app password", () => {
-    const createAuthProvider = vi.fn(fakeOAuthProvider);
+    const createOAuthProvider = vi.fn(fakeOAuthProvider);
     const loginMethods = createLoginMethods({
       appConfig: APP_CONFIG,
       mockSetup: REAL_SERVICES,
-      createAuthProvider,
+      createOAuthProvider,
     });
     const [oAuth, appPassword] = loginMethods.all;
     expect(oAuth).toBeInstanceOf(OAuthLogin);
     expect(appPassword).toBeInstanceOf(AppPasswordLogin);
-    expect(createAuthProvider).toHaveBeenCalledWith(APP_CONFIG);
+    expect(createOAuthProvider).toHaveBeenCalledWith(APP_CONFIG);
   });
 
   it("drops OAuth when the provider factory returns null", () => {
     const loginMethods = createLoginMethods({
       appConfig: APP_CONFIG,
       mockSetup: REAL_SERVICES,
-      createAuthProvider: () => null,
+      createOAuthProvider: () => null,
     });
     expect(loginMethods.all.map((method) => method.id)).toEqual([
       "app-password",
@@ -69,9 +69,9 @@ describe("createLoginMethods", () => {
       mockSetup: {
         ...REAL_SERVICES,
         atproto: { fetchImpl: pdsFetch },
-        createAuthProvider: () => mockProvider,
+        createOAuthProvider: () => mockProvider,
       },
-      createAuthProvider: () => {
+      createOAuthProvider: () => {
         throw new Error("the ?mock provider must win");
       },
     });

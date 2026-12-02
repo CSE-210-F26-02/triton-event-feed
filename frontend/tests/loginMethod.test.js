@@ -16,7 +16,7 @@ import {
 } from "../src/login/loginMethod.js";
 import { LoginMethods } from "../src/login/loginMethods.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
-import { NOT_LOGGED_IN_MESSAGE } from "../src/login/loginMethod.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../src/accountErrors.js";
 import { memoryStorage } from "./helpers.js";
 
 const ABSTRACT_GETTERS = ["id", "form", "loggedIn", "did", "handle"];
@@ -97,10 +97,6 @@ describe("LoginMethod (the interface)", () => {
       "onSessionExpired must be a function",
     );
     expect(new Minimal().onSessionExpired).toBeTypeOf("function");
-  });
-
-  it("owns the not-logged-in message the record operations throw", () => {
-    expect(NOT_LOGGED_IN_MESSAGE).toBe("Not logged in");
   });
 
   it("names every member a subclass forgot to implement", async () => {

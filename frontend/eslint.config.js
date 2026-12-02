@@ -20,8 +20,9 @@ const ABBREVIATIONS = JSON.parse(
  * Files written before the JSDoc rules were enforced that do not pass them yet. The
  * rules are errors everywhere else, including every new file. Fix a file's JSDoc,
  * then delete it from this list (`npm run lint` shows what is missing); never add one.
+ * Empty now: every file passes. The list stays so the rule above has one place to live.
  */
-const JSDOC_BACKLOG = ["src/config.js", "src/dom.js", "src/util.js"];
+const JSDOC_BACKLOG = [];
 
 /**
  * The CLAUDE.md JSDoc rule as lint rules: every function declaration, method and class

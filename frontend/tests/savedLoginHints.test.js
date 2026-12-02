@@ -139,3 +139,11 @@ describe("forgetLegacyLoginTokens", () => {
     ).not.toThrow();
   });
 });
+
+describe("the app's own login storage keys", () => {
+  it("stay byte-identical to the keys saved before they used the shared prefix", () => {
+    expect(APP_PASSWORD_SESSION_KEY).toBe("cm:atproto-session");
+    expect(MOCK_OAUTH_PENDING_KEY).toBe("cm:mock-oauth-pending");
+    expect(MOCK_OAUTH_SESSION_KEY).toBe("cm:mock-oauth-session");
+  });
+});

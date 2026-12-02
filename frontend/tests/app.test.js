@@ -12,8 +12,11 @@ import {
 import { eventDayKey } from "../src/events/eventDays.js";
 import { eventHash } from "../src/router.js";
 import { PENDING_EVENT_NOTICE } from "../src/views/detail/detailArticle.js";
+import { DELETE_CONFIRMATION_ACTIONS } from "../src/views/deleteConfirmation.js";
+import { closeDialog } from "../src/dom.js";
 
-const { start, INDEXER_RECONCILE_DELAY_MS } = await import("../src/app.js");
+const { start } = await import("../src/app.js");
+const { INDEXER_RECONCILE_DELAY_MS } = await import("../src/appConnections.js");
 const { pendingEventView, upsertEvent, keepPending } =
   await import("../src/events/eventList.js");
 const { reportStartupFailure } = await import("../src/startupProblems.js");
@@ -104,7 +107,10 @@ describe("app (smoke)", () => {
       jsonResponse(routes(url) ?? { error: "nf" }, routes(url) ? 200 : 404),
     );
     vi.stubGlobal("fetch", fetchMock);
-    await start({ config: await testConfig(), createAuthProvider: () => null });
+    await start({
+      config: await testConfig(),
+      createOAuthProvider: () => null,
+    });
     await flush();
     await flush();
     expect(document.querySelectorAll("#list article")).toHaveLength(1);
@@ -201,6 +207,24 @@ describe("app (smoke)", () => {
       title: "Selected day event",
       alt: "Map pin: Selected day event",
     });
+  });
+
+  it("loads the next page of events when Load more is clicked", async () => {
+    const fetchMock = await bootApp((url) =>
+      url.startsWith("/api/events?") && !url.includes("cursor=")
+        ? jsonResponse({ events: [sampleEvent()], cursor: "page2" })
+        : null,
+    );
+    [...document.querySelectorAll("#list button")]
+      .find((button) => button.textContent === "Load more")
+      .click();
+    await flush();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) =>
+          url.startsWith("/api/events?") && url.includes("cursor=page2"),
+      ),
+    ).toBe(true);
   });
 
   it("opens an event in the detail pane via a shareable URL, and handles bad links", async () => {
@@ -429,7 +453,7 @@ async function bootApp(
   vi.stubGlobal("fetch", fetchMock);
   await start({
     config: await testConfig(),
-    createAuthProvider: () => authProvider,
+    createOAuthProvider: () => authProvider,
   });
   await flush();
   await flush();
@@ -558,6 +582,56 @@ describe("posting an event (#8) with the detail pane (#14)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("connects the host's detail pane buttons to the compose form, the clipboard and the router", async () => {
+    const { postedCommits } = await bootAppWithUnindexedWrites();
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    vi.stubGlobal("navigator", { clipboard });
+    await postEventFromComposeForm("Host jam");
+    await vi.waitFor(() => expect(postedCommits).toHaveLength(1));
+    await flush();
+    const detailPanel = document.querySelector("#panel-detail");
+    const buttonLabelled = (label) =>
+      [...detailPanel.querySelectorAll("button")].find(
+        (button) => button.textContent === label,
+      );
+
+    // Copy link and Copy coordinates write to the clipboard.
+    buttonLabelled("Copy link").click();
+    await vi.waitFor(() =>
+      expect(clipboard.writeText).toHaveBeenCalledWith(
+        expect.stringContaining(location.hash),
+      ),
+    );
+    buttonLabelled("Copy coordinates").click();
+    await vi.waitFor(() =>
+      expect(clipboard.writeText).toHaveBeenLastCalledWith(
+        expect.stringContaining("32.8812"),
+      ),
+    );
+
+    // Edit opens the compose form on this event.
+    detailPanel.querySelector("[data-action=edit]").click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("form.compose").elements.name.value).toBe(
+        "Host jam",
+      ),
+    );
+    closeDialog(document.querySelector("form.compose").closest("dialog"));
+
+    // Delete, once confirmed, removes the event and leaves its pane for the map.
+    detailPanel.querySelector("[data-action=delete]").click();
+    detailPanel
+      .querySelector(`[data-action=${DELETE_CONFIRMATION_ACTIONS.confirm}]`)
+      .click();
+    await vi.waitFor(() => expect(postedCommits).toHaveLength(2));
+    await vi.waitFor(() => expect(location.hash).toBe(""));
+    expect(postedCommits[1].commit.operation).toBe("delete");
+    expect(document.querySelector("#panel-detail").hidden).toBe(true);
+    expect(document.querySelector("#list").textContent).not.toContain(
+      "Host jam",
+    );
   });
 });
 

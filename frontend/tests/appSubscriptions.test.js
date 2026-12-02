@@ -205,6 +205,27 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     await vi.waitFor(() => expect(subscriptionsCards()).toHaveLength(0));
   });
 
+  it("My subscriptions opens a listed event, and Back returns to the map", async () => {
+    await bootMockApp();
+    await logInFromHeader();
+    await navigateTo(UPCOMING_HASH);
+    await waitForLabel(SUBSCRIBE_LABEL);
+    subscribeButton().click();
+    await waitForLabel(SUBSCRIBED_LABEL);
+    await navigateTo("#/subscriptions");
+    await vi.waitFor(() => expect(subscriptionsCards()).toHaveLength(1));
+    findElement("#panel-subscriptions .card__title button").click();
+    await vi.waitFor(() => expect(location.hash).toBe(UPCOMING_HASH));
+
+    await navigateTo("#/subscriptions");
+    [...findElement("#panel-subscriptions").querySelectorAll("button")]
+      .find((button) => button.textContent.includes("Back"))
+      .click();
+    await vi.waitFor(() => expect(location.hash).toBe(""));
+    expect(findElement("#panel-subscriptions").hidden).toBe(true);
+    expect(findElement("#panel-map").hidden).toBe(false);
+  });
+
   it("e2e 4: a logged-out Subscribe asks to log in, then returns to the event subscribed", async () => {
     await bootMockApp(UPCOMING_HASH);
     await waitForLabel(SUBSCRIBE_LABEL);

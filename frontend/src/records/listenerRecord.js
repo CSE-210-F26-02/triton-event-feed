@@ -20,10 +20,19 @@ import { normalizeTag } from "./tags.js";
 const WHITESPACE = /\s/;
 
 /** Messages shown next to the compose form's hashtag field. */
-const HASHTAG_MESSAGES = Object.freeze({
+export const HASHTAG_MESSAGES = Object.freeze({
   tooLong: `Hashtag is too long (max ${LISTENER_LIMITS.hashtagMaxBytes} bytes).`,
   containsSpaces: "Hashtag cannot contain spaces.",
+  onlyHashMarks: 'Hashtag needs text after the "#".',
 });
+
+/**
+ * Whether the hashtag field was left empty (only whitespace counts as empty): an event
+ * without a listener, which is allowed.
+ * @param {unknown} tag - the hashtag as typed
+ * @returns {boolean} - true when nothing but whitespace was typed
+ */
+const isHashtagLeftEmpty = (tag) => String(tag ?? "").trim() === "";
 
 /**
  * Build an app.communitymap.listener record.
@@ -48,12 +57,16 @@ export function buildListenerRecord(
 /**
  * Validate a hashtag for a listener record ("" means none, which is valid). The tag is
  * measured as it will be saved (normalized), in UTF-8 bytes as the lexicon counts it.
+ * A tag that is only "#" marks (e.g. "#") is refused: it normalizes to nothing, so the
+ * backend (backend/lexicon/listener.py) would reject the saved listener and it would
+ * silently never work.
  * @param {unknown} tag - the hashtag as typed
  * @returns {string|null} - an error message, or null when it is fine
  */
 export function validateHashtag(tag) {
+  if (isHashtagLeftEmpty(tag)) return null;
   const normalizedTag = normalizeTag(tag);
-  if (!normalizedTag) return null;
+  if (!normalizedTag) return HASHTAG_MESSAGES.onlyHashMarks;
   if (utf8ByteLength(normalizedTag) > LISTENER_LIMITS.hashtagMaxBytes)
     return HASHTAG_MESSAGES.tooLong;
   if (WHITESPACE.test(normalizedTag)) return HASHTAG_MESSAGES.containsSpaces;

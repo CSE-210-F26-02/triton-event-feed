@@ -4,6 +4,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  PDS_SERVICE_ID_SUFFIX,
+  PDS_SERVICE_TYPE,
   didDocumentUrl,
   findAccountPds,
   normalizeLoginIdentifier,
@@ -172,5 +174,12 @@ describe("findAccountPds", () => {
     await expect(
       findAccountPds(servicesOver(fetchMock), ALICE_DID),
     ).rejects.toThrow("No PDS found in DID document");
+  });
+});
+
+describe("PDS service constants", () => {
+  it("are the DID document id suffix and type the AT Protocol defines", () => {
+    expect(PDS_SERVICE_ID_SUFFIX).toBe("#atproto_pds");
+    expect(PDS_SERVICE_TYPE).toBe("AtprotoPersonalDataServer");
   });
 });

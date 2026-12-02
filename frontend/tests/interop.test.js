@@ -16,10 +16,8 @@ import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import fullFixture from "../../fixtures/event/valid/full.json";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { createMockPdsFetch } from "../src/stubs/mockPds.js";
-import {
-  SUBSCRIPTION_ERROR,
-  createSubscriptions,
-} from "../src/subscriptions.js";
+import { SUBSCRIPTION_ERROR } from "../src/subscriptions/subscriptionErrors.js";
+import { createSubscriptions } from "../src/subscriptions/subscriptionStore.js";
 import {
   PENDING_EVENT_NOTICE,
   renderDetail,

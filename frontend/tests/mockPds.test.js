@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { recordWriterFor } from "../src/records/accountWriter.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
+import { pdsUrlFromDidDocument } from "../src/login/accountServerDiscovery.js";
 import {
+  MOCK_PDS_HANDLES_STORAGE_KEY,
   MOCK_PDS_ORIGIN,
   MOCK_PDS_STORAGE_KEY,
   authorizationHeaderOf,
@@ -266,5 +268,28 @@ describe("stubs/mockPds getServiceAuth", () => {
     expect((await loggedIn.json()).token).toContain(
       "app.communitymap.getNotifications",
     );
+  });
+});
+
+describe("mock PDS constants shared with the app", () => {
+  it("keeps its storage keys byte-identical to the keys saved before the shared prefix", () => {
+    expect(MOCK_PDS_STORAGE_KEY).toBe("cm:mock-pds");
+    expect(MOCK_PDS_HANDLES_STORAGE_KEY).toBe("cm:mock-pds-handles");
+  });
+
+  it("serves DID documents whose PDS entry the real account server discovery finds", async () => {
+    const mockFetch = createMockPdsFetch({
+      tokens: TOKENS,
+      storage: memoryStorage(),
+    });
+    const didDocumentResponse = await mockFetch(
+      "https://plc.directory/did%3Aplc%3Aalice",
+    );
+    const didDocument = await didDocumentResponse.json();
+    expect(didDocument.service[0]).toMatchObject({
+      id: "#atproto_pds",
+      type: "AtprotoPersonalDataServer",
+    });
+    expect(pdsUrlFromDidDocument(didDocument)).toBe(MOCK_PDS_ORIGIN);
   });
 });

@@ -18,11 +18,8 @@ import {
   TokenRevokedError,
 } from "@atproto/oauth-client-browser";
 import { readXrpcResponse } from "../xrpc/xrpcRequests.js";
-import {
-  LoginMethod,
-  NOT_LOGGED_IN_MESSAGE,
-  sessionExpiredError,
-} from "./loginMethod.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../accountErrors.js";
+import { LoginMethod, sessionExpiredError } from "./loginMethod.js";
 import { isLoginCancelled } from "./oauthClientAdapter.js";
 
 /**

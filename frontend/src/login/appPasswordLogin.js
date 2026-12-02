@@ -34,11 +34,8 @@ import {
   findAccountPds,
   normalizeLoginIdentifier,
 } from "./accountServerDiscovery.js";
-import {
-  LoginMethod,
-  NOT_LOGGED_IN_MESSAGE,
-  sessionExpiredError,
-} from "./loginMethod.js";
+import { NOT_LOGGED_IN_MESSAGE } from "../accountErrors.js";
+import { LoginMethod, sessionExpiredError } from "./loginMethod.js";
 import { APP_PASSWORD_SESSION_KEY } from "./savedLoginHints.js";
 
 /** Stable id of this login method (also used in the login dialog's element ids). */

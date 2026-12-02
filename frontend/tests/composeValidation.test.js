@@ -6,6 +6,7 @@ import {
   validateForm,
   visibleLiveErrors,
 } from "../src/views/compose/composeValidation.js";
+import { HASHTAG_MESSAGES } from "../src/records/listenerRecord.js";
 import { sampleEvent } from "./helpers.js";
 
 /** A fixed "now": December 1, 2026, 12:00 PM Pacific. */
@@ -42,6 +43,15 @@ describe("validateForm", () => {
     expect(errors.locationName).toBe("Location name is required.");
     expect(errors.lat).toBeTruthy();
     expect(errors).not.toHaveProperty("coords");
+  });
+
+  it('reports a hashtag of only "#" on the hashtag field, so no dead listener is saved', () => {
+    const { errors } = validateForm(
+      { ...VALID_VALUES, hashtag: "#" },
+      {},
+      FIXED_NOW,
+    );
+    expect(errors).toEqual({ hashtag: HASHTAG_MESSAGES.onlyHashMarks });
   });
 
   it("reports only the time zone when the zone is not offered", () => {
