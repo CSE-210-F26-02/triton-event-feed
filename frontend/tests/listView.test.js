@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CARD_ID_PREFIX,
   EMPTY_LIST_MESSAGE,
   NEWEST_SECTION_TITLE,
   createListView,
+  renderEventSections,
+  renderListContent,
+  renderStaleBanner,
+} from "../src/views/list/listView.js";
+import {
+  CARD_ID_PREFIX,
   hashId,
   renderCard,
-} from "../src/views/listView.js";
+} from "../src/views/list/eventCard.js";
 import {
   SUBSCRIBED_LABEL,
   SUBSCRIBE_LABEL,
@@ -48,7 +53,7 @@ describe("renderCard", () => {
       "2026-11-11T19:00:00Z",
     );
     expect(card.querySelector("time").textContent).toBe("11:00 AM – 1:00 PM");
-    const locationLink = card.querySelector(".card__loc a");
+    const locationLink = card.querySelector(".card__location a");
     expect(locationLink.href).toContain(
       "openstreetmap.org/?mlat=32.8797&mlon=-117.2362",
     );
@@ -67,7 +72,7 @@ describe("renderCard", () => {
     const card = renderCard(
       sampleEvent({ location: { name: "Geisel", address: "9500 Gilman Dr" } }),
     );
-    expect(card.querySelector(".card__loc a").href).toBe(
+    expect(card.querySelector(".card__location a").href).toBe(
       "https://www.openstreetmap.org/search?query=9500%20Gilman%20Dr",
     );
   });
@@ -168,11 +173,11 @@ describe("renderCard", () => {
   it("prefixes title ids so the same event can appear twice on a page", () => {
     const event = sampleEvent();
     const feedId = renderCard(event).querySelector("h3").id;
-    const otherId = renderCard(event, { idPrefix: "sub" }).querySelector(
-      "h3",
-    ).id;
-    expect(feedId).toMatch(/^ev-/);
-    expect(otherId).toMatch(/^sub-/);
+    const otherId = renderCard(event, {
+      idPrefix: "subscription",
+    }).querySelector("h3").id;
+    expect(feedId).toMatch(new RegExp(`^${CARD_ID_PREFIX}-`));
+    expect(otherId).toMatch(/^subscription-/);
     expect(otherId).not.toBe(feedId);
   });
 });
@@ -367,4 +372,73 @@ describe("hashId", () => {
       expect(hashId(input)).toBe("0");
     },
   );
+});
+
+describe("list view helpers", () => {
+  const BEFORE_EVENTS = new Date("2026-11-01T00:00:00Z");
+
+  it("renderEventSections keeps newest-first in one section, else groups by day", () => {
+    const events = [
+      sampleEvent({ uri: "at://a/app.communitymap.event/1" }),
+      sampleEvent({
+        uri: "at://a/app.communitymap.event/2",
+        startsAt: "2026-11-12T19:00:00Z",
+        endsAt: "2026-11-12T21:00:00Z",
+      }),
+    ];
+    const newest = renderEventSections(events, {
+      sort: "newest",
+      now: BEFORE_EVENTS,
+    });
+    expect(newest).toHaveLength(1);
+    expect(newest[0].querySelector("h2").textContent).toBe(
+      NEWEST_SECTION_TITLE,
+    );
+    const byDay = renderEventSections(events, {
+      sort: "soonest",
+      now: BEFORE_EVENTS,
+      timeZone: "America/Los_Angeles",
+    });
+    expect(byDay).toHaveLength(2);
+    for (const section of byDay)
+      expect(section.getAttribute("aria-labelledby")).toMatch(/^day-/);
+  });
+
+  it("renderStaleBanner mentions the save time only when it is known", () => {
+    expect(renderStaleBanner(null).textContent).toBe(
+      "You're offline or the connection is poor — showing saved events.",
+    );
+    expect(renderStaleBanner(Date.now()).textContent).toMatch(
+      /showing saved events from .+\.$/,
+    );
+    expect(renderStaleBanner(undefined).getAttribute("role")).toBe("status");
+  });
+
+  it("renderListContent shows the empty message only when nothing is loading or failing", () => {
+    const text = (state) =>
+      renderListContent(state, () => {})
+        .map((element) => element.textContent)
+        .join("|");
+    expect(text({ events: [] })).toBe(EMPTY_LIST_MESSAGE);
+    expect(text({})).toBe(EMPTY_LIST_MESSAGE);
+    expect(text({ events: [], loading: true })).toBe("Loading events…");
+    expect(text({ events: [], error: "Server error" })).toBe("Server error");
+  });
+
+  it("renderListContent adds a waiting Load more button while a page loads", () => {
+    const onLoadMore = vi.fn();
+    const idle = renderListContent(
+      { events: [sampleEvent()], hasMore: true, now: BEFORE_EVENTS },
+      onLoadMore,
+    ).at(-1);
+    expect(idle.textContent).toBe("Load more");
+    idle.click();
+    expect(onLoadMore).toHaveBeenCalledOnce();
+    const waiting = renderListContent(
+      { events: [], hasMore: true, loading: true },
+      onLoadMore,
+    ).at(-1);
+    expect(waiting.textContent).toBe("Loading…");
+    expect(waiting.disabled).toBe(true);
+  });
 });

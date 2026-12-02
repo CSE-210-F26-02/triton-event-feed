@@ -896,7 +896,7 @@ textarea {
   float: right;
   font-size: 1.25rem;
 }
-.detail__desc {
+.detail__description {
   white-space: pre-wrap;
 }
 .updates {

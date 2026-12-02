@@ -12,7 +12,7 @@ import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { SESSION_EXPIRED_ERROR } from "../src/login/loginMethod.js";
 import { OAuthLogin } from "../src/login/oauthLogin.js";
 import { EVENT_NSID } from "../src/lexicon/eventSchema.js";
-import { COMPOSE_MESSAGES } from "../src/views/composeView.js";
+import { COMPOSE_MESSAGES } from "../src/views/compose/composeStatus.js";
 import { jsonResponse } from "./helpers.js";
 
 const ACCOUNT_DID = "did:plc:alice";

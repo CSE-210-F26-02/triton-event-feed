@@ -68,11 +68,11 @@ import {
 } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
-import { createDetailView } from "./views/detailView.js";
+import { createDetailView } from "./views/detail/detailView.js";
 import { createFilterBar } from "./views/filterBar.js";
-import { createListView } from "./views/listView.js";
+import { createListView } from "./views/list/listView.js";
 import { createLoginView } from "./views/loginView.js";
-import { createMapView } from "./views/mapView.js";
+import { createMapView } from "./views/map/mapView.js";
 import { createSubscriptionsView } from "./views/subscriptionsView.js";
 import { createWriters } from "./records/writers.js";
 
@@ -255,7 +255,8 @@ function createPanes(services, { subscribing }, login) {
   const { writers, events } = services;
   const compose = createDeferredView({
     loadView: async () => {
-      const { createComposeView } = await import("./views/composeView.js");
+      const { createComposeView } =
+        await import("./views/compose/composeView.js");
       return createComposeView({
         getWriter: writers.current,
         geo,

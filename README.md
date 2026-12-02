@@ -95,8 +95,8 @@ cd e2e && npm ci && npm run install-browsers && npm test
 
 | Requirement (from the spec) | Where |
 |---|---|
-| Curated feed: list view first, filters by tag, group and text, "near me" | `frontend/src/views/listView.js`, `filterBar.js`, `GET /api/events` |
-| Map of events/POIs (secondary tab, loaded on demand) | `frontend/src/views/mapView.js` (Leaflet + OSM; tile URL is configurable) |
+| Curated feed: list view first, filters by tag, group and text, "near me" | `frontend/src/views/list/listView.js`, `filterBar.js`, `GET /api/events` |
+| Map of events/POIs (secondary tab, loaded on demand) | `frontend/src/views/map/mapView.js` (Leaflet + OSM; tile URL is configurable) |
 | Hosts post events with a time window and location | `recordWriterFor` (`frontend/src/records/accountWriter.js`) writes `app.communitymap.event` to the user's PDS through their login method |
 | Events expire gracefully | Badges show "Ending soon", subscribers get an "ended" notice, then `backend/jobs/expiry.py` removes the event |
 | Subscribe to an event and get notified when it changes | A subscription is an `app.communitymap.subscription` record in the subscriber's own account (`frontend/src/subscriptions.js`); the backend learns it from Jetstream (`backend/ingest/processor.py`) and notifies that account by its DID (`backend/notify/`, `/api/notifications?subscriberId=<DID>`, SSE stream, plus catch-up on reconnect) |

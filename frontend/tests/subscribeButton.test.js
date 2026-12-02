@@ -46,13 +46,13 @@ describe("renderSubscribeButton", () => {
   it("supports the plain variant, extra data attributes and aria-describedby", () => {
     const button = renderSubscribeButton(sampleEvent(), {
       variant: "plain",
-      dataset: { focusKey: "sub:x" },
+      dataset: { focusKey: "subscribe:x" },
       describedBy: PRIVACY_NOTE_ID,
     });
     expect(button.className).toBe("btn");
     expect(button.dataset).toMatchObject({
       action: "subscribe",
-      focusKey: "sub:x",
+      focusKey: "subscribe:x",
     });
     expect(button.getAttribute("aria-describedby")).toBe(PRIVACY_NOTE_ID);
   });

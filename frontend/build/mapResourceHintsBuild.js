@@ -39,7 +39,7 @@ const TEMPLATE_PLACEHOLDER_START = "{";
 
 /**
  * The preload "as" type of each Leaflet file, and its integrity hash. The map view
- * loads both with that hash and crossorigin="anonymous" (src/views/mapView.js); a
+ * loads both with that hash and crossorigin="anonymous" (src/views/map/leafletLoader.js); a
  * preload is only reused when it asks for the file the same way, so it carries both.
  */
 const LEAFLET_PRELOADS = Object.freeze([

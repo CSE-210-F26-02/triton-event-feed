@@ -12,6 +12,8 @@
         "IPPROTO",
         "itertools",
         "Jetstream",
+        "labelledby",
+        "linklike",
         "maxlength",
         "NSID",
         "pyproject",

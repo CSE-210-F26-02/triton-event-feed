@@ -191,7 +191,7 @@ describe("createSubscriptionsView", () => {
     expect(toggle.textContent).toBe(SUBSCRIBED_LABEL);
     toggle.click();
     expect(dependencies.onToggleSubscribe).toHaveBeenCalledWith(tacoNight);
-    expect(root.querySelector(".card h3").id).toMatch(/^sub-/);
+    expect(root.querySelector(".card h3").id).toMatch(/^subscription-/);
   });
 
   it("shows the privacy note and the empty state", async () => {

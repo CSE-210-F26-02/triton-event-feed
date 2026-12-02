@@ -31,8 +31,8 @@ test.describe('Student discovers events', () => {
       await page.goto(path);
       await page.locator('article.card').first().waitFor();
       const cardCountBefore = await page.locator('article.card').count();
-      const option = page.locator('#f-group option', { hasText: `${group} (` });
-      await page.locator('#f-group').selectOption(await option.getAttribute('value'));
+      const option = page.locator('#filter-group option', { hasText: `${group} (` });
+      await page.locator('#filter-group').selectOption(await option.getAttribute('value'));
       const cards = page.locator('article.card');
       await expect(cards.first()).toBeVisible();
       await expect.poll(() => cards.count()).toBeLessThan(cardCountBefore);

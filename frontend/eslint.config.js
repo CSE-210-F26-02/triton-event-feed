@@ -27,7 +27,6 @@ const JSDOC_BACKLOG = [
   "src/notifications.js",
   "src/subscriptionController.js",
   "src/util.js",
-  "src/views/loginView.js",
 ];
 
 /**

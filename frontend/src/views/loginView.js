@@ -22,17 +22,17 @@ const NEXT_TAB_KEYS = new Set(["ArrowRight", "ArrowDown"]);
 
 /**
  * @typedef {object} LoginRequest
- * @property {string} [reason] why login is needed, shown above the form
+ * @property {string} [reason] - why login is needed, shown above the form
  *   (e.g. "Log in to subscribe to this event.")
- * @property {() => (void|Promise<void>)} [onLoggedIn] runs once after a successful
+ * @property {() => (void|Promise<void>)} [onLoggedIn] - runs once after a successful
  *   login from this dialog, after the global onLoggedIn; never runs if the dialog is
  *   cancelled, or for a method that leaves the page (the page reloads instead)
  */
 
 /**
  * The "why log in" line shown under the dialog title.
- * @param {unknown} reason LoginRequest.reason
- * @returns {HTMLElement|null} null when there is no reason to show (missing, not a
+ * @param {unknown} reason - LoginRequest.reason
+ * @returns {HTMLElement|null} - null when there is no reason to show (missing, not a
  *   string, or only whitespace)
  */
 function renderLoginReason(reason) {
@@ -46,9 +46,9 @@ function renderLoginReason(reason) {
 
 /**
  * One labelled input of a login form.
- * @param {string} methodId the login method's id (keeps element ids unique)
- * @param {import('../login/loginMethod.js').LoginField} field
- * @returns {HTMLElement}
+ * @param {string} methodId - the login method's id (keeps element ids unique)
+ * @param {import('../login/loginMethod.js').LoginField} field - the field to draw
+ * @returns {HTMLElement} - the field: label, optional hint and input
  */
 function renderField(methodId, field) {
   const id = `login-${methodId}-${field.name}`;
@@ -73,9 +73,10 @@ function renderField(methodId, field) {
 
 /**
  * A login method's form: its fields, a status line, and submit + Cancel buttons.
- * @param {import('../login/loginMethod.js').LoginMethod} method
- * @param {() => void} onCancel closes the dialog
- * @returns {{form: HTMLFormElement, status: HTMLElement, submit: HTMLButtonElement}}
+ * @param {import('../login/loginMethod.js').LoginMethod} method - the login method
+ * @param {() => void} onCancel - closes the dialog
+ * @returns {{form: HTMLFormElement, status: HTMLElement, submit: HTMLButtonElement}} -
+ *   the form, its status line and its submit button
  */
 function renderMethodForm(method, onCancel) {
   const status = createElementTree("p", {
@@ -108,9 +109,9 @@ function renderMethodForm(method, onCancel) {
 
 /**
  * The values typed into a login form, keyed by field name.
- * @param {HTMLFormElement} form
- * @param {import('../login/loginMethod.js').LoginField[]} fields
- * @returns {import('../login/loginMethod.js').Credentials}
+ * @param {HTMLFormElement} form - the login form
+ * @param {import('../login/loginMethod.js').LoginField[]} fields - its fields
+ * @returns {import('../login/loginMethod.js').Credentials} - the typed values
  */
 const readCredentials = (form, fields) =>
   Object.fromEntries(
@@ -119,8 +120,8 @@ const readCredentials = (form, fields) =>
 
 /**
  * One tab button of the login dialog.
- * @param {import('../login/loginMethod.js').LoginMethod} method
- * @returns {HTMLButtonElement}
+ * @param {import('../login/loginMethod.js').LoginMethod} method - the tab's method
+ * @returns {HTMLButtonElement} - the tab
  */
 const renderTab = (method) =>
   createElementTree(
@@ -137,9 +138,9 @@ const renderTab = (method) =>
 
 /**
  * The panel shown while a tab is selected.
- * @param {import('../login/loginMethod.js').LoginMethod} method
- * @param {HTMLFormElement} form the method's form
- * @returns {HTMLElement}
+ * @param {import('../login/loginMethod.js').LoginMethod} method - the tab's method
+ * @param {HTMLFormElement} form - the method's form
+ * @returns {HTMLElement} - the panel
  */
 const renderTabPanel = (method, form) =>
   createElementTree(
@@ -154,10 +155,10 @@ const renderTabPanel = (method, form) =>
 
 /**
  * Which tab a key moves to (arrows wrap around; Home / End jump to the ends).
- * @param {string} key KeyboardEvent.key
- * @param {number} current index of the focused tab
- * @param {number} tabCount number of tabs
- * @returns {number|null} the new index, or null for keys that do not move
+ * @param {string} key - KeyboardEvent.key
+ * @param {number} current - index of the focused tab
+ * @param {number} tabCount - number of tabs
+ * @returns {number|null} - the new index, or null for keys that do not move
  */
 export function nextTabIndex(key, current, tabCount) {
   if (PREVIOUS_TAB_KEYS.has(key)) return (current - 1 + tabCount) % tabCount;
@@ -169,9 +170,9 @@ export function nextTabIndex(key, current, tabCount) {
 
 /**
  * Wrap the methods' forms in an accessible tab list (the first method selected).
- * @param {import('../login/loginMethod.js').LoginMethod[]} methods
- * @param {HTMLFormElement[]} forms the form of each method, same order
- * @returns {HTMLElement} the tabs and their panels
+ * @param {import('../login/loginMethod.js').LoginMethod[]} methods - the methods
+ * @param {HTMLFormElement[]} forms - the form of each method, same order
+ * @returns {HTMLElement} - the tabs and their panels
  */
 function renderLoginTabs(methods, forms) {
   const tabs = methods.map(renderTab);
@@ -180,8 +181,9 @@ function renderLoginTabs(methods, forms) {
   );
   /**
    * Show one tab's panel and hide the others.
-   * @param {number} selectedIndex
-   * @param {{focus?: boolean}} [options] focus the tab (keyboard navigation)
+   * @param {number} selectedIndex - the tab to show
+   * @param {{focus?: boolean}} [options] - focus the tab (keyboard navigation)
+   * @returns {void}
    */
   const select = (selectedIndex, { focus = false } = {}) => {
     tabs.forEach((tab, index) => {
@@ -213,12 +215,98 @@ function renderLoginTabs(methods, forms) {
 }
 
 /**
+ * @typedef {object} LoginDialog
+ * @property {HTMLDialogElement} dialog - the dialog element
+ * @property {import('../login/loginMethod.js').LoginMethod[]} methods - in tab order
+ * @property {() => string} getReturnTo - the route to come back to after a login that
+ *   leaves the page
+ * @property {(() => (void|Promise<void>))|undefined} onLoggedIn - runs after every login
+ * @property {() => void} close - closes the dialog
+ */
+
+/**
+ * Show a login failure in the form's status line (announced at once) and allow retrying.
+ * @param {import('../login/loginMethod.js').LoginMethod} method - the method that failed
+ * @param {ReturnType<typeof renderMethodForm>} parts - its form's status and submit
+ * @param {Error} error - why it failed
+ * @returns {void}
+ */
+function showLoginFailure(method, { status, submit }, error) {
+  status.setAttribute("role", "alert");
+  status.textContent = `${method.form.failurePrefix}: ${error.message}`;
+  submit.disabled = false;
+}
+
+/**
+ * Log in with one method when its form is submitted. A method that leaves the page
+ * keeps the dialog open (the browser is navigating away); any other closes it and
+ * runs the callbacks.
+ * @param {LoginDialog} loginDialog - the dialog and its callbacks
+ * @param {import('../login/loginMethod.js').LoginMethod} method - the form's method
+ * @param {ReturnType<typeof renderMethodForm>} parts - the method's form
+ * @param {LoginRequest['onLoggedIn']} afterThisLogin - runs after this login only
+ * @returns {void}
+ */
+function wireLoginForm(loginDialog, method, parts, afterThisLogin) {
+  const { form, status, submit } = parts;
+  form.addEventListener("submit", async (submitEvent) => {
+    submitEvent.preventDefault();
+    submit.disabled = true;
+    status.setAttribute("role", "status");
+    status.textContent = method.form.submittingMessage;
+    try {
+      const credentials = readCredentials(form, method.form.fields);
+      await method.login(credentials, { returnTo: loginDialog.getReturnTo() });
+    } catch (error) {
+      showLoginFailure(method, parts, error);
+      return;
+    }
+    if (method.form.leavesPage) return;
+    submit.disabled = false;
+    loginDialog.close();
+    await loginDialog.onLoggedIn?.();
+    await afterThisLogin?.();
+  });
+}
+
+/**
+ * Fill the dialog for one request and open it: the title, the reason (if any), and
+ * one form per method (in tabs when there are several).
+ * @param {LoginDialog} loginDialog - the dialog and its callbacks
+ * @param {LoginRequest} [request] - why login is needed, and what to do after it
+ * @returns {void}
+ */
+function openLoginDialog(
+  loginDialog,
+  { reason, onLoggedIn: afterThisLogin } = {},
+) {
+  const { dialog, methods } = loginDialog;
+  const forms = methods.map((method) => {
+    const parts = renderMethodForm(method, loginDialog.close);
+    wireLoginForm(loginDialog, method, parts, afterThisLogin);
+    return parts.form;
+  });
+  const body =
+    methods.length === 1 ? forms[0] : renderLoginTabs(methods, forms);
+  // Native replaceChildren() turns non-node values into text, so a missing reason
+  // must be left out entirely (passing `undefined` would show the word "undefined").
+  const reasonNotice = renderLoginReason(reason);
+  dialog.replaceChildren(
+    createElementTree("h2", { id: "login-title" }, LOGIN_DIALOG_TITLE),
+    ...(reasonNotice ? [reasonNotice] : []),
+    body,
+  );
+  openDialog(dialog);
+}
+
+/**
  * Create the login dialog controller.
  * @param {{methods: import('../login/loginMethod.js').LoginMethod[],
  *   getReturnTo?: () => string, onLoggedIn?: () => (void|Promise<void>)}} dependencies
- *   `methods` in tab order (the first is the default); `getReturnTo` gives the route to
- *   come back to after a login that leaves the page (default: the current hash)
- * @returns {{open(request?: LoginRequest): void, element: HTMLDialogElement}}
+ *   - `methods` in tab order (the first is the default); `getReturnTo` gives the route
+ *   to come back to after a login that leaves the page (default: the current hash)
+ * @returns {{open(request?: LoginRequest): void, element: HTMLDialogElement}} - open
+ *   shows the dialog; element is the dialog itself
  * @throws {TypeError} when there is no login method
  */
 export function createLoginView({
@@ -232,58 +320,16 @@ export function createLoginView({
     class: "dialog",
     "aria-labelledby": "login-title",
   });
-  const close = () => closeDialog(dialog);
-
-  /**
-   * Log in with one method when its form is submitted. A method that leaves the page
-   * keeps the dialog open (the browser is navigating away); any other closes it and
-   * runs the callbacks.
-   * @param {import('../login/loginMethod.js').LoginMethod} method
-   * @param {ReturnType<typeof renderMethodForm>} parts
-   * @param {LoginRequest['onLoggedIn']} afterThisLogin
-   */
-  function wireForm(method, { form, status, submit }, afterThisLogin) {
-    form.addEventListener("submit", async (submitEvent) => {
-      submitEvent.preventDefault();
-      submit.disabled = true;
-      status.setAttribute("role", "status");
-      status.textContent = method.form.submittingMessage;
-      try {
-        const credentials = readCredentials(form, method.form.fields);
-        await method.login(credentials, { returnTo: getReturnTo() });
-      } catch (error) {
-        status.setAttribute("role", "alert");
-        status.textContent = `${method.form.failurePrefix}: ${error.message}`;
-        submit.disabled = false;
-        return;
-      }
-      if (method.form.leavesPage) return;
-      submit.disabled = false;
-      close();
-      await onLoggedIn?.();
-      await afterThisLogin?.();
-    });
-  }
-
-  /** @param {LoginRequest} [request] */
-  function open({ reason, onLoggedIn: afterThisLogin } = {}) {
-    const forms = methods.map((method) => {
-      const parts = renderMethodForm(method, close);
-      wireForm(method, parts, afterThisLogin);
-      return parts.form;
-    });
-    const body =
-      methods.length === 1 ? forms[0] : renderLoginTabs(methods, forms);
-    // Native replaceChildren() turns non-node values into text, so a missing reason
-    // must be left out entirely (passing `undefined` would show the word "undefined").
-    const reasonNotice = renderLoginReason(reason);
-    dialog.replaceChildren(
-      createElementTree("h2", { id: "login-title" }, LOGIN_DIALOG_TITLE),
-      ...(reasonNotice ? [reasonNotice] : []),
-      body,
-    );
-    openDialog(dialog);
-  }
-
-  return { open, element: dialog };
+  /** @type {LoginDialog} */
+  const loginDialog = {
+    dialog,
+    methods,
+    getReturnTo,
+    onLoggedIn,
+    close: () => closeDialog(dialog),
+  };
+  return {
+    open: (request) => openLoginDialog(loginDialog, request),
+    element: dialog,
+  };
 }

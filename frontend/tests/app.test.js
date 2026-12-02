@@ -11,7 +11,7 @@ import {
 } from "./helpers.js";
 import { eventDayKey } from "../src/events/eventDays.js";
 import { eventHash } from "../src/router.js";
-import { PENDING_EVENT_NOTICE } from "../src/views/detailView.js";
+import { PENDING_EVENT_NOTICE } from "../src/views/detail/detailArticle.js";
 
 const { start, INDEXER_RECONCILE_DELAY_MS } = await import("../src/app.js");
 const { pendingEventView, upsertEvent, keepPending } =
@@ -129,7 +129,7 @@ describe("app (smoke)", () => {
     ).toBe(true);
 
     // Changing the sort order refetches events with the new order.
-    const sortSelect = document.querySelector("#f-sort");
+    const sortSelect = document.querySelector("#filter-sort");
     sortSelect.value = "newest";
     sortSelect.dispatchEvent(new Event("change"));
     await flush();

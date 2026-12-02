@@ -5,17 +5,25 @@ import { validateEventRecord } from "../src/records/eventRecordValidation.js";
 import { validateEvent } from "../src/lexicon/validateEvent.js";
 import { buildEventRecord } from "../src/records/eventRecord.js";
 import {
-  COMPOSE_FIELD_AUTOCOMPLETE,
-  TIME_MESSAGES,
-  buildForm,
-  createComposeView,
-  describeDescriptionLength,
   isoToLocalInput,
   localInputToIso,
+} from "../src/events/eventTimeZones.js";
+import {
+  COMPOSE_FIELD_AUTOCOMPLETE,
+  buildForm,
+  describeDescriptionLength,
   readForm,
-  showErrors,
+} from "../src/views/compose/composeForm.js";
+import {
+  TIME_MESSAGES,
   validateForm,
-} from "../src/views/composeView.js";
+} from "../src/views/compose/composeValidation.js";
+import { showErrors } from "../src/views/compose/composeLiveValidation.js";
+import {
+  createComposeView,
+  fillDeviceLocation,
+} from "../src/views/compose/composeView.js";
+import { COMPOSE_MESSAGES } from "../src/views/compose/composeStatus.js";
 import { sampleEvent } from "./helpers.js";
 
 /**
@@ -241,7 +249,7 @@ describe("compose validation", () => {
     ]);
     expect(select.value).toBe("America/Los_Angeles");
     expect(select.getAttribute("aria-describedby")).toBe(
-      "c-timeZone-hint c-timeZone-err",
+      "compose-timeZone-hint compose-timeZone-error",
     );
   });
 
@@ -249,7 +257,7 @@ describe("compose validation", () => {
     expect(describeDescriptionLength("🎉 ")).toBe("1 / 3000 characters");
     expect(describeDescriptionLength(undefined)).toBe("0 / 3000 characters");
     const form = buildForm(sampleEvent({ description: "Tacos" }));
-    expect(form.querySelector("#c-description-hint").textContent).toBe(
+    expect(form.querySelector("#compose-description-hint").textContent).toBe(
       "5 / 3000 characters",
     );
   });
@@ -275,9 +283,11 @@ describe("compose validation", () => {
     showErrors(form, errors);
     expect(form.elements.name.getAttribute("aria-invalid")).toBe("true");
     expect(form.elements.name.getAttribute("aria-describedby")).toBe(
-      "c-name-err",
+      "compose-name-error",
     );
-    expect(form.querySelector("#c-name-err").textContent).toMatch(/required/);
+    expect(form.querySelector("#compose-name-error").textContent).toMatch(
+      /required/,
+    );
     expect(document.activeElement).toBe(form.elements.name);
   });
 
@@ -299,13 +309,13 @@ describe("compose validation", () => {
     // Neither field has a hint of its own above its input.
     expect(latitudeField.querySelector(".hint")).toBeNull();
     expect(longitudeField.querySelector(".hint")).toBeNull();
-    const hint = form.querySelector("#c-coordinates-hint");
+    const hint = form.querySelector("#compose-coordinates-hint");
     expect(hint.textContent).toMatch(/Needed for the map/);
     expect(hint.previousElementSibling).toBe(latitudeField.parentElement);
     // Screen readers still hear the hint on both inputs, before their error.
     for (const coordinateInput of [form.elements.lat, form.elements.lng])
       expect(coordinateInput.getAttribute("aria-describedby")).toBe(
-        `c-coordinates-hint c-${coordinateInput.name}-err`,
+        `compose-coordinates-hint compose-${coordinateInput.name}-error`,
       );
   });
 
@@ -353,7 +363,7 @@ describe("compose submit", () => {
     typeInto(form.elements.endsAt, valid.startsAt);
     const button = form.querySelector("[type=submit]");
     expect(button.disabled).toBe(true);
-    expect(form.querySelector("#c-description-hint").textContent).toBe(
+    expect(form.querySelector("#compose-description-hint").textContent).toBe(
       "1 / 3000 characters",
     );
     expect(form.querySelector("[data-validation-status]").textContent).toBe(
@@ -373,7 +383,7 @@ describe("compose submit", () => {
     typeInto(form.elements.description, "x");
     expect(form.elements.name.getAttribute("aria-invalid")).toBe("false");
     form.elements.name.dispatchEvent(new Event("focusout", { bubbles: true }));
-    expect(form.querySelector("#c-name-err").textContent).toBe(
+    expect(form.querySelector("#compose-name-error").textContent).toBe(
       "Name is required.",
     );
     view.element.remove();
@@ -683,5 +693,86 @@ describe("compose submit", () => {
     expect(toast).toHaveBeenCalledWith("Could not delete: PDS unavailable", {
       kind: "error",
     });
+  });
+});
+
+describe("compose dialog actions", () => {
+  it("titles the dialog for creating and for editing", () => {
+    const createView = createComposeView({ getWriter: () => null });
+    createView.open();
+    expect(createView.element.querySelector("#compose-title").textContent).toBe(
+      "Create event",
+    );
+    expect(createView.element.getAttribute("aria-labelledby")).toBe(
+      "compose-title",
+    );
+    document.body.replaceChildren();
+    const editView = createComposeView({ getWriter: () => null });
+    editView.open(sampleEvent());
+    expect(editView.element.querySelector("#compose-title").textContent).toBe(
+      "Edit event",
+    );
+  });
+
+  it("asks to log in when a valid form is submitted while logged out", async () => {
+    const view = createComposeView({ getWriter: () => null });
+    view.open();
+    const form = view.element.querySelector("form");
+    for (const [fieldName, fieldValue] of Object.entries(valid))
+      form.elements[fieldName].value = fieldValue;
+    submitOpenForm(view);
+    await new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
+    const status = form.querySelector(".form-status");
+    expect(status.textContent).toBe(COMPOSE_MESSAGES.loginRequired);
+    expect(status.getAttribute("role")).toBe("alert");
+  });
+
+  it("fills the coordinates from “Use my location” to six decimals", async () => {
+    const geo = { request: vi.fn(async () => ({ lat: 32.88, lng: -117.2 })) };
+    const view = createComposeView({ getWriter: () => null, geo });
+    view.open();
+    const form = view.element.querySelector("form");
+    form.querySelector("[data-action=locate]").click();
+    await vi.waitFor(() => expect(form.elements.lat.value).toBe("32.880000"));
+    expect(form.elements.lng.value).toBe("-117.200000");
+  });
+});
+
+describe("fillDeviceLocation", () => {
+  /**
+   * A form with latitude and longitude inputs and a status line.
+   * @returns {{form: HTMLFormElement, status: HTMLParagraphElement}} - the parts
+   */
+  const buildLocationForm = () => {
+    const form = document.createElement("form");
+    for (const fieldName of ["lat", "lng"]) {
+      const input = document.createElement("input");
+      input.name = fieldName;
+      form.append(input);
+    }
+    const status = document.createElement("p");
+    form.append(status);
+    return { form, status };
+  };
+
+  it("does nothing without a location service", async () => {
+    const { form, status } = buildLocationForm();
+    await fillDeviceLocation(form, status, undefined);
+    await fillDeviceLocation(form, status, { request: "not a function" });
+    expect(form.elements.lat.value).toBe("");
+    expect(status.textContent).toBe("");
+  });
+
+  it("shows why the location could not be found and keeps the fields", async () => {
+    const { form, status } = buildLocationForm();
+    form.elements.lat.value = "1";
+    const geo = {
+      request: vi.fn(async () => {
+        throw new Error("Location permission denied.");
+      }),
+    };
+    await fillDeviceLocation(form, status, geo);
+    expect(status.textContent).toBe("Location permission denied.");
+    expect(form.elements.lat.value).toBe("1");
   });
 });

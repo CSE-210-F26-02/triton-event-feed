@@ -5,7 +5,7 @@
  * optional "listener" record ("show my Bluesky posts with this hashtag on my event").
  * Saving them is two writes, and the second can fail after the first succeeded; the
  * WriteState remembers what is already saved, so a retry never creates a duplicate.
- * The compose form (src/views/composeView.js) only collects and checks the input. Editing
+ * The compose form (src/views/compose/composeView.js) only collects and checks the input. Editing
  * or deleting an existing event is refused unless the writer is its author
  * (eventOwnership.js), whatever the caller already checked.
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md

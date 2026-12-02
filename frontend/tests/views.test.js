@@ -4,15 +4,19 @@ import {
   MAP_LOADING_MESSAGE,
   MAP_ON_SCREEN_ROOT_MARGIN,
   MAP_WAITING_MESSAGE,
+  createMapView,
+  whenOnScreen,
+} from "../src/views/map/mapView.js";
+import {
   assertMapConfig,
+  loadLeaflet,
+} from "../src/views/map/leafletLoader.js";
+import {
   buildMarkers,
   clusterIcon,
-  createMapView,
   createMarkerLayer,
-  createPinMap,
-  loadLeaflet,
-  whenOnScreen,
-} from "../src/views/mapView.js";
+} from "../src/views/map/mapMarkers.js";
+import { createPinMap } from "../src/views/map/pinMap.js";
 import { createGeo } from "../src/geo.js";
 import { sampleEvent, testConfig } from "./helpers.js";
 
@@ -368,8 +372,8 @@ describe("filterBar", () => {
     const filterBar = createFilterBar(root, { onChange });
     const baseState = { tags: [], group: "", searchText: "", nearMe: false };
     filterBar.render({ ...baseState, sort: "newest" });
-    const sort = root.querySelector("#f-sort");
-    expect(root.querySelector("label[for=f-sort]").textContent).toBe(
+    const sort = root.querySelector("#filter-sort");
+    expect(root.querySelector("label[for=filter-sort]").textContent).toBe(
       "Sort events",
     );
     expect([...sort.options].map((option) => option.textContent)).toEqual(
@@ -386,9 +390,9 @@ describe("filterBar", () => {
     const filterBar = createFilterBar(root, { onChange: vi.fn() });
     const baseState = { tags: [], group: "", searchText: "", nearMe: false };
     filterBar.render(baseState);
-    expect(root.querySelector("#f-sort").value).toBe("soonest");
+    expect(root.querySelector("#filter-sort").value).toBe("soonest");
     filterBar.render({ ...baseState, sort: "bogus" });
-    expect(root.querySelector("#f-sort").value).toBe("soonest");
+    expect(root.querySelector("#filter-sort").value).toBe("soonest");
   });
 });
 

@@ -9,11 +9,11 @@ import {
   PENDING_EVENT_NOTICE,
   TIME_NOT_SPECIFIED,
   applyLexiconIssues,
-  createDetailView,
-  renderActions,
   renderDetail,
-  renderNotFound,
-} from "../src/views/detailView.js";
+} from "../src/views/detail/detailArticle.js";
+import { renderActions } from "../src/views/detail/detailActions.js";
+import { renderNotFound } from "../src/views/detail/detailPages.js";
+import { createDetailView } from "../src/views/detail/detailView.js";
 import {
   PRIVACY_NOTE_ID,
   SUBSCRIBED_LABEL,
@@ -68,7 +68,7 @@ describe("detailView.renderDetail", () => {
       }),
       UTC_OPTIONS,
     );
-    expect(article.querySelector(".detail__desc").textContent).toBe(
+    expect(article.querySelector(".detail__description").textContent).toBe(
       "<b>Bring</b> a plate",
     );
     expect(article.querySelector("b")).toBeNull();
@@ -576,7 +576,7 @@ describe("detailView.renderDetail with lexicon records", () => {
         (listItem) => listItem.textContent,
       ),
     ).toEqual(["#hackathon", "#cse", "#free-food"]);
-    expect(article.querySelector(".detail__desc").textContent).toBe(
+    expect(article.querySelector(".detail__description").textContent).toBe(
       fullFixture.record.description,
     );
     expect(article.querySelector(".detail__host").getAttribute("href")).toBe(
@@ -611,7 +611,7 @@ describe("detailView.renderDetail with lexicon records", () => {
     });
     expect(article.querySelector(".detail__group")).toBeNull();
     expect(article.querySelector(".detail__tags")).toBeNull();
-    expect(article.querySelector(".detail__desc")).toBeNull();
+    expect(article.querySelector(".detail__description")).toBeNull();
     expect(article.querySelector(".detail__address")).toBeNull();
     expect(article.textContent).toContain("Location not specified");
     expect(article.querySelector(".detail__invalid")).toBeNull();

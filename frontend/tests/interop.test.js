@@ -20,7 +20,10 @@ import {
   SUBSCRIPTION_ERROR,
   createSubscriptions,
 } from "../src/subscriptions.js";
-import { PENDING_EVENT_NOTICE, renderDetail } from "../src/views/detailView.js";
+import {
+  PENDING_EVENT_NOTICE,
+  renderDetail,
+} from "../src/views/detail/detailArticle.js";
 import { SUBSCRIBE_LABEL } from "../src/views/subscribeButton.js";
 import { memoryStorage, testMockConfig } from "./helpers.js";
 
