@@ -30,7 +30,6 @@ indexing time) in the store: the propagation-time metric of PRD 3.1.2.
 
 from __future__ import annotations
 
-import inspect
 import logging
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable
@@ -44,7 +43,7 @@ from atproto_ids import (
     SUBSCRIPTION_NSID,
     parse_at_uri,
 )
-from ingest.commit import Commit, parse_commit
+from ingest.commit import Commit, CommitOperation, parse_commit
 from ingest.hashtags import extract_hashtags
 from ingest.indexing import cancel_event, index_event
 from lexicon import (
@@ -53,7 +52,8 @@ from lexicon import (
     parse_listener,
     parse_subscription,
 )
-from models import EventUpdate, IndexedEvent, Listener
+from lexicon.common import utf8_length
+from models import EventUpdate, IndexedEvent, Listener, NotificationKind
 from notify.base import Notifier
 from store.base import EventStore
 from utils.clock import utcnow
@@ -62,8 +62,16 @@ logger = logging.getLogger(__name__)
 
 _MAX_LOGGED_ERRORS = 3
 MILLISECONDS_PER_SECOND = 1000
+# Longest post text we attach, in UTF-8 bytes: the maxLength of "text" in
+# Bluesky's app.bsky.feed.post lexicon. Longer text is not a valid post.
+MAX_POST_TEXT_BYTES = 3000
+POST_TEXT_FIELD = "text"
+ANNOUNCEMENT_KIND: NotificationKind = "announcement"
 
-ListenersChanged = Callable[[list[str]], None | Awaitable[None]]
+# Called with the DIDs of every host with a listener, whenever they change.
+ListenersChanged = Callable[[list[str]], None]
+# Applies one commit to one record type (see CommitProcessor.handlers).
+CommitHandler = Callable[[Commit], Awaitable[None]]
 
 
 def propagation_milliseconds(
@@ -109,6 +117,10 @@ class CommitProcessor:
     with this hashtag on my event"), subscriptions (a user's "notify me about
     this event") and Bluesky posts from hosts with a listener. Every other
     record type is ignored.
+
+    Each record type has one handler method, found by its NSID in
+    self.handlers; supporting a new record type means writing its handler
+    and adding one entry to _build_handlers.
     """
 
     def __init__(
@@ -126,8 +138,9 @@ class CommitProcessor:
         :param notifier: tells subscribers about changes.
         :param handle_resolver: looks up each author's username (handle)
             from their account id (DID), or None to skip.
-        :param on_listeners_changed: called with the account ids of every
-            host that now has a listener, whenever that list changes.
+        :param on_listeners_changed: called (synchronously) with the account
+            ids of every host that now has a listener, whenever that list
+            changes.
         :param clock: returns the current time (injected for tests).
         """
         self.store = store
@@ -135,6 +148,20 @@ class CommitProcessor:
         self.handle_resolver = handle_resolver
         self.on_listeners_changed = on_listeners_changed
         self.clock = clock
+        self.handlers = self._build_handlers()
+
+    def _build_handlers(self) -> dict[str, CommitHandler]:
+        """
+        Map each record type we understand to the method that applies it.
+
+        :returns: the handler of each record type, by its NSID.
+        """
+        return {
+            EVENT_NSID: self._handle_event_commit,
+            LISTENER_NSID: self._handle_listener_commit,
+            SUBSCRIPTION_NSID: self._handle_subscription_commit,
+            POST_NSID: self._handle_post_commit,
+        }
 
     async def handle(self, message: dict[str, Any]) -> None:
         """
@@ -145,14 +172,9 @@ class CommitProcessor:
         commit = parse_commit(message)
         if commit is None:
             return
-        if commit.collection == EVENT_NSID:
-            await self._handle_event_commit(commit)
-        elif commit.collection == LISTENER_NSID:
-            await self._handle_listener_commit(commit)
-        elif commit.collection == SUBSCRIPTION_NSID:
-            self._handle_subscription_commit(commit)
-        elif commit.collection == POST_NSID and commit.operation == "create":
-            await self._handle_post_commit(commit)
+        handler = self.handlers.get(commit.collection)
+        if handler is not None:
+            await handler(commit)
 
     # events
 
@@ -162,7 +184,7 @@ class CommitProcessor:
 
         :param commit: a change to an app.communitymap.event record.
         """
-        if commit.operation == "delete":
+        if commit.operation == CommitOperation.DELETE:
             await cancel_event(self.store, self.notifier, commit.uri)
             return
         try:
@@ -238,7 +260,7 @@ class CommitProcessor:
         :param commit: a change to an app.communitymap.listener record.
         """
         before = self.store.listener_dids()
-        if commit.operation == "delete":
+        if commit.operation == CommitOperation.DELETE:
             self.store.delete_listener(commit.uri)
         else:
             listener = self._parse_listener(commit)
@@ -247,9 +269,7 @@ class CommitProcessor:
             self.store.upsert_listener(listener)
         after = self.store.listener_dids()
         if after != before and self.on_listeners_changed is not None:
-            callback_result = self.on_listeners_changed(after)
-            if inspect.isawaitable(callback_result):
-                await callback_result
+            self.on_listeners_changed(after)
 
     def _parse_listener(self, commit: Commit) -> Listener | None:
         """
@@ -287,18 +307,18 @@ class CommitProcessor:
 
     # subscriptions
 
-    def _handle_subscription_commit(self, commit: Commit) -> None:
+    async def _handle_subscription_commit(self, commit: Commit) -> None:
         """
         Store or forget a subscription record, keyed by its author's DID.
 
         The record's author (commit.did) is the subscriber: only they can
         write to their own account, so nobody can subscribe someone else.
         A record that fails validation is forgotten, so an edit that breaks
-        a subscription also ends it.
+        a subscription also ends it. Async only to match CommitHandler.
 
         :param commit: a change to an app.communitymap.subscription record.
         """
-        if commit.operation == "delete":
+        if commit.operation == CommitOperation.DELETE:
             self.store.delete_subscription(commit.uri)
             return
         try:
@@ -322,21 +342,20 @@ class CommitProcessor:
         Attach a host's hashtagged Bluesky post to their events.
 
         The post becomes an announcement on every event that has a listener
-        for one of the post's hashtags.
+        for one of the post's hashtags. Only new posts count: edits and
+        deletes of posts are ignored, as are posts without usable text.
 
-        :param commit: the creation of an app.bsky.feed.post record.
+        :param commit: a change to an app.bsky.feed.post record.
         """
-        listeners = self.store.listeners_for_did(commit.did)
-        if not listeners or commit.record is None:
+        if commit.operation != CommitOperation.CREATE:
             return
-        tags = extract_hashtags(commit.record)
-        subjects = {
-            listener.record.subject
-            for listener in listeners
-            if listener.record.hashtag in tags
-        }
-        text = commit.record.get("text") or ""
-        for subject in sorted(subjects):
+        subjects = self._announced_event_uris(commit)
+        if not subjects:
+            return
+        text = _announcement_text(commit)
+        if text is None:
+            return
+        for subject in subjects:
             update = EventUpdate(
                 event_uri=subject,
                 text=text,
@@ -344,4 +363,48 @@ class CommitProcessor:
                 created_at=self.clock(),
             )
             self.store.add_update(update)
-            await self.notifier.publish(subject, "announcement", text)
+            await self.notifier.publish(subject, ANNOUNCEMENT_KIND, text)
+
+    def _announced_event_uris(self, commit: Commit) -> list[str]:
+        """
+        The events a new post announces something on.
+
+        :param commit: the creation of an app.bsky.feed.post record.
+        :returns: the AT URIs of every event whose listener's hashtag is in
+            the post, sorted; empty when its author has no listener.
+        """
+        listeners = self.store.listeners_for_did(commit.did)
+        if not listeners or commit.record is None:
+            return []
+        tags = extract_hashtags(commit.record)
+        return sorted(
+            {
+                listener.record.subject
+                for listener in listeners
+                if listener.record.hashtag in tags
+            }
+        )
+
+
+def _announcement_text(commit: Commit) -> str | None:
+    """
+    The text of a post, if it can be shown as an announcement.
+
+    The post comes from another app and is untrusted: its text must be a
+    string of at most MAX_POST_TEXT_BYTES, as Bluesky's post lexicon
+    requires. Anything else is logged and the post is ignored, so one bad
+    post cannot make processing (and the Jetstream connection) fail.
+
+    :param commit: the creation of an app.bsky.feed.post record.
+    :returns: the text ("" is allowed), or None when it is unusable.
+    """
+    record = commit.record or {}
+    text = record.get(POST_TEXT_FIELD)
+    if isinstance(text, str) and utf8_length(text) <= MAX_POST_TEXT_BYTES:
+        return text
+    logger.info(
+        "skipping post %s: text must be a string of at most %d bytes",
+        commit.uri,
+        MAX_POST_TEXT_BYTES,
+    )
+    return None

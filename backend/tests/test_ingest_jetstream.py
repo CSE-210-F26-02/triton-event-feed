@@ -15,17 +15,19 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+import ingest.jetstream
 from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
+from ingest.cursor import CursorSaver, resume_cursor
 from ingest.jetstream import (
-    Backoff,
-    CursorSaver,
     JetstreamClient,
     ListenerChangeSignal,
-    ProcessingFailures,
     parse_message,
-    resume_cursor,
+)
+from ingest.listener_signal import (
+    ListenerChangeSignal as ListenerChangeSignalAtItsHome,
 )
 from ingest.processor import CommitProcessor
+from ingest.reconnect import Backoff, ProcessingFailures
 from store.sqlite import SqliteStore
 from tests.ingest_fakes import FakeNotifier, FakeStore
 
@@ -508,3 +510,12 @@ async def test_events_stream_also_follows_subscription_records() -> None:
         LISTENER_NSID,
         SUBSCRIPTION_NSID,
     ]
+
+
+def test_split_out_helpers_can_still_be_imported_from_jetstream() -> None:
+    # main.py and older code import these names from ingest.jetstream.
+    assert ListenerChangeSignal is ListenerChangeSignalAtItsHome
+    assert ingest.jetstream.Backoff is Backoff
+    assert ingest.jetstream.CursorSaver is CursorSaver
+    assert ingest.jetstream.ProcessingFailures is ProcessingFailures
+    assert ingest.jetstream.resume_cursor is resume_cursor

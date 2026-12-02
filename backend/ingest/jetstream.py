@@ -38,7 +38,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
@@ -48,23 +47,34 @@ import websockets
 
 from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.commit import MessageHandler
-from store.base import CursorStore, JetstreamStore
+from ingest.cursor import CursorSaver, resume_cursor
+from ingest.listener_signal import ListenerChangeSignal
+from ingest.reconnect import (
+    MAX_PROCESSING_ATTEMPTS,
+    Backoff,
+    ProcessingFailures,
+)
+from store.base import JetstreamStore
 
 logger = logging.getLogger(__name__)
 
-# Replay the last 5s on resume; processing is idempotent.
-REWIND_MICROSECONDS = 5_000_000
+# The helpers this module is built from live in their own modules
+# (ingest/cursor.py, ingest/reconnect.py, ingest/listener_signal.py); they
+# are listed here too so `from ingest.jetstream import ...` keeps working.
+__all__ = [
+    "Backoff",
+    "CursorSaver",
+    "JetstreamClient",
+    "ListenerChangeSignal",
+    "ProcessingFailures",
+    "parse_message",
+    "resume_cursor",
+]
+
 # Most accounts Jetstream accepts in one wantedDids filter.
 MAX_WANTED_DIDS = 10_000
 DEFAULT_CURSOR_NAME = "jetstream"
 POSTS_CURSOR_SUFFIX = ":posts"
-BACKOFF_INITIAL_SECONDS = 1.0
-BACKOFF_CAP_SECONDS = 60.0
-CURSOR_SAVE_EVERY_MESSAGES = 100
-CURSOR_SAVE_INTERVAL_SECONDS = 5.0
-# How many times one message may fail before it is skipped. With the backoff
-# above (1s, 2s, 4s, 8s) that rides out roughly 15s of a failing dependency.
-MAX_PROCESSING_ATTEMPTS = 5
 
 # A connection yields raw frames; websockets.connect() opens one.
 MessageStream = AbstractAsyncContextManager[AsyncIterable[str | bytes]]
@@ -84,210 +94,6 @@ def parse_message(raw_frame: str | bytes) -> dict[str, Any] | None:
     except (ValueError, UnicodeDecodeError):
         return None
     return message if isinstance(message, dict) else None
-
-
-def resume_cursor(stored: int | None) -> int | None:
-    """
-    Where in the stream to resume after a restart.
-
-    :param stored: the saved cursor (a Jetstream time_us, in microseconds
-        since 1970), or None when nothing has been saved yet.
-    :returns: a time a few seconds before the saved cursor, so nothing is
-        missed (replaying a change twice is harmless), or None to start
-        from the live end of the stream.
-    """
-    return None if stored is None else max(stored - REWIND_MICROSECONDS, 0)
-
-
-class Backoff:
-    """
-    Exponential backoff: 1s, 2s, 4s ... capped at 60s.
-    """
-
-    def __init__(
-        self,
-        initial_delay_seconds: float = BACKOFF_INITIAL_SECONDS,
-        max_delay_seconds: float = BACKOFF_CAP_SECONDS,
-    ) -> None:
-        """
-        Start at the initial delay, doubling up to the maximum.
-
-        :param initial_delay_seconds: the first delay.
-        :param max_delay_seconds: the longest delay.
-        """
-        self.initial_delay_seconds, self.max_delay_seconds = (
-            initial_delay_seconds,
-            max_delay_seconds,
-        )
-        self.current = initial_delay_seconds
-
-    def next_delay(self) -> float:
-        """
-        Return the next delay and double the one after it.
-
-        :returns: seconds to wait before the next reconnect.
-        """
-        delay = self.current
-        self.current = min(self.current * 2, self.max_delay_seconds)
-        return delay
-
-    def reset(self) -> None:
-        """
-        Go back to the initial delay (after a healthy connection).
-        """
-        self.current = self.initial_delay_seconds
-
-
-class CursorSaver:
-    """
-    Remembers how far through the stream we are, so a restart resumes there.
-
-    Tracks the latest message timestamp (time_us) and saves it to the store
-    every `every` messages or every `interval_seconds`, whichever is first.
-    """
-
-    def __init__(
-        self,
-        store: CursorStore,
-        name: str,
-        every: int = CURSOR_SAVE_EVERY_MESSAGES,
-        interval_seconds: float = CURSOR_SAVE_INTERVAL_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        """
-        Create a saver for one named cursor.
-
-        :param store: where the cursor is saved.
-        :param name: the cursor's name, e.g. "jetstream".
-        :param every: save after this many messages.
-        :param interval_seconds: or after this many seconds, whichever is
-            first.
-        :param clock: returns monotonic seconds (injected for tests).
-        """
-        self.store, self.name = store, name
-        self.every, self.interval_seconds = every, interval_seconds
-        self.clock = clock
-        self.latest: int | None = None
-        self._pending = 0
-        self._last_save = clock()
-
-    def seen(self, time_us: Any) -> None:
-        """
-        Note one processed message; save the cursor if it is time to.
-
-        :param time_us: the message's Jetstream timestamp, in microseconds
-            (untrusted; anything but an int is ignored).
-        """
-        if not isinstance(time_us, int):
-            return
-        self.latest = max(time_us, self.latest or 0)
-        self._pending += 1
-        seconds_since_save = self.clock() - self._last_save
-        if (
-            self._pending >= self.every
-            or seconds_since_save >= self.interval_seconds
-        ):
-            self.flush()
-
-    def flush(self) -> None:
-        """
-        Save the latest cursor now, if anything new was seen.
-        """
-        if self.latest is not None and self._pending:
-            self.store.set_cursor(self.name, self.latest)
-        self._pending = 0
-        self._last_save = self.clock()
-
-
-class ProcessingFailures:
-    """
-    Counts how often the same message has failed to process in a row.
-
-    A failed message is retried by reconnecting (the cursor stays before
-    it). This decides when to stop retrying: once one message has failed
-    max_attempts times, it is skipped. Messages are identified by their
-    time_us; messages without one share the key None.
-    """
-
-    def __init__(self, max_attempts: int = MAX_PROCESSING_ATTEMPTS) -> None:
-        """
-        Start with no failures recorded.
-
-        :param max_attempts: failures of one message before it is skipped
-            (at least 1).
-        :raises ValueError: when max_attempts is less than 1.
-        """
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-        self.max_attempts = max_attempts
-        self.failing_time_us: Any = None
-        self.failure_count = 0
-
-    def should_retry(self, time_us: Any) -> bool:
-        """
-        Record one failure of a message and decide whether to retry it.
-
-        :param time_us: the failed message's Jetstream timestamp (untrusted).
-        :returns: True to retry it (reconnect without passing it), False to
-            give up and skip it (the count is then reset).
-        """
-        if self.failure_count and time_us == self.failing_time_us:
-            self.failure_count += 1
-        else:
-            self.failing_time_us, self.failure_count = time_us, 1
-        if self.failure_count < self.max_attempts:
-            return True
-        self.succeeded(time_us)
-        return False
-
-    def succeeded(self, time_us: Any) -> None:
-        """
-        Forget the failures of a message once it has been processed.
-
-        :param time_us: the processed message's Jetstream timestamp.
-        """
-        if time_us == self.failing_time_us:
-            self.failing_time_us, self.failure_count = None, 0
-
-
-class ListenerChangeSignal:
-    """
-    Tells the posts connection that the set of hosts with a listener changed.
-
-    The CommitProcessor notices the change (it stores listener records) and
-    the JetstreamClient acts on it (it restarts the posts connection), but
-    neither should know about the other. main.py creates one signal and
-    hands its notify method to the processor and the signal itself to the
-    client.
-    """
-
-    def __init__(self) -> None:
-        """
-        Create a signal that has not fired yet.
-        """
-        self._changed = asyncio.Event()
-
-    def notify(self, dids: list[str]) -> None:
-        """
-        Fire the signal (the processor's on_listeners_changed callback).
-
-        :param dids: the account ids of every host that now has a listener;
-            the client re-reads them from the store, so only the fact that
-            they changed matters here.
-        """
-        self._changed.set()
-
-    def clear(self) -> None:
-        """
-        Forget earlier changes, before reading the current set of hosts.
-        """
-        self._changed.clear()
-
-    async def wait(self) -> None:
-        """
-        Wait until the set of hosts with a listener changes again.
-        """
-        await self._changed.wait()
 
 
 class JetstreamClient:

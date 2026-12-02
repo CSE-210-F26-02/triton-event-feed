@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
-from icalendar import Calendar, Event
+from icalendar import Calendar, Event, vGeo
 from pydantic import ValidationError
 
 from atproto_ids import EVENT_NSID
@@ -50,14 +50,18 @@ UID_HASH_LENGTH = 16
 MAX_UID_LENGTH = 1000
 MAX_URL_LENGTH = 2000
 
-# Problems in one VEVENT that skip that VEVENT instead of the whole feed.
-MALFORMED_VEVENT_ERRORS = (
-    ValueError,
-    KeyError,
-    TypeError,
-    AttributeError,
-    ValidationError,
-)
+# Problems in one VEVENT that skip that VEVENT instead of the whole feed:
+#   * ValueError: icalendar's InvalidCalendar and BrokenCalendarProperty (a
+#     property it could not parse, a repeated DTSTART, a DTSTART that is a
+#     time of day ...), the checks in this module, and the lexicon's
+#     InvalidEventRecord;
+#   * ValidationError: pydantic's (also a ValueError; named to be explicit);
+#   * OverflowError: dates so near year 9999 that adding a duration leaves
+#     the calendar.
+# Other errors (AttributeError, TypeError ...) are bugs in this module and
+# must not be hidden as bad input, so the code below checks property types
+# before using them.
+MALFORMED_VEVENT_ERRORS = (ValueError, ValidationError, OverflowError)
 
 
 def _sha1_hex(text: str) -> str:
@@ -119,16 +123,49 @@ def _start_and_end(vevent: Event) -> tuple[datetime, datetime]:
     if raw_start is None:
         raise ValueError("VEVENT without DTSTART")
     starts_at = _to_utc(raw_start)
+    return starts_at, _end_time(vevent, raw_start, starts_at)
+
+
+def _end_time(
+    vevent: Event, raw_start: date | datetime, starts_at: datetime
+) -> datetime:
+    """
+    Return when an event ends, from DTEND, DURATION or a default length.
+
+    :param vevent: one event from the feed.
+    :param raw_start: its DTSTART as written (a date for all-day events).
+    :param starts_at: that start, in UTC.
+    :returns: the end, in UTC.
+    :raises ValueError: when DURATION is not a length of time.
+    """
     raw_end, duration = vevent.DTEND, vevent.DURATION
     if raw_end is not None:
-        ends_at = _to_utc(raw_end)
-    elif duration is not None:
-        ends_at = starts_at + duration
-    elif isinstance(raw_start, datetime):
-        ends_at = starts_at + DEFAULT_DURATION
-    else:
-        ends_at = starts_at + ALL_DAY_DURATION  # all-day event without DTEND
-    return starts_at, ends_at
+        return _to_utc(raw_end)
+    if duration is None:
+        if isinstance(raw_start, datetime):
+            return starts_at + DEFAULT_DURATION
+        return starts_at + ALL_DAY_DURATION  # all-day event without DTEND
+    if not isinstance(duration, timedelta):
+        raise ValueError("VEVENT DURATION is not a length of time")
+    return starts_at + duration
+
+
+def _single_property(vevent: Event, property_name: str) -> object | None:
+    """
+    Read a property that may appear at most once in a VEVENT.
+
+    icalendar returns a list when a feed repeats a property, which the
+    code reading GEO or CREATED cannot use.
+
+    :param vevent: one event (VEVENT) from the feed.
+    :param property_name: e.g. "GEO" or "CREATED".
+    :returns: the property's value, or None when it is missing.
+    :raises ValueError: when the property appears more than once.
+    """
+    value = vevent.get(property_name)
+    if isinstance(value, list):
+        raise ValueError(f"VEVENT with more than one {property_name}")
+    return value
 
 
 def _text_property(
@@ -159,9 +196,11 @@ def _location_json(vevent: Event) -> dict[str, str]:
     :returns: the location JSON, with the place name when there is one.
     :raises ValueError: when the VEVENT has no GEO coordinates.
     """
-    geo_coordinates = vevent.get("GEO")
+    geo_coordinates = _single_property(vevent, "GEO")
     if geo_coordinates is None:
         raise ValueError("VEVENT without GEO coordinates (needed for the map)")
+    if not isinstance(geo_coordinates, vGeo):
+        raise ValueError("VEVENT GEO is not a latitude;longitude pair")
     location = {
         "lat": str(geo_coordinates.latitude),
         "lng": str(geo_coordinates.longitude),
@@ -170,6 +209,27 @@ def _location_json(vevent: Event) -> dict[str, str]:
     if name:
         location["name"] = truncate_text(name, MAX_LOCATION_NAME_GRAPHEMES)
     return location
+
+
+def _created_at(vevent: Event, now: datetime) -> datetime:
+    """
+    When the entry was created, from its CREATED property.
+
+    :param vevent: one event (VEVENT) from the feed.
+    :param now: the current time, used when CREATED is absent.
+    :returns: the creation time, in UTC.
+    :raises ValueError: when CREATED is repeated, cannot be parsed, or is
+        not a date or a date and time (e.g. a time of day or a period).
+    """
+    created = _single_property(vevent, "CREATED")
+    if created is None:
+        return now
+    # A CREATED icalendar could not parse raises BrokenCalendarProperty (a
+    # ValueError) here; one of a type without a moment has no "dt" at all.
+    moment = getattr(created, "dt", None)
+    if not isinstance(moment, date):  # a datetime is also a date
+        raise ValueError("VEVENT CREATED is not a date or time")
+    return _to_utc(moment)
 
 
 def _tags(vevent: Event) -> list[str]:
@@ -213,7 +273,6 @@ def _event_record(vevent: Event, now: datetime) -> EventRecord:
         GEO, no SUMMARY, ...); InvalidEventRecord is a ValueError.
     """
     starts_at, ends_at = _start_and_end(vevent)
-    created = vevent.get("CREATED")
     summary = _text_property(vevent, "SUMMARY", MAX_PROPERTY_LENGTH) or ""
     record: dict[str, object] = {
         "$type": EVENT_NSID,
@@ -221,9 +280,7 @@ def _event_record(vevent: Event, now: datetime) -> EventRecord:
         "startsAt": _datetime_json(starts_at),
         "endsAt": _datetime_json(ends_at),
         "location": _location_json(vevent),
-        "createdAt": _datetime_json(
-            _to_utc(created.dt) if created is not None else now
-        ),
+        "createdAt": _datetime_json(_created_at(vevent, now)),
     }
     description = _text_property(vevent, "DESCRIPTION", MAX_PROPERTY_LENGTH)
     if description:

@@ -12,7 +12,11 @@ import pytest
 from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
 from ingest.diff import diff_events
 from ingest.hashtags import extract_hashtags
-from ingest.processor import CommitProcessor, propagation_milliseconds
+from ingest.processor import (
+    MAX_POST_TEXT_BYTES,
+    CommitProcessor,
+    propagation_milliseconds,
+)
 from models import EventRecord, StrongRef
 from tests.ingest_fakes import (
     FakeNotifier,
@@ -174,6 +178,34 @@ async def test_non_commit_messages_ignored(
     await processor.handle(
         {"did": AUTHOR_DID, "kind": "commit"}
     )  # malformed: no commit body
+    assert store.events == {}
+
+
+async def test_unknown_record_types_are_ignored(
+    processor: CommitProcessor, store: FakeStore, notifier: FakeNotifier
+) -> None:
+    await processor.handle(
+        commit("app.bsky.feed.like", "create", "like1", {"subject": "x"})
+    )
+    assert store.events == {} and store.listeners == {}
+    assert notifier.published == []
+
+
+def test_every_record_type_has_a_handler(processor: CommitProcessor) -> None:
+    assert set(processor.handlers) == {
+        EVENT_NSID,
+        LISTENER_NSID,
+        SUBSCRIPTION_NSID,
+        POST_NSID,
+    }
+
+
+async def test_unknown_operation_is_ignored(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await processor.handle(
+        commit(EVENT_NSID, "frobnicate", "ev1", event_record())
+    )
     assert store.events == {}
 
 
@@ -381,28 +413,6 @@ async def test_listener_delete_and_change_callback(
     assert seen == [[AUTHOR_DID], []]  # only fired when the DID set changed
 
 
-async def test_async_listener_callback_awaited(
-    store: FakeStore, notifier: FakeNotifier
-) -> None:
-    seen: list[list[str]] = []
-
-    async def record_changed_dids(dids: list[str]) -> None:
-        """
-        Record each new list of listener DIDs.
-
-        :param dids: the account ids of every host with a listener.
-        """
-        seen.append(dids)
-
-    processor = CommitProcessor(
-        store, notifier, on_listeners_changed=record_changed_dids
-    )
-    await processor.handle(
-        commit(LISTENER_NSID, "create", "l1", listener_record())
-    )
-    assert seen == [[AUTHOR_DID]]
-
-
 # ---- posts ----------------------------------------------------------------
 
 
@@ -486,6 +496,87 @@ async def test_post_partial_or_missing_tag_ignored(
         for published in notifier.published
         if published[1] == "announcement"
     ] == []
+
+
+TAG_FACET_FOR_TACO_NIGHT = {
+    "features": [{"$type": "app.bsky.richtext.facet#tag", "tag": "TacoNight"}]
+}
+
+
+def tagged_post_with_any_text(text: Any) -> dict[str, Any]:
+    """
+    Build a post tagged #TacoNight by a facet, whatever its text is.
+
+    :param text: the post's "text" value (any JSON value, even a bad one).
+    :returns: the record.
+    """
+    return {
+        "$type": POST_NSID,
+        "text": text,
+        "facets": [TAG_FACET_FOR_TACO_NIGHT],
+        "createdAt": "2026-11-11T12:00:00Z",
+    }
+
+
+@pytest.mark.parametrize(
+    "unusable_text",
+    [
+        42,
+        None,
+        ["#TacoNight"],
+        {"text": "#TacoNight"},
+        "x" * (MAX_POST_TEXT_BYTES + 1),
+        "é" * (MAX_POST_TEXT_BYTES // 2 + 1),  # few characters, many bytes
+    ],
+)
+async def test_post_with_unusable_text_is_ignored_not_raised(
+    processor: CommitProcessor,
+    store: FakeStore,
+    notifier: FakeNotifier,
+    unusable_text: Any,
+) -> None:
+    # Regression: {"text": 42} with a matching tag facet used to reach
+    # EventUpdate(text=42) and raise, making Jetstream reconnect.
+    await _with_listener(processor)
+    record = tagged_post_with_any_text(unusable_text)
+    await processor.handle(commit(POST_NSID, "create", "p1", record))
+    assert store.updates == []
+    assert [
+        published
+        for published in notifier.published
+        if published[1] == "announcement"
+    ] == []
+
+
+async def test_post_without_text_field_is_ignored(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await _with_listener(processor)
+    record = tagged_post_with_any_text("unused")
+    del record["text"]
+    await processor.handle(commit(POST_NSID, "create", "p1", record))
+    assert store.updates == []
+
+
+@pytest.mark.parametrize("usable_text", ["", "é" * (MAX_POST_TEXT_BYTES // 2)])
+async def test_post_text_up_to_the_byte_limit_is_announced(
+    processor: CommitProcessor, store: FakeStore, usable_text: str
+) -> None:
+    await _with_listener(processor)
+    record = tagged_post_with_any_text(usable_text)
+    await processor.handle(commit(POST_NSID, "create", "p1", record))
+    (update,) = store.list_updates(EVENT_URI)
+    assert update.text == usable_text
+
+
+async def test_post_edits_are_not_announced(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await _with_listener(processor)
+    await processor.handle(
+        commit(POST_NSID, "update", "p1", post("Now #TacoNight"))
+    )
+    assert store.updates == []
 
 
 def test_extract_hashtags() -> None:

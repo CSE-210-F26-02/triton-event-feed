@@ -19,11 +19,25 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Protocol
 
 from atproto_ids import build_at_uri
 
 COMMIT_MESSAGE_KIND = "commit"
+
+
+class CommitOperation(StrEnum):
+    """
+    What a commit did to its record, as Jetstream names it.
+
+    A StrEnum member equals its plain string ("create"), so it can be
+    compared with, logged and serialised like the raw JSON value.
+    """
+
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
 
 
 class MessageHandler(Protocol):
@@ -48,7 +62,8 @@ class Commit:
 
     :ivar did: the permanent id of the account that made the change (the
         record's author), e.g. "did:plc:ab12cd".
-    :ivar operation: "create", "update" or "delete".
+    :ivar operation: what happened to the record: created, updated or
+        deleted.
     :ivar collection: the record type (its NSID), e.g.
         "app.communitymap.event" for an event.
     :ivar rkey: the record key: the record's name within its collection,
@@ -59,7 +74,7 @@ class Commit:
     """
 
     did: str
-    operation: str
+    operation: CommitOperation
     collection: str
     rkey: str
     cid: str | None
@@ -84,7 +99,7 @@ def parse_commit(message: dict[str, Any]) -> Commit | None:
 
     Jetstream also sends messages that are not record changes (for example
     "an account changed its handle"); those have a "kind" other than "commit"
-    and are ignored here.
+    and are ignored here, as are commits with an operation we do not know.
 
     :param message: one decoded Jetstream message (untrusted JSON).
     :returns: The commit, or None if message is not a usable commit.
@@ -95,7 +110,7 @@ def parse_commit(message: dict[str, Any]) -> Commit | None:
     ):
         return None
     did = _non_empty_text(message.get("did"))
-    operation = _non_empty_text(body.get("operation"))
+    operation = _commit_operation(body.get("operation"))
     collection = _non_empty_text(body.get("collection"))
     rkey = _non_empty_text(body.get("rkey"))
     if did is None or operation is None or collection is None or rkey is None:
@@ -119,3 +134,19 @@ def _non_empty_text(value: object) -> str | None:
     :returns: the string, or None for anything else (missing, "", 42, ...).
     """
     return value if isinstance(value, str) and value else None
+
+
+def _commit_operation(value: object) -> CommitOperation | None:
+    """
+    Read a commit's operation, accepting only the ones we know.
+
+    :param value: the "operation" field of an untrusted Jetstream message.
+    :returns: the operation, or None for anything else (missing, "", 42,
+        an operation Jetstream may add in the future, ...).
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        return CommitOperation(value)
+    except ValueError:
+        return None

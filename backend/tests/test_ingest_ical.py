@@ -10,6 +10,7 @@ from datetime import timedelta
 import httpx
 import pytest
 
+import ingest.ical
 from ingest.ical import event_uri, import_feed, parse_ics
 from jobs.ical_poll import run_ical_loop
 from tests.ingest_fakes import FakeNotifier, FakeStore, utc_datetime
@@ -147,6 +148,97 @@ def test_skips_ended_and_malformed() -> None:
     assert [
         event.record.name for event in parse_ics(text, FEED_URL, FIXED_NOW)
     ] == ["Taco Night"]
+
+
+# The properties every VEVENT below shares, so each breaks only one thing.
+VALID_PROPERTY_LINES = (
+    "UID:broken",
+    "SUMMARY:Broken",
+    "DTSTART:20261112T180000Z",
+)
+
+
+@pytest.mark.parametrize(
+    "malformed_lines",
+    [
+        (GEO_LINE, "GEO:1;2"),  # GEO repeated
+        (GEO_LINE, "CREATED:20261101T000000Z", "CREATED:20261102T000000Z"),
+        (GEO_LINE, "CREATED;VALUE=TIME:180000"),  # a time of day
+        (GEO_LINE, "CREATED;VALUE=PERIOD:20261101T000000Z/PT1H"),
+        (GEO_LINE, "CREATED:garbage"),
+        ("GEO;VALUE=TEXT:somewhere",),  # not a latitude;longitude pair
+        ("GEO:garbage",),
+        (GEO_LINE, "DURATION;VALUE=DATE-TIME:20261112T190000Z"),
+        (GEO_LINE, "DTSTART:20261113T180000Z"),  # DTSTART repeated
+    ],
+)
+def test_vevents_with_malformed_properties_are_skipped(
+    malformed_lines: tuple[str, ...],
+) -> None:
+    text = calendar(
+        vevent(*VALID_PROPERTY_LINES, *malformed_lines), TACO_NIGHT_VEVENT
+    )
+    assert [
+        event.record.name for event in parse_ics(text, FEED_URL, FIXED_NOW)
+    ] == ["Taco Night"]
+
+
+@pytest.mark.parametrize(
+    ("created_line", "expected_created_at"),
+    [
+        ("CREATED:20261101T080000Z", utc_datetime(2026, 11, 1, 8)),
+        ("CREATED:20261101T080000", utc_datetime(2026, 11, 1, 8)),  # naive
+        ("CREATED;VALUE=DATE:20261101", utc_datetime(2026, 11, 1)),
+        (None, FIXED_NOW),  # absent: the import time
+    ],
+)
+def test_created_becomes_created_at(
+    created_line: str | None, expected_created_at: object
+) -> None:
+    lines = ["UID:c", "SUMMARY:Made", "DTSTART:20261112T180000Z", GEO_LINE]
+    if created_line is not None:
+        lines.append(created_line)
+    (event,) = parse_ics(calendar(vevent(*lines)), FEED_URL, FIXED_NOW)
+    assert event.record.created_at == expected_created_at
+
+
+def test_event_that_has_ended_is_dropped() -> None:
+    ended = vevent(
+        "UID:ended",
+        "SUMMARY:Over",
+        "DTSTART:20261101T180000Z",
+        "DTEND:20261101T190000Z",
+        GEO_LINE,
+    )
+    assert parse_ics(calendar(ended), FEED_URL, FIXED_NOW) == []
+
+
+def test_vevent_whose_end_overflows_the_calendar_is_skipped() -> None:
+    text = calendar(
+        vevent(
+            "UID:last", "SUMMARY:Last", "DTSTART:99991231T235959Z", GEO_LINE
+        ),
+        TACO_NIGHT_VEVENT,
+    )
+    assert [
+        event.record.name for event in parse_ics(text, FEED_URL, FIXED_NOW)
+    ] == ["Taco Night"]
+
+
+def test_programming_errors_are_not_hidden_as_malformed_vevents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_event_record(*arguments: object) -> None:
+        """
+        Stand in for _event_record with a bug in it.
+
+        :param arguments: whatever parse_ics passes on (ignored).
+        """
+        raise AttributeError("a bug, not a bad feed")
+
+    monkeypatch.setattr(ingest.ical, "_event_record", broken_event_record)
+    with pytest.raises(AttributeError):
+        parse_ics(calendar(TACO_NIGHT_VEVENT), FEED_URL, FIXED_NOW)
 
 
 def test_long_text_and_tags_are_shortened_to_fit_the_lexicon() -> None:
