@@ -59,7 +59,7 @@ const ACCESS_TOKEN_LIFETIME_SECONDS = 3600;
 /** What the PDS answers when a request carries an expired access token. */
 const INVALID_TOKEN_CHALLENGE = 'DPoP error="invalid_token", error_description="Token expired"';
 
-/** Lets the app (on 127.0.0.1:8100) call the fake servers from the browser. */
+/** Lets the app (on APP_ORIGIN, see ../appOrigin.js) call the fake servers from the browser. */
 const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',

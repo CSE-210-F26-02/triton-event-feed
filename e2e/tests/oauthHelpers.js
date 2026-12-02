@@ -6,10 +6,11 @@
  * pages must be opened at OAUTH_BASE_URL.
  */
 import { expect } from '@playwright/test';
+import { APP_ORIGIN } from '../appOrigin.js';
 import { OAUTH_ACCOUNT } from './mockOAuthServer.js';
 
 /** Where the app must be opened for the OAuth redirect to come back to it. */
-export const OAUTH_BASE_URL = 'http://127.0.0.1:8100';
+export const OAUTH_BASE_URL = APP_ORIGIN;
 
 /**
  * Open the header's login dialog.
