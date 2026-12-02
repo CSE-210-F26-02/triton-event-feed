@@ -30,9 +30,9 @@ import { buildListenerRecord } from "./listenerRecord.js";
 import { buildAtUri, generateTimestampRecordKey } from "./recordIdentifiers.js";
 
 /** Where the made-up demo account id is kept, so it survives page reloads. */
-const DEMO_DID_STORAGE_KEY = "cm:demo-did";
+export const DEMO_DID_STORAGE_KEY = "cm:demo-did";
 /** Start of every made-up demo account id. */
-const DEMO_DID_PREFIX = "did:plc:demo-";
+export const DEMO_DID_PREFIX = "did:plc:demo-";
 /** Random characters after DEMO_DID_PREFIX. */
 const DEMO_DID_RANDOM_LENGTH = 12;
 /** The handle the demo writer reports. */

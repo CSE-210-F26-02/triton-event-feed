@@ -2,8 +2,26 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
 import { validateSubscription } from "../src/lexicon/validateSubscription.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
-import { createMockFetch, eventMatchesQuery } from "../src/stubs/mockApi.js";
+import { DEMO_DID_STORAGE_KEY } from "../src/records/devWriter.js";
+import {
+  buildMockEvent,
+  createMockFetch,
+  demoAccountDid,
+  eventMatchesQuery,
+  groupFacets,
+  hoursFrom,
+  mockEvents,
+} from "../src/stubs/mockApi.js";
+import { MOCK_EVENT_DEFINITIONS } from "../src/stubs/mockEventDefinitions.js";
+import { MOCK_RECORD_CID } from "../src/stubs/stubConstants.js";
 import { memoryStorage } from "./helpers.js";
+
+/** A fixed clock for the tests that check times. */
+const FIXED_NOW_MILLISECONDS = Date.parse("2026-06-01T12:00:00.000Z");
+
+/** The AT URI of a mock group, as /api/groups lists it and ?group= takes it. */
+const REC_CLUB_GROUP_URI =
+  "at://did:plc:mockclub0000000/app.communitymap.group/rec-club";
 
 /** Mock event that intentionally breaks the lexicon (no lat/lng). */
 const BROKEN_MOCK_URI_SUFFIX = "/mock-sunset";
@@ -66,9 +84,22 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
       });
     }
     const groups = await getJson(mockFetch, "/api/groups");
-    const labels = groups.body.map((facet) => facet.value);
+    const labels = groups.body.map((facet) => facet.label);
     expect(labels).toContain("triton-eats");
     expect(labels.every((label) => typeof label === "string")).toBe(true);
+  });
+
+  it("lists groups like the backend: the group record's AT URI, a count and a label", async () => {
+    const groups = await getJson(createMockFetch(), "/api/groups");
+    expect(groups.body).toContainEqual({
+      value: REC_CLUB_GROUP_URI,
+      count: 1,
+      label: "rec-club",
+    });
+    for (const facet of groups.body)
+      expect(facet.value).toMatch(
+        /^at:\/\/did:[^/]+\/app\.communitymap\.group\//,
+      );
   });
 
   it("gives every event a well-formed CID, so each one can be subscribed to", async () => {
@@ -89,14 +120,21 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
   it("filters /api/events by group, like the real backend", async () => {
     const mockFetch = createMockFetch();
     const all = (await getJson(mockFetch, "/api/events")).body.events;
-    const recClub = (await getJson(mockFetch, "/api/events?group=rec-club"))
-      .body.events;
+    const recClub = (
+      await getJson(
+        mockFetch,
+        `/api/events?group=${encodeURIComponent(REC_CLUB_GROUP_URI)}`,
+      )
+    ).body.events;
     expect(recClub.map((event) => event.name)).toEqual([
       "Morning Yoga (already ended)",
     ]);
     expect(recClub.length).toBeLessThan(all.length);
     const unknown = await getJson(mockFetch, "/api/events?group=no-such-club");
     expect(unknown.body.events).toEqual([]);
+    // Like the backend, ?group= takes the group record's AT URI, not its label.
+    const byLabel = await getJson(mockFetch, "/api/events?group=rec-club");
+    expect(byLabel.body.events).toEqual([]);
   });
 
   it("filters /api/events by any of the tags, and by search text", async () => {
@@ -134,8 +172,187 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
     );
   });
 
+  it("keeps listing the ended event when ?after= is absent (the demo previews it)", async () => {
+    const { body } = await getJson(createMockFetch(), "/api/events");
+    expect(body.events.map((event) => event.name)).toContain(
+      "Morning Yoga (already ended)",
+    );
+    expect(body.cursor).toBeNull();
+  });
+
+  it("honours ?after= and ?before= like the backend", async () => {
+    const mockFetch = createMockFetch({
+      storage: memoryStorage(),
+      now: () => FIXED_NOW_MILLISECONDS,
+    });
+    const names = async (query) =>
+      (await getJson(mockFetch, `/api/events?${query}`)).body.events.map(
+        (event) => event.name,
+      );
+    // Hack Night ends 32 hours from now, the Sunset Walk 52 hours from now.
+    expect(
+      await names(`after=${hoursFrom(FIXED_NOW_MILLISECONDS, 32)}`),
+    ).toEqual(["ACM Fall Hack Night", "Sunset Walk (meet-up spot TBD)"]);
+    expect(
+      await names(`after=${hoursFrom(FIXED_NOW_MILLISECONDS, 0)}`),
+    ).toEqual([
+      "Taco Tuesday at Price Center",
+      "ACM Fall Hack Night",
+      "Sunset Walk (meet-up spot TBD)",
+    ]);
+    // Taco Tuesday starts 2 hours from now: a `before` of exactly then leaves it out.
+    expect(
+      await names(`before=${hoursFrom(FIXED_NOW_MILLISECONDS, 2)}`),
+    ).toEqual(["Morning Yoga (already ended)"]);
+    expect(
+      await names(
+        `after=${hoursFrom(FIXED_NOW_MILLISECONDS, 0)}&before=${hoursFrom(FIXED_NOW_MILLISECONDS, 30)}`,
+      ),
+    ).toEqual(["Taco Tuesday at Price Center", "ACM Fall Hack Night"]);
+  });
+
+  it("honours ?tags= and ?bbox= like the backend", async () => {
+    const mockFetch = createMockFetch();
+    const names = async (query) =>
+      (await getJson(mockFetch, `/api/events?${query}`)).body.events.map(
+        (event) => event.name,
+      );
+    expect(await names("tags=fitness,%23TECH")).toEqual([
+      "ACM Fall Hack Night",
+      "Morning Yoga (already ended)",
+    ]);
+    // Around the CSE Building only; the Sunset Walk has no coordinates at all.
+    expect(await names("bbox=-117.234,32.881,-117.233,32.882")).toEqual([
+      "ACM Fall Hack Night",
+    ]);
+  });
+
+  it("refuses a malformed query with a 422, like the backend", async () => {
+    const mockFetch = createMockFetch();
+    for (const query of ["after=soon", "before=", "bbox=1,2,3"]) {
+      const { status, body } = await getJson(mockFetch, `/api/events?${query}`);
+      expect(status, query).toBe(422);
+      expect(body.detail, query).toEqual(expect.any(String));
+    }
+  });
+
+  it("eventMatchesQuery matches nothing for a query the backend would refuse", () => {
+    const [event] = mockEvents({
+      demoDid: "did:plc:demo-test",
+      nowMilliseconds: FIXED_NOW_MILLISECONDS,
+    });
+    expect(eventMatchesQuery(event, new URLSearchParams())).toBe(true);
+    expect(eventMatchesQuery(event, new URLSearchParams("after=soon"))).toBe(
+      false,
+    );
+    // With the backend's default cutoff, an event that has ended is hidden.
+    const ended = mockEvents({
+      demoDid: "did:plc:demo-test",
+      nowMilliseconds: FIXED_NOW_MILLISECONDS,
+    }).find((candidate) => candidate.name.includes("already ended"));
+    expect(
+      eventMatchesQuery(ended, new URLSearchParams(), FIXED_NOW_MILLISECONDS),
+    ).toBe(false);
+  });
+
+  it("serves the demo account's event as the DID records/devWriter.js keeps", async () => {
+    const storage = memoryStorage();
+    storage.setItem(DEMO_DID_STORAGE_KEY, "did:plc:demo-saved");
+    const { body } = await getJson(
+      createMockFetch({ storage }),
+      "/api/events?tag=food",
+    );
+    expect(body.events[0].authorDid).toBe("did:plc:demo-saved");
+  });
+
   it("returns 404 for endpoints it does not know", async () => {
     const { status } = await getJson(createMockFetch(), "/api/unknown");
     expect(status).toBe(404);
+  });
+});
+
+describe("stubs/mockApi builders", () => {
+  it("hoursFrom places a time hours before or after a moment", () => {
+    expect(hoursFrom(FIXED_NOW_MILLISECONDS, 2)).toBe(
+      "2026-06-01T14:00:00.000Z",
+    );
+    expect(hoursFrom(FIXED_NOW_MILLISECONDS, -48)).toBe(
+      "2026-05-30T12:00:00.000Z",
+    );
+  });
+
+  it("demoAccountDid creates the demo DID once, then reuses the saved one", () => {
+    const storage = memoryStorage();
+    const createdDid = demoAccountDid(storage);
+    expect(createdDid).toMatch(/^did:plc:demo-/);
+    expect(storage.getItem(DEMO_DID_STORAGE_KEY)).toBe(createdDid);
+    storage.setItem(DEMO_DID_STORAGE_KEY, "did:plc:demo-other");
+    expect(demoAccountDid(storage)).toBe("did:plc:demo-other");
+  });
+
+  it("demoAccountDid still answers when there is no storage", () => {
+    expect(demoAccountDid(null)).toMatch(/^did:plc:demo-/);
+  });
+
+  it("buildMockEvent turns a definition into a full EventView", () => {
+    const [tacoTuesday] = MOCK_EVENT_DEFINITIONS;
+    const event = buildMockEvent(tacoTuesday, {
+      demoDid: "did:plc:demo-test",
+      nowMilliseconds: FIXED_NOW_MILLISECONDS,
+    });
+    expect(event).toEqual({
+      uri: "at://did:plc:demo-test/app.communitymap.event/mock-tacos",
+      cid: MOCK_RECORD_CID,
+      authorDid: "did:plc:demo-test",
+      source: "atproto",
+      sourceUrl: "https://example.com/taco-tuesday",
+      createdAt: "2026-05-30T12:00:00.000Z",
+      indexedAt: "2026-05-30T12:00:00.000Z",
+      updatedAt: "2026-06-01T11:00:00.000Z",
+      status: "upcoming",
+      authorHandle: "you.demo.test",
+      name: "Taco Tuesday at Price Center",
+      description: tacoTuesday.recordFields.description,
+      startsAt: "2026-06-01T14:00:00.000Z",
+      endsAt: "2026-06-01T16:00:00.000Z",
+      location: tacoTuesday.recordFields.location,
+      tags: ["food", "free", "social"],
+      group: {
+        uri: "at://did:plc:mockeats0000000/app.communitymap.group/triton-eats",
+        cid: MOCK_RECORD_CID,
+      },
+      updates: [
+        {
+          text: "We're moving to the east side of the plaza.",
+          createdAt: "2026-06-01T11:00:00.000Z",
+        },
+        { text: "See you there!", createdAt: "2026-05-31T16:00:00.000Z" },
+      ],
+    });
+  });
+
+  it("buildMockEvent leaves out a group the definition does not have", () => {
+    const sunsetWalk = MOCK_EVENT_DEFINITIONS.find(
+      (definition) => definition.recordKey === "mock-sunset",
+    );
+    const event = buildMockEvent(sunsetWalk, {
+      demoDid: "did:plc:demo-test",
+      nowMilliseconds: FIXED_NOW_MILLISECONDS,
+    });
+    expect(event).not.toHaveProperty("group");
+    expect(event.authorDid).toBe("did:plc:mockclub0000000");
+    expect(event.updatedAt).toBe(event.createdAt);
+    expect(event.updates).toEqual([]);
+  });
+
+  it("groupFacets counts each group once per event, skipping events without one", () => {
+    const group = {
+      uri: "at://did:plc:x/app.communitymap.group/chess",
+      cid: MOCK_RECORD_CID,
+    };
+    expect(groupFacets([{ group }, { group }, {}, { group: "bad" }])).toEqual([
+      { value: group.uri, count: 2, label: "chess" },
+    ]);
+    expect(groupFacets([])).toEqual([]);
   });
 });

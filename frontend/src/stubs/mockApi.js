@@ -3,222 +3,229 @@
  * /api/*, which serves the index of events collected from the network), for the offline
  * demo and the `?mock` e2e stories. Enabled only by adding `?mock` to the page URL
  * (e.g. http://localhost:5173/?mock); never loaded otherwise. It must answer like the
- * real backend (backend/api/), e.g. its ?q= search covers the same fields.
+ * real backend (backend/api/): GET /api/events filters with stubs/eventQueryMatcher.js,
+ * which fixtures/event-query/contract.json pins to the backend's rules.
+ *
+ * One deliberate difference: with no ?after=, the backend hides events that have
+ * ended, but the demo keeps listing its ended event (and counting it in /api/tags and
+ * /api/groups) so the "This event has ended" state can be previewed from the list.
  * @module stubs/mockApi
  */
 import { describeGroup } from "../lexicon/eventView.js";
-import { buildAtUri } from "../records/recordIdentifiers.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
-import { storageGet, storageSet, getStorage } from "../util.js";
-
-/** Collection the mock groups live in (the group lexicon itself is still #17). */
-const GROUP_NSID = "app.communitymap.group";
-/**
- * A well-formed CID for every mock event and group strongRef (the lexicon validates the
- * format, and subscriptions copy the event's CID); the same value as
- * fixtures/event/valid/full.json. The mock never resolves it.
- */
-const MOCK_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy";
-const DEMO_DID_STORAGE_KEY = "cm:demo-did"; // same key records/devWriter.js uses, so you "own" one event
-
-/**
- * ISO timestamp `hours` from now (negative = in the past).
- * @param {number} hours - how far from now (negative: ago)
- * @returns {string} - the ISO timestamp
- */
-const hoursFromNow = (hours) =>
-  new Date(Date.now() + hours * 3600e3).toISOString();
+import { GROUP_NSID } from "../lexicon/groupSchema.js";
+import { buildAtUri } from "../records/recordIdentifiers.js";
+import { DEMO_DID_PREFIX, DEMO_DID_STORAGE_KEY } from "../records/devWriter.js";
+import { getStorage, storageGet, storageSet } from "../util.js";
+import {
+  eventMatchesEventListQuery,
+  parseEventListQuery,
+} from "./eventQueryMatcher.js";
+import { MOCK_EVENT_DEFINITIONS } from "./mockEventDefinitions.js";
+import {
+  HTTP_STATUS,
+  MILLISECONDS_PER_HOUR,
+  MOCK_RECORD_CID,
+} from "./stubConstants.js";
 
 /**
- * Get (or create) the demo DID so one mock event is editable by you in Demo mode.
- * @returns {string} - the demo account's DID
+ * The demo account's DID when none is saved yet: shaped like the ones
+ * records/devWriter.js makes, so the demo writer and the mock agree on who "you" are.
  */
-function demoDid() {
-  const storage = getStorage("localStorage");
-  let storedDid = storageGet(storage, DEMO_DID_STORAGE_KEY);
-  if (!storedDid) {
-    storedDid = "did:plc:demo-mockhost0000";
-    storageSet(storage, DEMO_DID_STORAGE_KEY, storedDid);
-  }
-  return storedDid;
-}
+const MOCK_DEMO_DID = `${DEMO_DID_PREFIX}mockhost0000`;
 
 /**
- * Build a com.atproto.repo.strongRef to a mock group record, matching the lexicon's
- * `group` field.
- * @param {string} ownerDid DID of the group's owner
- * @param {string} groupRecordKey record key of the group (shown as the placeholder label, see #17)
- * @returns {{uri: string, cid: string}} - the link to the group record
+ * The ?after= cutoff the mock applies when a request sends none. The backend uses "now"
+ * (hiding ended events); the demo applies none, see the module comment.
  */
-const mockGroupRef = (ownerDid, groupRecordKey) => ({
-  uri: buildAtUri(ownerDid, GROUP_NSID, groupRecordKey),
-  cid: MOCK_CID,
+const MOCK_DEFAULT_ENDS_AFTER_MILLISECONDS = null;
+
+/** How long before now every mock event was created and indexed. */
+const MOCK_EVENT_AGE_HOURS = 48;
+
+/** Where every mock event says it came from (an AT Protocol record). */
+const MOCK_EVENT_SOURCE = "atproto";
+
+/** The status the AppView would compute; the app re-checks "ended" itself. */
+const MOCK_EVENT_STATUS = "upcoming";
+
+/** The error name the mock answers unknown paths and records with. */
+const NOT_FOUND_ERROR = "NotFound";
+
+/** GET /api/config, shaped like the real backend's (backend/api/meta.py). */
+const MOCK_APP_CONFIG = Object.freeze({
+  devMode: true,
+  jetstreamEnabled: false,
+  eventNsid: EVENT_NSID,
+  notificationsAudience: "did:web:localhost#triton_notifications",
+  notificationsMethod: "app.communitymap.getNotifications",
+});
+
+/** The mock backend never streams, so any notification stream ticket will do. */
+const MOCK_STREAM_TICKET = Object.freeze({
+  ticket: "mock-stream-ticket",
+  expiresInSeconds: 30,
 });
 
 /**
- * Build one mock EventView (lexicon record fields + AppView metadata).
- * @param {object} fields - overrides; must include `authorDid` and `recordKey`
- * @param {string} fields.authorDid - the host's DID
- * @param {string} fields.recordKey - the event record's key
- * @returns {object} - the EventView
+ * ISO timestamp a number of hours away from a moment.
+ * @param {number} nowMilliseconds - the moment, in milliseconds since 1970
+ * @param {number} hours - how far from it (negative: before it)
+ * @returns {string} - the ISO timestamp
  */
-function mockEvent({ authorDid, recordKey, ...fields }) {
+export const hoursFrom = (nowMilliseconds, hours) =>
+  new Date(nowMilliseconds + hours * MILLISECONDS_PER_HOUR).toISOString();
+
+/**
+ * Get (or create) the demo DID, so one mock event is editable by you in Demo mode.
+ * @param {Storage|null} storage - where records/devWriter.js keeps the demo DID
+ * @returns {string} - the demo account's DID
+ */
+export function demoAccountDid(storage) {
+  const savedDid = storageGet(storage, DEMO_DID_STORAGE_KEY);
+  if (savedDid) return savedDid;
+  storageSet(storage, DEMO_DID_STORAGE_KEY, MOCK_DEMO_DID);
+  return MOCK_DEMO_DID;
+}
+
+/**
+ * Build a com.atproto.repo.strongRef to a mock group record (the lexicon's `group`).
+ * @param {{ownerDid: string, recordKey: string}} groupDefinition - the group's owner
+ *   and record key (the key is the group's label until group records exist, #17)
+ * @returns {{uri: string, cid: string}} - the link to the group record
+ */
+export const mockGroupReference = ({ ownerDid, recordKey }) => ({
+  uri: buildAtUri(ownerDid, GROUP_NSID, recordKey),
+  cid: MOCK_RECORD_CID,
+});
+
+/**
+ * The fields every mock EventView shares (AppView metadata and defaults).
+ * @param {string} authorDid - the host's DID
+ * @param {string} recordKey - the event record's key
+ * @param {number} nowMilliseconds - the moment mock times are relative to
+ * @returns {object} - the shared fields
+ */
+function baseEventView(authorDid, recordKey, nowMilliseconds) {
+  const createdAt = hoursFrom(nowMilliseconds, -MOCK_EVENT_AGE_HOURS);
   return {
     uri: buildAtUri(authorDid, EVENT_NSID, recordKey),
-    cid: MOCK_CID,
+    cid: MOCK_RECORD_CID,
     authorDid,
-    source: "atproto",
+    source: MOCK_EVENT_SOURCE,
     sourceUrl: null,
-    createdAt: hoursFromNow(-48),
-    indexedAt: hoursFromNow(-48),
-    updatedAt: hoursFromNow(-48),
-    status: "upcoming",
+    createdAt,
+    indexedAt: createdAt,
+    updatedAt: createdAt,
+    status: MOCK_EVENT_STATUS,
     tags: [],
     updates: [],
-    ...fields,
   };
 }
 
 /**
- * The mock event set: one you host (edited, with announcements), one by someone else,
- * one whose record breaks the lexicon (no lat/lng, to preview the best-effort warning),
- * and one that has already ended.
- * @returns {object[]} - the mock EventViews
+ * The fields of a mock event that are timed relative to now.
+ * @param {import('./mockEventDefinitions.js').MockEventTiming} timing - when the event
+ *   starts and ends, and when it was edited and announced, in hours from now
+ * @param {number} nowMilliseconds - the moment mock times are relative to
+ * @returns {object} - startsAt and endsAt, plus updatedAt and updates when defined
  */
-function mockEvents() {
-  return [
-    mockEvent({
-      authorDid: demoDid(),
-      recordKey: "mock-tacos",
-      authorHandle: "you.demo.test",
-      name: "Taco Tuesday at Price Center",
-      description:
-        "Free tacos for the first 200 students!\nBring your student ID.\n\nVegetarian and vegan options available.",
-      startsAt: hoursFromNow(2),
-      endsAt: hoursFromNow(4),
-      location: {
-        name: "Price Center Plaza",
-        address: "9500 Gilman Dr, La Jolla, CA 92093",
-        lat: "32.8797",
-        lng: "-117.2362",
-      },
-      tags: ["food", "free", "social"],
-      group: mockGroupRef("did:plc:mockeats0000000", "triton-eats"),
-      sourceUrl: "https://example.com/taco-tuesday",
-      updatedAt: hoursFromNow(-1), // edited → shows "Updated <time>"
-      updates: [
-        {
-          text: "We're moving to the east side of the plaza.",
-          createdAt: hoursFromNow(-1),
-        },
-        { text: "See you there!", createdAt: hoursFromNow(-20) },
-      ],
-    }),
-    mockEvent({
-      authorDid: "did:plc:mockacm0000000",
-      recordKey: "mock-hackathon",
-      authorHandle: "acm.ucsd.edu",
-      name: "ACM Fall Hack Night",
-      description: "Build something cool in 6 hours. Pizza provided.",
-      startsAt: hoursFromNow(26),
-      endsAt: hoursFromNow(32),
-      location: {
-        name: "CSE Building, Room 1202",
-        address: "3235 Voigt Dr, La Jolla, CA 92093",
-        lat: "32.8818",
-        lng: "-117.2335",
-      },
-      tags: ["tech", "hackathon"],
-      group: mockGroupRef("did:plc:mockacm0000000", "acm-at-ucsd"),
-    }),
-    mockEvent({
-      authorDid: "did:plc:mockclub0000000",
-      recordKey: "mock-sunset",
-      authorHandle: "sunsetclub.bsky.social",
-      name: "Sunset Walk (meet-up spot TBD)",
-      description:
-        "Its record has no lat/lng, which the lexicon requires, to preview the " +
-        "best-effort “some details may be missing” warning and the no-pin map state.",
-      startsAt: hoursFromNow(50),
-      endsAt: hoursFromNow(52),
-      location: { name: "Somewhere near Scripps Pier" },
-      tags: ["outdoors"],
-    }),
-    mockEvent({
-      authorDid: "did:plc:mockclub0000000",
-      recordKey: "mock-ended",
-      authorHandle: "sunsetclub.bsky.social",
-      name: "Morning Yoga (already ended)",
-      description: "Previews the “This event has ended” state.",
-      startsAt: hoursFromNow(-5),
-      endsAt: hoursFromNow(-4),
-      location: {
-        name: "RIMAC Field",
-        address: "9730 Hopkins Dr, La Jolla, CA 92093",
-        lat: "32.8854",
-        lng: "-117.2400",
-      },
-      tags: ["fitness"],
-      group: mockGroupRef("did:plc:mockclub0000000", "rec-club"),
-    }),
-  ];
+function timedEventFields(timing, nowMilliseconds) {
+  const { startsInHours, endsInHours, updatedInHours, updates } = timing;
+  const timedFields = {
+    startsAt: hoursFrom(nowMilliseconds, startsInHours),
+    endsAt: hoursFrom(nowMilliseconds, endsInHours),
+  };
+  if (updatedInHours !== undefined)
+    timedFields.updatedAt = hoursFrom(nowMilliseconds, updatedInHours);
+  if (updates)
+    timedFields.updates = updates.map(({ text, postedInHours }) => ({
+      text,
+      createdAt: hoursFrom(nowMilliseconds, postedInHours),
+    }));
+  return timedFields;
 }
 
 /**
- * Count values for /api/tags and /api/groups.
- * @param {string[]} values - every tag (or group) of every event, repeats included
+ * Build one mock EventView (lexicon record fields + AppView metadata).
+ * @param {import('./mockEventDefinitions.js').MockEventDefinition} definition - one
+ *   MOCK_EVENT_DEFINITIONS entry
+ * @param {{demoDid: string, nowMilliseconds: number}} context - the demo account's
+ *   DID (the host of events marked hostedByDemoAccount) and the current time
+ * @returns {object} - the EventView
+ */
+export function buildMockEvent(definition, { demoDid, nowMilliseconds }) {
+  const hostDid = definition.hostedByDemoAccount
+    ? demoDid
+    : definition.authorDid;
+  return {
+    ...baseEventView(hostDid, definition.recordKey, nowMilliseconds),
+    ...definition.recordFields,
+    ...(definition.group
+      ? { group: mockGroupReference(definition.group) }
+      : {}),
+    ...timedEventFields(definition.timing, nowMilliseconds),
+  };
+}
+
+/**
+ * The mock event set (see stubs/mockEventDefinitions.js for what each one previews).
+ * @param {{demoDid: string, nowMilliseconds: number}} context - the demo account's
+ *   DID and the current time
+ * @returns {object[]} - the mock EventViews
+ */
+export const mockEvents = (context) =>
+  MOCK_EVENT_DEFINITIONS.map((definition) =>
+    buildMockEvent(definition, context),
+  );
+
+/**
+ * Count values for /api/tags, in first-seen order.
+ * @param {string[]} values - every tag of every event, repeats included
  * @returns {{value: string, count: number}[]} - each value with how often it occurs
  */
-function facetCounts(values) {
+export function facetCounts(values) {
   const counts = new Map();
   values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
   return [...counts].map(([value, count]) => ({ value, count }));
 }
 
-/** Leading "#"s a user may type on a tag; stored tags have none (like the backend). */
-const LEADING_HASHTAGS = /^#+/;
-
 /**
- * A tag as the backend stores and compares it: trimmed, no leading "#", lower case
- * (`_normalize_tag` in backend/store/sqlite.py).
- * @param {unknown} tag - the tag as typed
- * @returns {string} - the normalized tag ("" for anything that is not text)
+ * Count the events per group for /api/groups, shaped like the backend's: the value is
+ * the group record's AT URI (what ?group= takes), the label the name to show.
+ * @param {object[]} events - the EventViews
+ * @returns {{value: string, count: number, label: string}[]} - one entry per group
  */
-const normalizeTag = (tag) =>
-  typeof tag === "string"
-    ? tag.trim().replace(LEADING_HASHTAGS, "").toLowerCase()
-    : "";
-
-/**
- * The text ?q= searches, like the backend's: name, description, place name and address,
- * in lower case (`_search_text` in backend/store/sqlite.py).
- * @param {object} event - an EventView
- * @returns {string} - the searchable text
- */
-const searchText = (event) =>
-  [event.name, event.description, event.location?.name, event.location?.address]
-    .filter((field) => typeof field === "string")
-    .join("\n")
-    .toLowerCase();
+export function groupFacets(events) {
+  const groups = events
+    .map((event) => describeGroup(event.group))
+    .filter(Boolean);
+  const labelsByUri = new Map(groups.map(({ uri, label }) => [uri, label]));
+  return facetCounts(groups.map(({ uri }) => uri)).map((facet) => ({
+    ...facet,
+    label: labelsByUri.get(facet.value),
+  }));
+}
 
 /**
  * Whether an event passes the /api/events filters, with the backend's rules
- * (`_filter_clauses` in backend/store/sqlite.py): any of the ?tag= values, exactly the
- * ?group=, and ?q= as a case-insensitive substring.
+ * (stubs/eventQueryMatcher.js). A query the backend would refuse matches nothing.
  * @param {object} event - an EventView
- * @param {URLSearchParams} params - the request's query
+ * @param {URLSearchParams} searchParameters - the request's query string
+ * @param {number|null} [defaultEndsAfterMilliseconds] - the cutoff when ?after= is
+ *   absent (default: none, like the demo)
  * @returns {boolean} - true when the event should be listed
  */
-export function eventMatchesQuery(event, params) {
-  const wantedTags = params.getAll("tag").map(normalizeTag).filter(Boolean);
-  const eventTags = (event.tags ?? []).map(normalizeTag);
-  if (wantedTags.length && !wantedTags.some((tag) => eventTags.includes(tag)))
-    return false;
-  const group = params.get("group");
-  if (group && describeGroup(event.group)?.label !== group) return false;
-  const text = params.get("q")?.trim().toLowerCase();
-  if (text && !searchText(event).includes(text)) return false;
-  return true;
+export function eventMatchesQuery(
+  event,
+  searchParameters,
+  defaultEndsAfterMilliseconds = MOCK_DEFAULT_ENDS_AFTER_MILLISECONDS,
+) {
+  const { query } = parseEventListQuery(
+    searchParameters,
+    defaultEndsAfterMilliseconds,
+  );
+  return query !== null && eventMatchesEventListQuery(event, query);
 }
 
 /**
@@ -227,62 +234,89 @@ export function eventMatchesQuery(event, params) {
  * @param {number} [status] - the HTTP status (default 200)
  * @returns {Response} - the response
  */
-const respond = (body, status = 200) =>
+const respond = (body, status = HTTP_STATUS.OK) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   });
 
 /**
- * Create a fetch replacement that answers /api/* from mock data (in memory, per page load).
- * @returns {(url: string, init?: RequestInit) => Promise<Response>} - the fake fetch
+ * Answer GET /api/events: the events matching the query, all on one page; a query the
+ * backend would refuse gets its 422 with the reason in `detail`, like FastAPI's.
+ * @param {object[]} events - every mock event
+ * @param {URLSearchParams} searchParameters - the request's query string
+ * @returns {Response} - {events, cursor: null}, or the 422
  */
-export function createMockFetch() {
-  const events = mockEvents();
+export function listEventsResponse(events, searchParameters) {
+  const { query, problem } = parseEventListQuery(
+    searchParameters,
+    MOCK_DEFAULT_ENDS_AFTER_MILLISECONDS,
+  );
+  if (!query)
+    return respond({ detail: problem }, HTTP_STATUS.UNPROCESSABLE_CONTENT);
+  return respond({
+    events: events.filter((event) => eventMatchesEventListQuery(event, query)),
+    cursor: null,
+  });
+}
 
-  const handlers = {
-    "/api/config": () =>
-      respond({
-        devMode: true,
-        jetstreamEnabled: false,
-        eventNsid: EVENT_NSID,
-        // Same shape as the real backend's (GET /api/config in backend/api/meta.py).
-        notificationsAudience: "did:web:localhost#triton_notifications",
-        notificationsMethod: "app.communitymap.getNotifications",
-      }),
-    "/api/events": (params) =>
-      respond({
-        events: events.filter((event) => eventMatchesQuery(event, params)),
-        cursor: null,
-      }),
-    "/api/event": (params) => {
-      const event = events.find(
-        (candidate) => candidate.uri === params.get("uri"),
-      );
-      return event ? respond(event) : respond({ error: "NotFound" }, 404);
-    },
+/**
+ * Answer GET /api/event: one event by its AT URI.
+ * @param {object[]} events - every mock event
+ * @param {URLSearchParams} searchParameters - the request's query string (?uri=)
+ * @returns {Response} - the event, or a 404
+ */
+function getEventResponse(events, searchParameters) {
+  const requestedUri = searchParameters.get("uri");
+  const event = events.find((candidate) => candidate.uri === requestedUri);
+  return event
+    ? respond(event)
+    : respond({ error: NOT_FOUND_ERROR }, HTTP_STATUS.NOT_FOUND);
+}
+
+/**
+ * The mock's answer for each /api/* path.
+ * @param {object[]} events - every mock event
+ * @returns {Record<string, (searchParameters: URLSearchParams) => Response>} - the
+ *   handlers, by path
+ */
+function apiHandlers(events) {
+  return {
+    "/api/config": () => respond(MOCK_APP_CONFIG),
+    "/api/events": (searchParameters) =>
+      listEventsResponse(events, searchParameters),
+    "/api/event": (searchParameters) =>
+      getEventResponse(events, searchParameters),
     "/api/tags": () =>
       respond(facetCounts(events.flatMap((event) => event.tags))),
-    "/api/groups": () =>
-      respond(
-        facetCounts(
-          events
-            .map((event) => describeGroup(event.group)?.label)
-            .filter(Boolean),
-        ),
-      ),
+    "/api/groups": () => respond(groupFacets(events)),
     "/api/notifications": () => respond([]),
-    // The mock backend never streams, so any ticket will do.
-    "/api/notifications/stream-ticket": () =>
-      respond({ ticket: "mock-stream-ticket", expiresInSeconds: 30 }),
+    "/api/notifications/stream-ticket": () => respond(MOCK_STREAM_TICKET),
     "/api/dev/records": () => respond({ ok: true }),
   };
+}
 
-  return async (url, requestInit) => {
-    const parsed = new URL(url, globalThis.location.origin);
-    const handler = handlers[parsed.pathname];
+/**
+ * Create a fetch replacement that answers /api/* from mock data (in memory, per page load).
+ * @param {{storage?: Storage|null, now?: () => number}} [dependencies] - where the demo
+ *   DID is kept (localStorage by default) and the clock mock times are relative to
+ *   (injected for tests)
+ * @returns {(url: string, init?: RequestInit) => Promise<Response>} - the fake fetch
+ */
+export function createMockFetch({
+  storage = getStorage("localStorage"),
+  now = Date.now,
+} = {}) {
+  const events = mockEvents({
+    demoDid: demoAccountDid(storage),
+    nowMilliseconds: now(),
+  });
+  const handlers = apiHandlers(events);
+  return async (url) => {
+    const parsedUrl = new URL(url, globalThis.location.origin);
+    const handler = handlers[parsedUrl.pathname];
     return handler
-      ? handler(parsed.searchParams, requestInit)
-      : respond({ error: "NotFound" }, 404);
+      ? handler(parsedUrl.searchParams)
+      : respond({ error: NOT_FOUND_ERROR }, HTTP_STATUS.NOT_FOUND);
   };
 }

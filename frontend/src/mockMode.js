@@ -5,8 +5,10 @@
  * stubs/mockOAuth.js, and app password) and subscriptions, can be demoed offline and
  * e2e-tested without the backend or a Bluesky account. The Playwright stories for
  * logged-in flows depend on it (the README's user-story table), so keep the fakes in
- * step with the real backend and PDS. Loaded only by dynamic import when `?mock` is
- * present, so the production bundle never carries it.
+ * step with the real backend and PDS: the /api/events filters are pinned to the
+ * backend's by fixtures/event-query/contract.json (tests/eventQueryMatcher.test.js).
+ * Loaded only by dynamic import when `?mock` is present, so the production bundle
+ * never carries it.
  * @module mockMode
  */
 import { configOrReport } from "./startupProblems.js";

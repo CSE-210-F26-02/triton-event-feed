@@ -18,6 +18,7 @@ import {
   MOCK_OAUTH_SESSION_KEY,
 } from "../login/savedLoginHints.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
+import { LEADING_AT_SIGN } from "./stubConstants.js";
 
 // sessionStorage key of a login on its way to the (pretend) sign-in page, and the
 // sessionStorage key of the logged-in mock OAuth session (survives reloads; like every
@@ -30,6 +31,9 @@ const MOCK_SIGN_IN_PASSWORD = "mock-oauth-sign-in";
 
 /** The XRPC call that opens a session on the fake PDS. */
 const CREATE_SESSION_URL = `${MOCK_PDS_ORIGIN}/xrpc/com.atproto.server.createSession`;
+
+/** Thrown when the fake PDS refuses the sign-in without saying why. */
+const MOCK_SIGN_IN_FAILED_MESSAGE = "Mock sign-in failed";
 
 /** Thrown when the handle field is empty, as a real handle lookup would fail. */
 export const MOCK_HANDLE_REQUIRED_MESSAGE = "Enter your Bluesky handle";
@@ -65,7 +69,8 @@ async function signIn(pdsFetch, handle) {
     }),
   });
   const session = await response.json();
-  if (!response.ok) throw new Error(session.message ?? "Mock sign-in failed");
+  if (!response.ok)
+    throw new Error(session.message ?? MOCK_SIGN_IN_FAILED_MESSAGE);
   return {
     did: session.did,
     handle: session.handle,
@@ -91,6 +96,44 @@ const sessionView = (savedSession, pdsFetch) => ({
       },
     }),
 });
+
+/**
+ * Finish a login on the way back from the (pretend) sign-in page: sign the pending
+ * handle in on the fake PDS and save the session.
+ * @param {{pdsFetch: Function, storage: Storage|null, pendingStorage: Storage|null}}
+ *   dependencies - the fake PDS and where the session and the pending login are kept
+ * @returns {Promise<{session: object|null, returnTo: string|null}>} - the new session
+ *   (null when no login was pending) and where the login started
+ */
+async function finishPendingLogin({ pdsFetch, storage, pendingStorage }) {
+  const pending = readJson(pendingStorage, MOCK_OAUTH_PENDING_KEY);
+  storageSet(pendingStorage, MOCK_OAUTH_PENDING_KEY, null);
+  if (!pending?.handle)
+    return { session: null, returnTo: pending?.returnTo ?? null };
+  const session = await signIn(pdsFetch, pending.handle);
+  storageSet(storage, MOCK_OAUTH_SESSION_KEY, JSON.stringify(session));
+  return { session, returnTo: pending.returnTo ?? null };
+}
+
+/**
+ * Remember a login on its way to the (pretend) sign-in page.
+ * @param {Storage|null} pendingStorage - where the pending login is kept
+ * @param {unknown} handle - the handle typed (untrusted), with or without "@"
+ * @param {string|null|undefined} returnTo - where to go back to after the login
+ * @returns {void}
+ * @throws {Error} when the handle is empty
+ */
+function savePendingLogin(pendingStorage, handle, returnTo) {
+  const trimmedHandle = String(handle ?? "")
+    .trim()
+    .replace(LEADING_AT_SIGN, "");
+  if (!trimmedHandle) throw new Error(MOCK_HANDLE_REQUIRED_MESSAGE);
+  storageSet(
+    pendingStorage,
+    MOCK_OAUTH_PENDING_KEY,
+    JSON.stringify({ handle: trimmedHandle, returnTo: returnTo ?? null }),
+  );
+}
 
 /**
  * Create the mock OAuth provider.
@@ -119,32 +162,16 @@ export function createMockAuthProvider({
       return savedSession ? sessionView(savedSession, pdsFetch) : null;
     },
     async oAuthRestore() {
-      const pending = readJson(pendingStorage, MOCK_OAUTH_PENDING_KEY);
-      storageSet(pendingStorage, MOCK_OAUTH_PENDING_KEY, null);
-      if (pending?.handle) {
-        savedSession = await signIn(pdsFetch, pending.handle);
-        storageSet(
-          storage,
-          MOCK_OAUTH_SESSION_KEY,
-          JSON.stringify(savedSession),
-        );
-      }
-      return {
-        loggedIn: Boolean(savedSession),
-        loginFailure: null,
-        returnTo: pending?.returnTo ?? null,
-      };
+      const { session, returnTo } = await finishPendingLogin({
+        pdsFetch,
+        storage,
+        pendingStorage,
+      });
+      if (session) savedSession = session;
+      return { loggedIn: Boolean(savedSession), loginFailure: null, returnTo };
     },
     async startOAuthLogin(handle, { returnTo } = {}) {
-      const trimmedHandle = String(handle ?? "")
-        .trim()
-        .replace(/^@/, "");
-      if (!trimmedHandle) throw new Error(MOCK_HANDLE_REQUIRED_MESSAGE);
-      storageSet(
-        pendingStorage,
-        MOCK_OAUTH_PENDING_KEY,
-        JSON.stringify({ handle: trimmedHandle, returnTo: returnTo ?? null }),
-      );
+      savePendingLogin(pendingStorage, handle, returnTo);
       reload();
     },
     async logout() {

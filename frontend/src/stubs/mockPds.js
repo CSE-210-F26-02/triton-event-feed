@@ -26,6 +26,11 @@ import {
   generateTimestampRecordKey,
 } from "../records/recordIdentifiers.js";
 import { getStorage, storageGet, storageSet } from "../util.js";
+import {
+  HTTP_STATUS,
+  LEADING_AT_SIGN,
+  MOCK_RECORD_CID,
+} from "./stubConstants.js";
 
 /** Origin of the fake PDS (never contacted: every request is answered in-page). */
 export const MOCK_PDS_ORIGIN = "https://pds.mock.test";
@@ -33,14 +38,38 @@ export const MOCK_PDS_ORIGIN = "https://pds.mock.test";
 export const MOCK_PDS_STORAGE_KEY = "cm:mock-pds";
 /** localStorage key holding each mock account's handle, by DID (for describeRepo). */
 export const MOCK_PDS_HANDLES_STORAGE_KEY = "cm:mock-pds-handles";
-/**
- * A well-formed CID (version fingerprint of a record) returned for every mock record.
- * Real PDSes compute it from the record's content; the app never checks it.
- */
-const MOCK_RECORD_CID =
-  "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy";
 /** Page size when listRecords is called without `limit`. */
 const DEFAULT_LIST_LIMIT = 50;
+/** Where a listRecords page starts when the request has no cursor. */
+const FIRST_RECORD_OFFSET = 0;
+
+/** Start of every XRPC request path: /xrpc/<method name>. */
+const XRPC_PATH_PREFIX = /^\/xrpc\//;
+/** The handle resolver's XRPC method, answered whatever host it is sent to. */
+const RESOLVE_HANDLE_PATH_SUFFIX = "/com.atproto.identity.resolveHandle";
+/**
+ * Host of the PLC directory, which serves did:plc DID documents
+ * (VITE_ATPROTO_PLC_DIRECTORY_URL in frontend/.env.example).
+ */
+const PLC_DIRECTORY_HOSTNAME = "plc.directory";
+/**
+ * Id and type of the PDS entry in a DID document; login/accountServerDiscovery.js
+ * looks for exactly these.
+ */
+const PDS_SERVICE_ID = "#atproto_pds";
+const PDS_SERVICE_TYPE = "AtprotoPersonalDataServer";
+/** Start of the stand-in service auth tokens (the ?mock API never checks them). */
+const MOCK_SERVICE_AUTH_TOKEN_PREFIX = "mock-service-auth";
+/** Separates the parts of a stand-in service auth token. */
+const SERVICE_AUTH_TOKEN_SEPARATOR = ":";
+
+/** The XRPC error names the fake PDS answers with, as a real PDS names them. */
+const XRPC_ERRORS = Object.freeze({
+  AUTHENTICATION_REQUIRED: "AuthenticationRequired",
+  INVALID_TOKEN: "InvalidToken",
+  REPO_NOT_FOUND: "RepoNotFound",
+  METHOD_NOT_IMPLEMENTED: "MethodNotImplemented",
+});
 
 /**
  * Deterministic fake DID for a handle, e.g. "you.demo.test" → "did:plc:mock-you-demo-test".
@@ -139,7 +168,7 @@ export function createTokenIssuer(prefixes) {
  * @param {number} [status] - HTTP status (default 200)
  * @returns {Response} - the response
  */
-const respond = (body, status = 200) =>
+const respond = (body, status = HTTP_STATUS.OK) =>
   new Response(JSON.stringify(body ?? {}), {
     status,
     headers: { "content-type": "application/json" },
@@ -233,8 +262,40 @@ function bodyOf(requestInit) {
 }
 
 /**
+ * The 401 a real PDS answers a request without a valid login with.
+ * @param {string} message - human-readable explanation
+ * @returns {Response} - the error response
+ */
+const authenticationRequired = (message) =>
+  xrpcError(
+    HTTP_STATUS.UNAUTHORIZED,
+    XRPC_ERRORS.AUTHENTICATION_REQUIRED,
+    message,
+  );
+
+/**
+ * Answer com.atproto.server.getServiceAuth with a token stand-in: the ?mock API never
+ * checks it (stubs/mockApi.js), so it only has to be a non-empty string tied to the
+ * logged-in account and the method it is for.
+ * @param {URL} url - the request URL (?lxm= names the method the token is for)
+ * @param {RequestInit} [requestInit] - the request, carrying the access token
+ * @returns {Response} - {token}, or a 401 when the request is not logged in
+ */
+function serviceAuthResponse(url, requestInit) {
+  const accessToken = bearerTokenOf(requestInit);
+  if (!accessToken) return authenticationRequired("Log in first");
+  return respond({
+    token: [
+      MOCK_SERVICE_AUTH_TOKEN_PREFIX,
+      url.searchParams.get("lxm"),
+      accessToken,
+    ].join(SERVICE_AUTH_TOKEN_SEPARATOR),
+  });
+}
+
+/**
  * Session handlers: createSession / refreshSession / deleteSession, plus describeRepo
- * (an account's handle for its DID).
+ * (an account's handle for its DID) and getServiceAuth.
  * @param {ReturnType<typeof createTokenIssuer>} tokens - issues the fake tokens
  * @param {ReturnType<typeof createHandleBook>} handles - every account's handle
  * @returns {Record<string, (url: URL, init?: RequestInit) => Response>} - by method
@@ -244,33 +305,32 @@ function sessionHandlers(tokens, handles) {
     "com.atproto.server.createSession": (_url, requestInit) => {
       const { identifier, password } = bodyOf(requestInit);
       if (!identifier || !password)
-        return xrpcError(401, "AuthenticationRequired", "Invalid password");
-      const handle = String(identifier).replace(/^@/, "");
+        return authenticationRequired("Invalid password");
+      const handle = String(identifier).replace(LEADING_AT_SIGN, "");
       const accountDid = mockDidForHandle(handle);
       handles.remember(accountDid, handle);
       return respond({ ...tokens.sessionFor(accountDid), handle });
     },
-    // A token stand-in: the ?mock API never checks it (stubs/mockApi.js), so it only
-    // has to be a non-empty string tied to the logged-in account.
-    "com.atproto.server.getServiceAuth": (url, requestInit) => {
-      const accessToken = bearerTokenOf(requestInit);
-      if (!accessToken)
-        return xrpcError(401, "AuthenticationRequired", "Log in first");
-      return respond({
-        token: `mock-service-auth:${url.searchParams.get("lxm")}:${accessToken}`,
-      });
-    },
+    "com.atproto.server.getServiceAuth": serviceAuthResponse,
     "com.atproto.repo.describeRepo": (url) => {
       const repoDid = url.searchParams.get("repo");
       const handle = handles.handleOf(repoDid);
       return handle
         ? respond({ did: repoDid, handle })
-        : xrpcError(400, "RepoNotFound", `Mock PDS: no account ${repoDid}`);
+        : xrpcError(
+            HTTP_STATUS.BAD_REQUEST,
+            XRPC_ERRORS.REPO_NOT_FOUND,
+            `Mock PDS: no account ${repoDid}`,
+          );
     },
     "com.atproto.server.refreshSession": (_url, requestInit) => {
       const refreshedDid = tokens.didFromRefresh(requestInit);
       if (!refreshedDid)
-        return xrpcError(401, "InvalidToken", "Bad refresh token");
+        return xrpcError(
+          HTTP_STATUS.UNAUTHORIZED,
+          XRPC_ERRORS.INVALID_TOKEN,
+          "Bad refresh token",
+        );
       // Like a real PDS: the handle is part of the reply (the lexicon requires it).
       const handle = handles.handleOf(refreshedDid);
       return respond({ ...tokens.sessionFor(refreshedDid), handle });
@@ -295,7 +355,7 @@ function repoHandlers(store, tokens) {
       rkey: requestedRecordKey,
     } = bodyOf(requestInit);
     if (!tokens.isAccessFor(requestInit, repo))
-      return xrpcError(401, "AuthenticationRequired", "Bad token");
+      return authenticationRequired("Bad token");
     const key = chooseRecordKey(requestedRecordKey);
     store.put(repo, collection, key, { cid: MOCK_RECORD_CID, value: record });
     return respond({
@@ -311,7 +371,7 @@ function repoHandlers(store, tokens) {
     "com.atproto.repo.deleteRecord": (_url, requestInit) => {
       const { repo, collection, rkey: recordKey } = bodyOf(requestInit);
       if (!tokens.isAccessFor(requestInit, repo))
-        return xrpcError(401, "AuthenticationRequired", "Bad token");
+        return authenticationRequired("Bad token");
       store.remove(repo, collection, recordKey);
       return respond({});
     },
@@ -329,7 +389,7 @@ function listRecords(store, url) {
   const repo = url.searchParams.get("repo");
   const collection = url.searchParams.get("collection");
   const limit = Number(url.searchParams.get("limit")) || DEFAULT_LIST_LIMIT;
-  const offset = Number(url.searchParams.get("cursor")) || 0;
+  const offset = Number(url.searchParams.get("cursor")) || FIRST_RECORD_OFFSET;
   const allRecords = Object.entries(store.collection(repo, collection)).map(
     ([recordKey, entry]) => ({
       uri: buildAtUri(repo, collection, recordKey),
@@ -351,16 +411,16 @@ function listRecords(store, url) {
  * @returns {Response|null} - the answer, or null when the request is not a lookup
  */
 function resolveIdentity(url) {
-  if (url.pathname.endsWith("/com.atproto.identity.resolveHandle"))
+  if (url.pathname.endsWith(RESOLVE_HANDLE_PATH_SUFFIX))
     return respond({ did: mockDidForHandle(url.searchParams.get("handle")) });
-  if (url.hostname === "plc.directory") {
+  if (url.hostname === PLC_DIRECTORY_HOSTNAME) {
     const requestedDid = decodeURIComponent(url.pathname.slice(1));
     return respond({
       id: requestedDid,
       service: [
         {
-          id: "#atproto_pds",
-          type: "AtprotoPersonalDataServer",
+          id: PDS_SERVICE_ID,
+          type: PDS_SERVICE_TYPE,
           serviceEndpoint: MOCK_PDS_ORIGIN,
         },
       ],
@@ -391,11 +451,15 @@ export function createMockPdsFetch({
     const parsed = new URL(url);
     const identity = resolveIdentity(parsed);
     if (identity) return identity;
-    const xrpcMethod = parsed.pathname.replace(/^\/xrpc\//, "");
+    const xrpcMethod = parsed.pathname.replace(XRPC_PATH_PREFIX, "");
     const handler =
       parsed.origin === MOCK_PDS_ORIGIN ? handlers[xrpcMethod] : null;
     return handler
       ? handler(parsed, requestInit)
-      : xrpcError(404, "MethodNotImplemented", `Mock PDS: ${xrpcMethod}`);
+      : xrpcError(
+          HTTP_STATUS.NOT_FOUND,
+          XRPC_ERRORS.METHOD_NOT_IMPLEMENTED,
+          `Mock PDS: ${xrpcMethod}`,
+        );
   };
 }
