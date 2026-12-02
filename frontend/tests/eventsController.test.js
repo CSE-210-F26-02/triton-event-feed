@@ -257,3 +257,159 @@ describe("eventsController.applyNotification", () => {
     expect(api.getEvent).toHaveBeenCalledOnce();
   });
 });
+
+describe("eventsController offline fallback for a date filter", () => {
+  const twoDays = { mode: "multiple", dates: ["2026-11-21", "2026-11-23"] };
+  const beforeTheDays = () => new Date("2026-11-20T12:00:00-08:00");
+  const SAVED_AT = 1_763_600_000_000;
+  const onTheDay = {
+    ...eventAt(1),
+    startsAt: "2026-11-21T10:00:00-08:00",
+    endsAt: "2026-11-21T11:00:00-08:00",
+  };
+  const inBetween = {
+    ...eventAt(2),
+    startsAt: "2026-11-22T10:00:00-08:00",
+    endsAt: "2026-11-22T11:00:00-08:00",
+  };
+  const offlineError = () =>
+    Object.assign(new Error("Network unavailable"), { offline: true });
+
+  it("answers from the saved unfiltered list, marked stale, and keeps only the selected days", async () => {
+    const api = fakeApi([]);
+    api.listEvents.mockRejectedValueOnce(offlineError()).mockResolvedValueOnce({
+      data: { events: [onTheDay, inBetween], cursor: null },
+      stale: true,
+      savedAt: SAVED_AT,
+    });
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays, filters: { ...EMPTY_FILTERS, tags: ["food"] } },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    const [rangedParams] = api.listEvents.mock.calls[0];
+    const [unfilteredParams] = api.listEvents.mock.calls[1];
+    expect(rangedParams).toHaveProperty("before");
+    expect(unfilteredParams).toEqual({
+      limit: rangedParams.limit,
+      tag: ["food"],
+    });
+    expect(store.get()).toMatchObject({
+      events: [onTheDay, inBetween],
+      stale: true,
+      savedAt: SAVED_AT,
+      loading: false,
+      error: null,
+    });
+    expect(controller.visibleEvents()).toEqual([onTheDay]);
+  });
+
+  it("follows every saved unfiltered page, as without a date range", async () => {
+    const api = fakeApi([]);
+    api.listEvents
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay], cursor: "page2" },
+        stale: true,
+      })
+      .mockResolvedValueOnce({
+        data: { events: [inBetween], cursor: null },
+        stale: true,
+      });
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledTimes(3);
+    expect(api.listEvents.mock.calls[2][0]).toMatchObject({ cursor: "page2" });
+    expect(api.listEvents.mock.calls[2][0]).not.toHaveProperty("before");
+    expect(store.get()).toMatchObject({
+      events: [onTheDay, inBetween],
+      cursor: null,
+      stale: true,
+    });
+  });
+
+  it("uses the ranged answer and asks nothing more when it arrives", async () => {
+    const api = fakeApi([{ events: [onTheDay], cursor: null }]);
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledOnce();
+    expect(store.get()).toMatchObject({
+      events: [onTheDay],
+      stale: false,
+      error: null,
+    });
+  });
+
+  it("still reports offline when the unfiltered list is not saved either", async () => {
+    const api = fakeApi([]);
+    api.listEvents.mockRejectedValue(offlineError());
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    expect(store.get()).toMatchObject({
+      loading: false,
+      error: OFFLINE_NO_EVENTS_MESSAGE,
+    });
+  });
+
+  it("does not retry a server error", async () => {
+    const api = fakeApi([]);
+    api.listEvents.mockRejectedValue(
+      Object.assign(new Error("HTTP 500"), { status: 500 }),
+    );
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledOnce();
+    expect(store.get().error).toBe(LOAD_EVENTS_FAILED_MESSAGE);
+  });
+
+  it("does not retry an offline load without a date filter", async () => {
+    const api = fakeApi([]);
+    api.listEvents.mockRejectedValue(offlineError());
+    const { controller, store } = setup(api);
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledOnce();
+    expect(store.get().error).toBe(OFFLINE_NO_EVENTS_MESSAGE);
+  });
+
+  it("skips the fallback when a newer load has started", async () => {
+    let failRangedLoad;
+    const api = fakeApi([]);
+    api.listEvents
+      .mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (failRangedLoad = reject)),
+      )
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay], cursor: null },
+        stale: false,
+      });
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    const olderLoad = controller.loadEvents();
+    await controller.loadEvents();
+    failRangedLoad(offlineError());
+    await olderLoad;
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    expect(store.get()).toMatchObject({ events: [onTheDay], error: null });
+  });
+});

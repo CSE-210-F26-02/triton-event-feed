@@ -1,22 +1,35 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  DEV_SERVER_VERSION,
   SERVICE_WORKER_FILE_NAME,
   buildVersion,
+  devServiceWorkerMiddleware,
+  devServiceWorkerPath,
+  devShellUrls,
   injectIntoServiceWorker,
   listFiles,
+  listTopLevelFiles,
   precacheUrls,
+  replaceConstantDeclaration,
+  serviceWorkerDevServerPlugin,
   serviceWorkerPlugin,
 } from "../build/serviceWorkerBuild.js";
+import {
+  STALE_RESPONSE_HEADER_NAME,
+  STALE_RESPONSE_HEADER_VALUE,
+} from "../src/serviceWorkerContract.js";
 
 const SOURCE_SW_PATH = path.resolve(__dirname, "..", SERVICE_WORKER_FILE_NAME);
 
-/** A minimal sw.js with the two declarations the build replaces. */
+/** A minimal sw.js with the declarations the build replaces. */
 const SAMPLE_SW = [
   'const VERSION = "dev";',
   'const SHELL = [\n  "./",\n  "./src/app.js",\n];',
+  'const STALE_RESPONSE_HEADER_NAME = "x-old-name";',
+  'const STALE_RESPONSE_HEADER_VALUE = "0";',
   "self.addEventListener('install', () => {});",
 ].join("\n");
 
@@ -114,6 +127,30 @@ describe("injectIntoServiceWorker", () => {
     ).toThrow(/SHELL/);
   });
 
+  it("writes the stale header from src/serviceWorkerContract.js", () => {
+    const output = injectIntoServiceWorker(SAMPLE_SW, {
+      version: "v",
+      shell: [],
+    });
+    expect(output).toContain(
+      `const STALE_RESPONSE_HEADER_NAME = ${JSON.stringify(STALE_RESPONSE_HEADER_NAME)};`,
+    );
+    expect(output).toContain(
+      `const STALE_RESPONSE_HEADER_VALUE = ${JSON.stringify(STALE_RESPONSE_HEADER_VALUE)};`,
+    );
+    expect(output).not.toContain("x-old-name");
+  });
+
+  it("fails loudly when sw.js no longer declares the stale header", () => {
+    const withoutHeader = SAMPLE_SW.replace(
+      /^const STALE_RESPONSE_HEADER_NAME.*$/m,
+      "",
+    );
+    expect(() =>
+      injectIntoServiceWorker(withoutHeader, { version: "v", shell: [] }),
+    ).toThrow(/STALE_RESPONSE_HEADER_NAME/);
+  });
+
   it("works on the real frontend/sw.js", () => {
     const source = readFileSync(SOURCE_SW_PATH, "utf8");
     const output = injectIntoServiceWorker(source, {
@@ -166,5 +203,196 @@ describe("serviceWorkerPlugin", () => {
     expect(emitted[0].source).toMatch(/const VERSION = "build-[0-9a-f]{12}";/);
     expect(emitted[0].source).toContain('"./assets/app-1.js"');
     expect(emitted[0].source).toContain('"./manifest.webmanifest"');
+    expect(emitted[0].source).toContain(
+      `const STALE_RESPONSE_HEADER_NAME = "${STALE_RESPONSE_HEADER_NAME}";`,
+    );
+  });
+});
+
+describe("replaceConstantDeclaration", () => {
+  it("replaces only the named declaration", () => {
+    const output = replaceConstantDeclaration(
+      'const VERSION = "a";\nconst OTHER = "b";',
+      "VERSION",
+      "c",
+    );
+    expect(output).toBe('const VERSION = "c";\nconst OTHER = "b";');
+  });
+
+  it("refuses a name that is not an upper-case constant (no regex injection)", () => {
+    expect(() => replaceConstantDeclaration("const A = 1;", ".*", 1)).toThrow(
+      TypeError,
+    );
+    expect(() =>
+      replaceConstantDeclaration("const A = 1;", "lowerCase", 1),
+    ).toThrow(TypeError);
+  });
+
+  it("fails loudly when the constant is missing", () => {
+    expect(() => replaceConstantDeclaration("", "VERSION", "v")).toThrow(
+      /const VERSION/,
+    );
+  });
+});
+
+/**
+ * A fake Vite root: a page, a stylesheet, sources (with a test), assets, a public
+ * folder, and a folder that must never be listed.
+ * @returns {{rootDir: string, publicDir: string}} - the root and its public folder
+ */
+function makeFakeViteRoot() {
+  const rootDir = makeTempDir();
+  const filesByPath = {
+    "index.html": "<html></html>",
+    "styles.css": "body{}",
+    "vite.config.mjs": "export default {}",
+    "src/main.js": "",
+    "src/events/eventDays.js": "",
+    "src/events/eventDays.test.js": "",
+    "assets/logo.webp": "",
+    "public/icon.svg": "<svg/>",
+    "node_modules/library/index.js": "",
+  };
+  for (const [relativePath, content] of Object.entries(filesByPath)) {
+    mkdirSync(path.dirname(path.join(rootDir, relativePath)), {
+      recursive: true,
+    });
+    writeFileSync(path.join(rootDir, relativePath), content);
+  }
+  return { rootDir, publicDir: path.join(rootDir, "public") };
+}
+
+describe("devShellUrls", () => {
+  it("lists the page, public files, root stylesheets, sources and assets", () => {
+    expect(devShellUrls(makeFakeViteRoot())).toEqual([
+      "./",
+      "./index.html",
+      "./assets/logo.webp",
+      "./icon.svg",
+      "./src/events/eventDays.js",
+      "./src/main.js",
+      "./styles.css",
+    ]);
+  });
+
+  it("works without a public folder or source folders", () => {
+    expect(devShellUrls({ rootDir: makeTempDir() })).toEqual([
+      "./",
+      "./index.html",
+    ]);
+  });
+
+  it.each([undefined, "", 42])("rejects the root folder %s", (rootDir) => {
+    expect(() => devShellUrls({ rootDir })).toThrow(TypeError);
+  });
+});
+
+describe("listTopLevelFiles", () => {
+  it("keeps matching files directly in the folder only", () => {
+    const { rootDir } = makeFakeViteRoot();
+    expect(listTopLevelFiles(rootDir, /\.css$/)).toEqual(["styles.css"]);
+  });
+
+  it("returns [] for a missing folder", () => {
+    expect(listTopLevelFiles(path.join(makeTempDir(), "missing"), /x/)).toEqual(
+      [],
+    );
+  });
+});
+
+describe("devServiceWorkerPath", () => {
+  it.each([
+    ["/", "/sw.js"],
+    ["/app/", "/app/sw.js"],
+    ["./", "/sw.js"],
+    [undefined, "/sw.js"],
+  ])("base %s serves the worker at %s", (basePath, expectedPath) => {
+    expect(devServiceWorkerPath(basePath)).toBe(expectedPath);
+  });
+});
+
+/**
+ * A fake Connect response that records what the middleware sent.
+ * @returns {{headers: Record<string, string>, body: string|null,
+ *   setHeader: Function, end: Function}} - the response
+ */
+function fakeResponse() {
+  const response = { headers: {}, body: null };
+  response.setHeader = (name, value) => (response.headers[name] = value);
+  response.end = (body) => (response.body = body);
+  return response;
+}
+
+describe("devServiceWorkerMiddleware", () => {
+  /**
+   * The middleware over a fake root whose sw.js is the sample worker.
+   * @param {string} [workerSource] - the sw.js to serve
+   * @returns {Function} - the middleware
+   */
+  function middlewareFor(workerSource = SAMPLE_SW) {
+    const folders = makeFakeViteRoot();
+    const sourcePath = path.join(folders.rootDir, SERVICE_WORKER_FILE_NAME);
+    writeFileSync(sourcePath, workerSource);
+    return devServiceWorkerMiddleware({
+      sourcePath,
+      workerPath: "/sw.js",
+      ...folders,
+    });
+  }
+
+  it("serves sw.js with the dev version, derived shell and stale header", () => {
+    const response = fakeResponse();
+    const next = vi.fn();
+    middlewareFor()({ url: "/sw.js?update=1" }, response, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(response.headers["Content-Type"]).toMatch(/javascript/);
+    expect(response.body).toContain(`const VERSION = "${DEV_SERVER_VERSION}";`);
+    expect(response.body).toContain('"./src/events/eventDays.js"');
+    expect(response.body).not.toContain("eventDays.test.js");
+    expect(response.body).toContain(`"${STALE_RESPONSE_HEADER_NAME}"`);
+  });
+
+  it.each([["/src/main.js"], ["/sw.js.map"], [undefined]])(
+    "passes %s on to the next middleware",
+    (url) => {
+      const response = fakeResponse();
+      const next = vi.fn();
+      middlewareFor()({ url }, response, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(response.body).toBeNull();
+    },
+  );
+
+  it("hands a broken sw.js to Vite's error handler", () => {
+    const next = vi.fn();
+    middlewareFor("// no declarations")(
+      { url: "/sw.js" },
+      fakeResponse(),
+      next,
+    );
+    expect(next).toHaveBeenCalledWith(expect.any(Error));
+  });
+});
+
+describe("serviceWorkerDevServerPlugin", () => {
+  it("adds the middleware for the dev server only, at the configured base", () => {
+    const folders = makeFakeViteRoot();
+    const sourcePath = path.join(folders.rootDir, SERVICE_WORKER_FILE_NAME);
+    writeFileSync(sourcePath, SAMPLE_SW);
+    const plugin = serviceWorkerDevServerPlugin({ sourcePath });
+    plugin.configResolved({
+      base: "/app/",
+      root: folders.rootDir,
+      publicDir: folders.publicDir,
+    });
+    const middlewares = [];
+    plugin.configureServer({
+      middlewares: { use: (middleware) => middlewares.push(middleware) },
+    });
+    const response = fakeResponse();
+    middlewares[0]({ url: "/app/sw.js" }, response, vi.fn());
+
+    expect(plugin.apply).toBe("serve");
+    expect(response.body).toContain('"./icon.svg"');
   });
 });

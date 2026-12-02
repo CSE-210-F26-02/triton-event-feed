@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
+import {
+  STALE_RESPONSE_HEADER_NAME,
+  STALE_RESPONSE_HEADER_VALUE,
+} from "../src/serviceWorkerContract.js";
 
 const SERVICE_WORKER_SOURCE = readFileSync(
   resolve(__dirname, "../sw.js"),
@@ -157,6 +161,30 @@ describe("service worker and login data", () => {
     expect(cache.put).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a write", "/api/events", { method: "POST" }],
+    ["the notification stream", "/api/notifications/stream?ticket=t", {}],
+    [
+      "an event-stream request",
+      "/api/other",
+      { headers: { Accept: "text/event-stream" } },
+    ],
+    ["another origin", "https://tiles.example/1/2/3.png", {}],
+  ])("leaves %s to the browser", async (_label, path, requestInit) => {
+    const cache = fakeCache();
+    const fetchImpl = vi.fn(async () => new Response("[]"));
+    const { listeners } = loadServiceWorker({ cache, fetchImpl });
+    let handled = false;
+    const url = path.startsWith("http") ? path : `${ORIGIN}${path}`;
+    listeners.fetch({
+      request: new Request(url, requestInit),
+      respondWith: () => (handled = true),
+    });
+    await flush();
+    expect(handled).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("still caches the public API (no Authorization header)", async () => {
     const cache = fakeCache();
     const fetchImpl = vi.fn(async () => new Response("[]"));
@@ -164,5 +192,63 @@ describe("service worker and login data", () => {
     await dispatchFetch(listeners.fetch, "/api/events");
     await flush();
     expect(cache.put).toHaveBeenCalledOnce();
+  });
+});
+
+describe("service worker offline API answers", () => {
+  it("serves the cached API answer offline with the stale header", async () => {
+    const cache = fakeCache();
+    cache.match = vi.fn(
+      async () =>
+        new Response('{"events":[]}', {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const offline = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const { listeners } = loadServiceWorker({ cache, fetchImpl: offline });
+    const response = await dispatchFetch(listeners.fetch, "/api/events");
+    expect(response.headers.get(STALE_RESPONSE_HEADER_NAME)).toBe(
+      STALE_RESPONSE_HEADER_VALUE,
+    );
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(await response.text()).toBe('{"events":[]}');
+  });
+
+  it("lets the page's own fallback handle an uncached API request offline", async () => {
+    const offline = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const { listeners } = loadServiceWorker({
+      cache: fakeCache(),
+      fetchImpl: offline,
+    });
+    await expect(
+      dispatchFetch(listeners.fetch, "/api/events?before=x"),
+    ).rejects.toThrow("Failed to fetch");
+  });
+});
+
+describe("service worker activation", () => {
+  it("deletes only this worker's caches from earlier builds", async () => {
+    const { sandbox } = loadServiceWorker({
+      cache: fakeCache(),
+      fetchImpl: vi.fn(),
+    });
+    sandbox.caches.keys = vi.fn(async () => [
+      "cm-shell-dev",
+      "cm-api-dev",
+      "cm-shell-build-old",
+      "cm-api-build-old",
+      "another-site-cache",
+    ]);
+    sandbox.caches.delete = vi.fn(async () => true);
+    await sandbox.deleteOldCaches();
+    expect(sandbox.caches.delete.mock.calls.map(([name]) => name)).toEqual([
+      "cm-shell-build-old",
+      "cm-api-build-old",
+    ]);
   });
 });

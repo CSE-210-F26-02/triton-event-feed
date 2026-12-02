@@ -111,6 +111,42 @@ async function fetchEventPages(context, start) {
 }
 
 /**
+ * Whether a failed load may be answered from the saved unfiltered list instead: the
+ * request was narrowed to a date range and failed because the network is unreachable
+ * with nothing saved for that exact URL.
+ * @param {unknown} error - why the narrowed load failed
+ * @param {PageRequest} pageRequest - the load that failed
+ * @returns {boolean} - true when the unfiltered list should be tried
+ */
+function canFallBackToUnfilteredList(error, pageRequest) {
+  return Boolean(error?.offline && pageRequest.dateRange);
+}
+
+/**
+ * Fetch the pages for a load. Offline, a date-filtered request has a URL that was never
+ * saved (its `before`/`after` change with the selection), so when it fails the same
+ * filters are asked for without the date range: the service worker or the API cache
+ * can answer that from the last unfiltered list (marked stale like any saved answer),
+ * and visibleEvents() still keeps only the selected days. As before the date range was
+ * sent, every page of that list is followed, so a next page that was never loaded
+ * still makes the load fail offline.
+ * @param {EventsContext} context - the controller's dependencies
+ * @param {PageRequest} pageRequest - what to ask for
+ * @returns {Promise<{events: object[], cursor: string|null, stale: boolean,
+ *   savedAt: number|null}|null>} - the merged pages, or null when a newer load started
+ * @throws {Error} when the API fails and no saved list can answer instead
+ */
+async function fetchEventPagesWithOfflineFallback(context, pageRequest) {
+  try {
+    return await fetchEventPages(context, pageRequest);
+  } catch (error) {
+    if (!canFallBackToUnfilteredList(error, pageRequest)) throw error;
+    if (!pageRequest.isCurrent()) return null;
+    return fetchEventPages(context, { ...pageRequest, dateRange: null });
+  }
+}
+
+/**
  * Load events for the current filters into the store.
  * @param {EventsContext} context - the controller's dependencies
  * @param {{append?: boolean}} [options] - append: add the next page ("Load more")
@@ -124,7 +160,7 @@ async function loadEvents(context, { append = false } = {}) {
   const pageRequest = pageRequestFor(context, append, isCurrent);
   store.set({ loading: true, error: null });
   try {
-    const page = await fetchEventPages(context, pageRequest);
+    const page = await fetchEventPagesWithOfflineFallback(context, pageRequest);
     if (!page) return;
     store.set({
       events: append

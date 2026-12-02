@@ -5,8 +5,14 @@ import { inlineStylesheetPlugin } from "./build/inlineStylesheetBuild.js";
 import { mapResourceHintsPlugin } from "./build/mapResourceHintsBuild.js";
 import {
   SERVICE_WORKER_FILE_NAME,
+  serviceWorkerDevServerPlugin,
   serviceWorkerPlugin,
 } from "./build/serviceWorkerBuild.js";
+
+/** The hand-written service worker (frontend/sw.js) the two plugins below fill in. */
+const SERVICE_WORKER_SOURCE_PATH = fileURLToPath(
+  new URL(`./${SERVICE_WORKER_FILE_NAME}`, import.meta.url),
+);
 
 /** Folder `vite build` writes the site to; the FastAPI backend serves it. */
 const BUILD_OUTPUT_DIR = "dist";
@@ -43,10 +49,8 @@ export default defineConfig({
     // dist/index.html.
     mapResourceHintsPlugin(),
     // Emits dist/sw.js with a precache list of the hashed build files.
-    serviceWorkerPlugin({
-      sourcePath: fileURLToPath(
-        new URL(`./${SERVICE_WORKER_FILE_NAME}`, import.meta.url),
-      ),
-    }),
+    serviceWorkerPlugin({ sourcePath: SERVICE_WORKER_SOURCE_PATH }),
+    // Serves sw.js on the dev server with a precache list of the source files.
+    serviceWorkerDevServerPlugin({ sourcePath: SERVICE_WORKER_SOURCE_PATH }),
   ],
 });

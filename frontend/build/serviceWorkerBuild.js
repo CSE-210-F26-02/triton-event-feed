@@ -1,26 +1,55 @@
 /**
- * Build-time support for the service worker (sw.js).
+ * Build-time and dev-server support for the service worker (sw.js).
  *
  * `vite build` renames every bundled file with a content hash
- * (e.g. assets/index-BGWvOKFA.js), so the hand-written precache list in sw.js
- * cannot name them. This Vite plugin emits dist/sw.js with:
- *   - SHELL: every file of the build, so the app still opens offline, and
+ * (e.g. assets/index-BGWvOKFA.js), so sw.js cannot name them itself. sw.js is a
+ * classic script that Vite does not bundle, so it cannot import shared constants
+ * either. Both are written into it here, by replacing its `const NAME = ...;` lines:
+ *   - SHELL: the files to precache, so the app still opens offline;
  *   - VERSION: a hash of the build, so each deploy gets fresh caches and the
- *     old ones (an old frontend) are deleted when the new worker activates.
+ *     old ones (an old frontend) are deleted when the new worker activates;
+ *   - STALE_RESPONSE_HEADER_NAME / _VALUE: the header that marks a cached API answer,
+ *     from src/serviceWorkerContract.js (which api.js reads too).
+ * serviceWorkerPlugin emits dist/sw.js for a build. serviceWorkerDevServerPlugin serves
+ * /sw.js on the dev server with VERSION "dev" and a SHELL of the source files read from
+ * disk, so moving a source file never needs an edit to sw.js.
  * @module serviceWorkerBuild
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import {
+  STALE_RESPONSE_HEADER_NAME,
+  STALE_RESPONSE_HEADER_VALUE,
+} from "../src/serviceWorkerContract.js";
 
 /** Name of the service worker, in the source folder and in dist/. */
 export const SERVICE_WORKER_FILE_NAME = "sw.js";
 
-/** Matches the `const VERSION = ...;` line of sw.js. */
-const VERSION_DECLARATION = /^const VERSION = .*;$/m;
+/** A constant name sw.js may have replaced, e.g. "VERSION" (upper case and "_" only). */
+const INJECTABLE_CONSTANT_NAME = /^[A-Z][A-Z_]*$/;
 
-/** Matches the whole `const SHELL = [ ... ];` array of sw.js. */
-const SHELL_DECLARATION = /^const SHELL = \[[\s\S]*?\];$/m;
+/** VERSION on the dev server, whose files are not content-hashed. */
+export const DEV_SERVER_VERSION = "dev";
+
+/** Source folders (relative to the Vite root) the dev server's SHELL precaches. */
+const DEV_SHELL_SOURCE_FOLDERS = ["src", "assets"];
+
+/** Files the dev server's SHELL leaves out: tests never load in the app. */
+const DEV_SHELL_EXCLUDED_FILE = /\.test\.js$/;
+
+/** Files directly in the Vite root that the dev server's SHELL precaches: stylesheets. */
+const DEV_SHELL_ROOT_FILE = /\.css$/;
+
+/** The site root's URL path, where the dev server serves a relative `base` from. */
+const ROOT_URL_PATH = "/";
+
+/** Response headers for the dev server's sw.js. */
+const JAVASCRIPT_CONTENT_TYPE = "text/javascript; charset=utf-8";
+const NO_CACHE = "no-cache";
+
+/** Origin used only to parse the dev server's relative request URLs. */
+const URL_PARSING_ORIGIN = "http://dev-server.invalid";
 
 /** Characters of the SHA-256 digest kept in VERSION. */
 const VERSION_HASH_LENGTH = 12;
@@ -71,30 +100,63 @@ export function buildVersion(contentsByFileName) {
 }
 
 /**
- * Replace VERSION and SHELL in the sw.js source.
- * @param {string} source the contents of frontend/sw.js
- * @param {{version: string, shell: string[]}} build what to inject
- * @returns {string} the service worker for dist/
- * @throws {Error} when sw.js no longer declares VERSION or SHELL as expected
+ * Matches one top-level `const NAME = ...;` declaration of sw.js, over several lines
+ * for an array (up to the first line that ends with ";").
+ * @param {string} constantName - e.g. "SHELL"
+ * @returns {RegExp} - the declaration's pattern
+ * @throws {TypeError} when the name is not an upper-case constant name
+ */
+function constantDeclarationPattern(constantName) {
+  if (!INJECTABLE_CONSTANT_NAME.test(constantName))
+    throw new TypeError(`Not a constant name: ${constantName}`);
+  return new RegExp(`^const ${constantName} = [\\s\\S]*?;$`, "m");
+}
+
+/**
+ * Replace one `const NAME = ...;` declaration with a JSON value (arrays are written one
+ * entry per line, so dist/sw.js stays readable).
+ * @param {string} source - the service worker source
+ * @param {string} constantName - e.g. "VERSION"
+ * @param {unknown} value - the JSON-serializable value to write
+ * @returns {string} - the source with that declaration replaced
+ * @throws {Error} when the source does not declare the constant
+ */
+export function replaceConstantDeclaration(source, constantName, value) {
+  const declaration = constantDeclarationPattern(constantName);
+  if (!declaration.test(source))
+    throw new Error(
+      `${SERVICE_WORKER_FILE_NAME}: no "const ${constantName} = ...;" declaration`,
+    );
+  const serializedValue = Array.isArray(value)
+    ? JSON.stringify(value, null, 2)
+    : JSON.stringify(value);
+  // A replacer function, so "$" in a value is never read as a replacement pattern.
+  return source.replace(
+    declaration,
+    () => `const ${constantName} = ${serializedValue};`,
+  );
+}
+
+/**
+ * Write VERSION, SHELL and the stale-header constants (from
+ * src/serviceWorkerContract.js) into the sw.js source.
+ * @param {string} source - the contents of frontend/sw.js
+ * @param {{version: string, shell: string[]}} build - the version and precache list
+ * @returns {string} - the service worker to serve
+ * @throws {Error} when sw.js no longer declares one of the constants
  */
 export function injectIntoServiceWorker(source, { version, shell }) {
-  if (!VERSION_DECLARATION.test(source))
-    throw new Error(
-      `${SERVICE_WORKER_FILE_NAME}: no "const VERSION = ...;" line`,
-    );
-  if (!SHELL_DECLARATION.test(source))
-    throw new Error(
-      `${SERVICE_WORKER_FILE_NAME}: no "const SHELL = [...];" array`,
-    );
-  return source
-    .replace(
-      VERSION_DECLARATION,
-      () => `const VERSION = ${JSON.stringify(version)};`,
-    )
-    .replace(
-      SHELL_DECLARATION,
-      () => `const SHELL = ${JSON.stringify(shell, null, 2)};`,
-    );
+  const valuesByConstantName = {
+    VERSION: version,
+    SHELL: shell,
+    STALE_RESPONSE_HEADER_NAME,
+    STALE_RESPONSE_HEADER_VALUE,
+  };
+  return Object.entries(valuesByConstantName).reduce(
+    (injectedSource, [constantName, value]) =>
+      replaceConstantDeclaration(injectedSource, constantName, value),
+    source,
+  );
 }
 
 /**
@@ -133,8 +195,9 @@ function bundleContents(bundle) {
 }
 
 /**
- * Vite plugin that emits dist/sw.js with the build's VERSION and SHELL.
- * Only runs for `vite build`; the dev server serves frontend/sw.js unchanged.
+ * Vite plugin that emits dist/sw.js with the build's VERSION, SHELL and the shared
+ * stale header. Only runs for `vite build` (the dev server uses
+ * serviceWorkerDevServerPlugin).
  * @param {{sourcePath: string}} options - sourcePath: the hand-written sw.js
  * @returns {import("vite").Plugin} - the plugin to list in vite.config.mjs
  */
@@ -161,6 +224,139 @@ export function serviceWorkerPlugin({ sourcePath }) {
           shell: precacheUrls(Object.keys(contents)),
         }),
       });
+    },
+  };
+}
+
+/**
+ * The files directly inside a folder (not in its sub-folders) whose names match.
+ * @param {string} folder - e.g. the Vite root
+ * @param {RegExp} fileNamePattern - which file names to keep, e.g. /\.css$/
+ * @returns {string[]} - the matching file names; [] when the folder does not exist
+ */
+export function listTopLevelFiles(folder, fileNamePattern) {
+  let entries;
+  try {
+    entries = readdirSync(folder, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  return entries
+    .filter((entry) => entry.isFile() && fileNamePattern.test(entry.name))
+    .map((entry) => entry.name);
+}
+
+/**
+ * The dev server's SHELL: the page, the public files, the root stylesheets and every
+ * file under DEV_SHELL_SOURCE_FOLDERS, read from disk (tests left out).
+ * @param {{rootDir: string, publicDir?: string}} folders - the Vite root and the
+ *   public folder (its files are served at the root)
+ * @returns {string[]} - "./"-relative URLs, the page first (see precacheUrls)
+ * @throws {TypeError} when rootDir is not a non-empty string
+ */
+export function devShellUrls({ rootDir, publicDir } = {}) {
+  if (typeof rootDir !== "string" || !rootDir)
+    throw new TypeError("devShellUrls expects the Vite root folder");
+  const sourceFiles = DEV_SHELL_SOURCE_FOLDERS.flatMap((folderName) =>
+    listFiles(path.join(rootDir, folderName)).map(
+      (fileName) => `${folderName}/${fileName}`,
+    ),
+  ).filter((fileName) => !DEV_SHELL_EXCLUDED_FILE.test(fileName));
+  const publicFiles = publicDir ? listFiles(publicDir) : [];
+  return precacheUrls([
+    ...publicFiles,
+    ...listTopLevelFiles(rootDir, DEV_SHELL_ROOT_FILE),
+    ...sourceFiles,
+  ]);
+}
+
+/**
+ * The URL path the dev server serves the worker at, under Vite's `base`.
+ * @param {string|undefined} basePath - Vite's base, e.g. "/" or "/app/"; a relative
+ *   base such as "./" is served from "/" on the dev server
+ * @returns {string} - e.g. "/sw.js"
+ */
+export function devServiceWorkerPath(basePath) {
+  const absoluteBase =
+    typeof basePath === "string" && basePath.startsWith(ROOT_URL_PATH)
+      ? basePath
+      : ROOT_URL_PATH;
+  return path.posix.join(absoluteBase, SERVICE_WORKER_FILE_NAME);
+}
+
+/**
+ * The path part of a request URL, or null when it cannot be parsed.
+ * @param {string|undefined} requestUrl - e.g. "/sw.js?v=1"
+ * @returns {string|null} - e.g. "/sw.js"
+ */
+function requestPathOf(requestUrl) {
+  if (typeof requestUrl !== "string") return null;
+  try {
+    return new URL(requestUrl, URL_PARSING_ORIGIN).pathname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Connect middleware that answers the worker's URL with the dev version of sw.js, read
+ * from disk on every request, so edits and moved files show up without a restart.
+ * @param {{sourcePath: string, workerPath: string, rootDir: string,
+ *   publicDir?: string}} options - the hand-written sw.js, the URL path to answer, and
+ *   the Vite root and public folder
+ * @returns {(request: {url?: string}, response: object, next: Function) => void} - the
+ *   middleware (other requests go on to `next`; a failure is passed to it)
+ */
+export function devServiceWorkerMiddleware({
+  sourcePath,
+  workerPath,
+  rootDir,
+  publicDir,
+}) {
+  return (request, response, next) => {
+    if (requestPathOf(request?.url) !== workerPath) return next();
+    let workerSource;
+    try {
+      workerSource = injectIntoServiceWorker(readFileSync(sourcePath, "utf8"), {
+        version: DEV_SERVER_VERSION,
+        shell: devShellUrls({ rootDir, publicDir }),
+      });
+    } catch (error) {
+      return next(error);
+    }
+    response.setHeader("Content-Type", JAVASCRIPT_CONTENT_TYPE);
+    response.setHeader("Cache-Control", NO_CACHE);
+    response.end(workerSource);
+  };
+}
+
+/**
+ * Vite plugin that serves sw.js on the dev server with the shared constants and a
+ * SHELL derived from the source folders (see devShellUrls). Builds use
+ * serviceWorkerPlugin instead.
+ * @param {{sourcePath: string}} options - sourcePath: the hand-written sw.js
+ * @returns {import("vite").Plugin} - the plugin to list in vite.config.mjs
+ */
+export function serviceWorkerDevServerPlugin({ sourcePath }) {
+  let resolvedConfig = null;
+  return {
+    name: "triton-service-worker-dev-server",
+    apply: "serve",
+    configResolved(config) {
+      resolvedConfig = config;
+    },
+    configureServer(server) {
+      // Added now (not in a returned hook), so it runs before Vite's own static file
+      // middleware would serve sw.js unchanged.
+      server.middlewares.use(
+        devServiceWorkerMiddleware({
+          sourcePath,
+          workerPath: devServiceWorkerPath(resolvedConfig?.base),
+          rootDir: resolvedConfig?.root ?? path.dirname(sourcePath),
+          publicDir: resolvedConfig?.publicDir,
+        }),
+      );
     },
   };
 }

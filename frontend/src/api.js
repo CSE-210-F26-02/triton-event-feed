@@ -8,6 +8,10 @@
  * @module api
  */
 import { createCache } from "./cache.js";
+import {
+  STALE_RESPONSE_HEADER_NAME,
+  STALE_RESPONSE_HEADER_VALUE,
+} from "./serviceWorkerContract.js";
 
 /** Error for non-2xx responses (and offline with nothing cached). */
 export class ApiError extends Error {
@@ -52,10 +56,6 @@ export const DEFAULT_TIMEOUT_MS = 8000;
 /** HTTP statuses the client treats specially. */
 const HTTP_NO_CONTENT = 204;
 const HTTP_FIRST_SERVER_ERROR = 500;
-
-/** Header the service worker (sw.js) adds to responses it served from its cache. */
-const STALE_HEADER = "x-cm-stale";
-const STALE_HEADER_VALUE = "1";
 
 /**
  * The Authorization header carrying a service auth token (proof of which account is
@@ -200,7 +200,8 @@ async function get(client, path, params, { useCache = true, headers } = {}) {
   if (!response.ok) throw await errorFrom(response);
   const responseBody = await parse(response);
   const servedFromWorkerCache =
-    response.headers?.get?.(STALE_HEADER) === STALE_HEADER_VALUE;
+    response.headers?.get?.(STALE_RESPONSE_HEADER_NAME) ===
+    STALE_RESPONSE_HEADER_VALUE;
   if (useCache && !servedFromWorkerCache)
     client.cache.set(requestUrl, responseBody);
   return { data: responseBody, stale: servedFromWorkerCache };
