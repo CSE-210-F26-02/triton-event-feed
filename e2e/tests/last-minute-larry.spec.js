@@ -2,9 +2,9 @@
 import { test, expect } from '@playwright/test';
 import { card, createEvent, openFeed } from './helpers.js';
 
-test('attendee gets a live notice when Larry changes the location', async ({ browser }) => {
-  const larry = await (await browser.newContext()).newPage();
-  const attendee = await (await browser.newContext()).newPage();
+test('attendee gets a live notice when Larry changes the location', async ({ browser, baseURL }) => {
+  const larry = await (await browser.newContext({ baseURL })).newPage();
+  const attendee = await (await browser.newContext({ baseURL })).newPage();
   const name = `Larry's Picnic ${Date.now()}`;
 
   await openFeed(larry);
@@ -17,7 +17,7 @@ test('attendee gets a live notice when Larry changes the location', async ({ bro
 
   // Larry edits the event: the tables were taken, moving to Kellogg Park.
   await larry.getByRole('button', { name }).click();
-  await larry.getByRole('dialog').getByRole('button', { name: 'Edit' }).click();
+  await larry.getByRole('region', { name: 'Event details' }).getByRole('button', { name: 'Edit' }).click();
   const form = larry.getByRole('dialog').filter({ has: larry.getByLabel('Location name') });
   await form.getByLabel('Location name').fill('Kellogg Park');
   await form.getByRole('button', { name: 'Save changes' }).click();

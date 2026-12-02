@@ -1,18 +1,23 @@
 /**
- * Event detail <dialog>: full description and the announcement list from GET /api/event.
+ * Inline event details with the full description and event updates.
  * @module views/detailView
  */
-import { closeDialog, h, openDialog, safeHttpUrl } from "../dom.js";
+import { h, safeHttpUrl } from "../dom.js";
 import { isUpdated } from "../filters.js";
-import {
-  formatDateTime,
-  formatTimeWindow,
-  osmUrl,
-  statusBadges,
-} from "../format.js";
+import { formatDateTime, osmUrl, statusBadges } from "../format.js";
+
+function detailField(label, value, className) {
+  if (!value) return null;
+  return h(
+    "div",
+    { class: "detail__field" },
+    h("dt", null, `${label}:`),
+    h("dd", { class: className }, value),
+  );
+}
 
 /**
- * Render the dialog body for an event.
+ * Render the detail body for an event.
  * @param {object} ev EventView & {updates}
  * @param {{canEdit?: boolean, onEdit?: (ev: object) => void, onDelete?: (ev: object) => void,
  *   stale?: boolean, locale?: string, timeZone?: string}} [opts]
@@ -21,6 +26,15 @@ import {
 export function renderDetail(ev, opts = {}) {
   const href = osmUrl(ev);
   const source = safeHttpUrl(ev.sourceUrl);
+  const location = href
+    ? h(
+        "a",
+        { href, target: "_blank", rel: "noopener noreferrer" },
+        ev.location?.name || "View on map",
+      )
+    : ev.location?.name;
+  const time = (iso) =>
+    iso ? h("time", { datetime: iso }, formatDateTime(iso, opts)) : null;
   const badges = statusBadges(ev.status);
   const updates = [...(ev.updates || [])].sort(
     (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
@@ -43,39 +57,31 @@ export function renderDetail(ev, opts = {}) {
         "This event has ended.",
       ),
     h(
-      "p",
-      null,
-      h(
-        "time",
-        { datetime: ev.startsAt },
-        formatTimeWindow(ev.startsAt, ev.endsAt, opts),
-      ),
-    ),
-    h(
-      "p",
-      null,
-      href
-        ? h(
+      "dl",
+      { class: "detail__fields" },
+      detailField("Starts", time(ev.startsAt)),
+      detailField("Ends", time(ev.endsAt)),
+      detailField("Location", location),
+      detailField("Address", ev.location?.address),
+      detailField("Group", ev.group),
+      detailField("Description", ev.description, "detail__desc"),
+      detailField(
+        "Event page",
+        source &&
+          h(
             "a",
-            { href, target: "_blank", rel: "noopener noreferrer" },
-            ev.location?.name,
-          )
-        : ev.location?.name,
-      ev.location?.address &&
-        h("span", { class: "muted" }, ` — ${ev.location.address}`),
+            { href: source, target: "_blank", rel: "noopener noreferrer" },
+            "Open event page",
+          ),
+      ),
+      detailField("Posted by", ev.authorHandle && `@${ev.authorHandle}`),
     ),
-    ev.group && h("p", { class: "card__group" }, ev.group),
-    ev.authorHandle &&
-      h("p", { class: "muted" }, `Posted by @${ev.authorHandle}`),
-    ev.description && h("p", { class: "detail__desc" }, ev.description),
-    source &&
+    ev.tags?.length > 0 &&
       h(
-        "p",
-        null,
-        h(
-          "a",
-          { href: source, target: "_blank", rel: "noopener noreferrer" },
-          "Event page",
+        "ul",
+        { class: "chips", "aria-label": "Tags" },
+        ev.tags.map((tag) =>
+          h("li", null, h("span", { class: "chip detail__tag" }, `#${tag}`)),
         ),
       ),
     h(
@@ -124,71 +130,96 @@ export function renderDetail(ev, opts = {}) {
 }
 
 /**
- * Create the detail dialog controller.
- * @param {{api: {getEvent(uri: string): Promise<{data: object, stale: boolean}>},
- *   canEdit?: (ev: object) => boolean, onEdit?: (ev: object) => void, onDelete?: (ev: object) => void}} deps
- * @returns {{open(uri: string): Promise<void>, close(): void, element: HTMLDialogElement}}
+ * Create the inline detail controller.
+ * @param {{root: HTMLElement, api: {getEvent(uri: string): Promise<{data: object, stale: boolean}>},
+ *   canEdit?: (ev: object) => boolean, onEdit?: (ev: object) => void, onDelete?: (ev: object) => void,
+ *   onOpenUri?: (uri: string) => void, onClose?: () => void,
+ *   onToggleSubscribe?: (uri: string) => Promise<void>}} deps
+ * @returns {{open(uri: string): Promise<void>, close(): void, element: HTMLElement,
+ *   renderSubscriptions(subscribed: Set<string>): void}}
  */
 export function createDetailView({
+  root,
   api,
   canEdit = () => false,
   onEdit,
   onDelete,
   onOpenUri,
   onClose,
+  onToggleSubscribe,
 }) {
-  const body = h("div", { class: "dialog__body" });
+  let requestId = 0;
+  let subscribed = new Set();
+  let subscription = null;
+
+  function renderSubscriptions(next) {
+    subscribed = next;
+    if (!subscription) return;
+    const { uri, button } = subscription;
+    const isSubscribed = subscribed.has(uri);
+    button.setAttribute("aria-pressed", String(isSubscribed));
+    button.textContent = isSubscribed ? "Subscribed" : "Subscribe";
+  }
+
   const close = () => {
-    closeDialog(dialog);
+    if (root.hidden) return;
+    requestId++;
+    subscription = null;
+    root.hidden = true;
+    root.replaceChildren();
     onClose?.();
   };
-  const dialog = h(
-    "dialog",
-    { class: "dialog", "aria-labelledby": "detail-title" },
-    h(
-      "button",
-      {
-        type: "button",
-        class: "btn dialog__close",
-        "aria-label": "Close",
-        onclick: close,
-      },
-      "×",
-    ),
-    body,
-  );
-  dialog.addEventListener("close", () => onClose?.());
 
   async function open(uri) {
+    const currentRequest = ++requestId;
+    subscription = null;
     onOpenUri?.(uri);
-    body.replaceChildren(
-      h("p", { id: "detail-title", role: "status" }, "Loading…"),
-    );
-    openDialog(dialog);
+    root.replaceChildren(h("p", { role: "status" }, "Loading…"));
+    root.hidden = false;
+    root.scrollTop = 0;
+    root.focus({ preventScroll: true });
     try {
       const { data, stale } = await api.getEvent(uri);
-      body.replaceChildren(
-        ...renderDetail(data, {
-          stale,
-          canEdit: canEdit(data),
-          onEdit: (ev) => {
-            close();
-            onEdit?.(ev);
+      if (currentRequest !== requestId) return;
+      const fields = renderDetail(data, {
+        stale,
+        canEdit: canEdit(data),
+        onEdit: (ev) => {
+          close();
+          onEdit?.(ev);
+        },
+        onDelete: (ev) => {
+          close();
+          onDelete?.(ev);
+        },
+      });
+      if (onToggleSubscribe) {
+        const button = h("button", {
+          type: "button",
+          class: "btn btn--gold",
+          onclick: async () => {
+            button.disabled = true;
+            try {
+              await onToggleSubscribe(uri);
+            } finally {
+              button.disabled = false;
+            }
           },
-          onDelete: (ev) => {
-            close();
-            onDelete?.(ev);
-          },
-        }).filter(Boolean),
-      );
+        });
+        subscription = { uri, button };
+        renderSubscriptions(subscribed);
+        fields.push(h("div", { class: "card__actions" }, button));
+      }
+      root.replaceChildren(h("div", { class: "card" }, fields));
     } catch (err) {
+      if (currentRequest !== requestId) return;
       const msg =
         err?.status === 404
           ? "This event is no longer available."
           : "Could not load this event.";
-      body.replaceChildren(h("p", { id: "detail-title", role: "alert" }, msg));
+      root.replaceChildren(h("p", { role: "alert" }, msg));
     }
   }
 
-  return { open, close, element: dialog };
+  return { open, close, element: root, renderSubscriptions };
 }

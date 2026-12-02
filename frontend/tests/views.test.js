@@ -52,6 +52,66 @@ describe("mapView.buildMarkers", () => {
     }).show([]);
     expect(root.querySelector("[role=alert]")).not.toBeNull();
   });
+
+  it("zooms on card or pin selection and keeps the selected pin on Back", async () => {
+    const L = fakeLeaflet();
+    const root = document.createElement("div");
+    const onSelect = vi.fn();
+    const view = createMapView(root, { load: async () => L, onSelect });
+    const first = sampleEvent();
+    const second = sampleEvent({
+      uri: "second-event",
+      location: { name: "Second location", lat: 32.88, lng: -117.23 },
+    });
+    view.focusEvent(first.uri);
+    await view.show([first, second]);
+    const map = L.map.mock.results[0].value;
+    const [firstPin, secondPin] = L.marker.mock.results.map(
+      ({ value }) => value,
+    );
+    const selected = "event-map-pin--selected";
+    const bounds = [
+      [32.8797, -117.2362],
+      [32.88, -117.23],
+    ];
+    const padding = {
+      paddingTopLeft: [37, 54],
+      paddingBottomRight: [37, 26],
+    };
+    expect(map.fitBounds).toHaveBeenCalledWith(
+      bounds,
+      expect.objectContaining(padding),
+    );
+    expect(map.flyTo).toHaveBeenCalledWith([32.8797, -117.2362], 18, {
+      duration: 0.7,
+    });
+    expect(firstPin.getElement().classList.contains(selected)).toBe(true);
+
+    secondPin.getElement().click();
+    expect(onSelect).toHaveBeenCalledWith(second.uri);
+    expect(firstPin.getElement().classList.contains(selected)).toBe(false);
+    expect(secondPin.getElement().classList.contains(selected)).toBe(true);
+    expect(map.flyTo).toHaveBeenLastCalledWith([32.88, -117.23], 18, {
+      duration: 0.7,
+    });
+
+    view.focusEvent(second.uri);
+    expect(map.flyTo).toHaveBeenCalledTimes(2);
+
+    view.restoreOverview();
+    expect(map.flyToBounds).toHaveBeenCalledWith(
+      bounds,
+      expect.objectContaining({ ...padding, duration: 0.7 }),
+    );
+    expect(firstPin.getElement().classList.contains(selected)).toBe(false);
+    expect(secondPin.getElement().classList.contains(selected)).toBe(true);
+
+    view.focusEvent(first.uri);
+    view.restoreOverview();
+    expect(map.flyToBounds).toHaveBeenCalledTimes(2);
+    expect(firstPin.getElement().classList.contains(selected)).toBe(true);
+    expect(secondPin.getElement().classList.contains(selected)).toBe(false);
+  });
 });
 
 function fakeLeaflet() {
@@ -59,21 +119,29 @@ function fakeLeaflet() {
     addTo() {
       return this;
     },
-    bindPopup() {
-      return this;
-    },
-    setView() {
-      return this;
-    },
+    setView: vi.fn().mockReturnThis(),
     clearLayers() {},
     invalidateSize() {},
-    fitBounds() {},
+    fitBounds: vi.fn(),
+    getZoom: () => 15,
+    flyTo: vi.fn(),
+    flyToBounds: vi.fn(),
   });
   return {
     map: vi.fn(chain),
     tileLayer: vi.fn(chain),
     layerGroup: vi.fn(chain),
-    marker: vi.fn(chain),
+    divIcon: vi.fn(),
+    marker: vi.fn((coords) => {
+      const element = document.createElement("div");
+      return {
+        ...chain(),
+        getElement: () => element,
+        getLatLng: () => coords,
+        setZIndexOffset: vi.fn(),
+        on: (name, listener) => element.addEventListener(name, listener),
+      };
+    }),
   };
 }
 
@@ -123,10 +191,36 @@ describe("detailView", () => {
         throw Object.assign(new Error("nf"), { status: 404 });
       }),
     };
-    const v = createDetailView({ api });
+    const v = createDetailView({
+      api,
+      root: document.createElement("section"),
+    });
     await v.open("at://x");
     expect(api.getEvent).toHaveBeenCalledWith("at://x");
     expect(v.element.textContent).toContain("no longer available");
+  });
+
+  it("toggles a subscription from the bottom of the open detail", async () => {
+    const event = sampleEvent();
+    const onToggleSubscribe = vi.fn(async (uri) => {
+      view.renderSubscriptions(new Set([uri]));
+    });
+    const view = createDetailView({
+      api: { getEvent: async () => ({ data: event }) },
+      root: document.createElement("section"),
+      onToggleSubscribe,
+    });
+    await view.open(event.uri);
+    const button =
+      view.element.firstElementChild.lastElementChild.firstElementChild;
+    expect(button.textContent).toBe("Subscribe");
+    button.click();
+    expect(onToggleSubscribe).toHaveBeenCalledWith(event.uri);
+    expect(button.textContent).toBe("Subscribed");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(view.element.hidden).toBe(false);
+    view.renderSubscriptions(new Set());
+    expect(button.textContent).toBe("Subscribe");
   });
 });
 
@@ -160,8 +254,11 @@ describe("filterBar", () => {
     select.dispatchEvent(new Event("change"));
     expect(onChange).toHaveBeenLastCalledWith({ group: "ACM" });
     const input = root.querySelector("input[type=search]");
+    const clear = root.querySelector('[aria-label="Clear search"]');
+    expect(clear.hidden).toBe(true);
     input.value = "ta";
     input.dispatchEvent(new Event("input"));
+    expect(clear.hidden).toBe(false);
     input.value = "tacos";
     input.dispatchEvent(new Event("input"));
     expect(onChange).toHaveBeenCalledTimes(2);
@@ -169,6 +266,18 @@ describe("filterBar", () => {
     expect(onChange).toHaveBeenLastCalledWith({ q: "tacos" });
     root.querySelector("button.btn").click();
     expect(onChange).toHaveBeenLastCalledWith({ nearMe: true });
+
+    bar.render({ tags: [], group: "", q: "tacos", nearMe: false });
+    input.value = "tacos near campus";
+    input.dispatchEvent(new Event("input"));
+    clear.click();
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(clear.hidden).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith({ q: "" });
+    const callCount = onChange.mock.calls.length;
+    vi.advanceTimersByTime(300);
+    expect(onChange).toHaveBeenCalledTimes(callCount);
     vi.useRealTimers();
   });
 });

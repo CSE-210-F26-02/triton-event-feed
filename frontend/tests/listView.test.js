@@ -77,9 +77,12 @@ describe("renderCard", () => {
     expect(chip.getAttribute("aria-pressed")).toBe("true");
     chip.click();
     card.querySelector("h3 button").click();
+    card.querySelector("time").click();
+    card.querySelector(".card__loc a").click();
     card.querySelector(".card__actions button").click();
     expect(onTagClick).toHaveBeenCalledWith("food");
     expect(onOpen).toHaveBeenCalledWith(ev.uri);
+    expect(onOpen).toHaveBeenCalledTimes(2);
     expect(onToggleSubscribe).toHaveBeenCalledWith(ev.uri);
   });
 });

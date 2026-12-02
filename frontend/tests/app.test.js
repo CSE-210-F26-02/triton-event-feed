@@ -50,11 +50,17 @@ describe("app (smoke)", () => {
       fitBounds: vi.fn(),
     };
     const layer = { addTo: () => layer, clearLayers: vi.fn() };
-    const pin = { bindPopup: () => pin, addTo: vi.fn() };
+    const pin = {
+      addTo: () => pin,
+      getElement: () => document.createElement("div"),
+      getLatLng: () => [32.8797, -117.2362],
+      on: vi.fn(),
+    };
     const leaflet = {
       map: vi.fn(() => map),
       tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
       layerGroup: vi.fn(() => layer),
+      divIcon: vi.fn(),
       marker: vi.fn(() => pin),
     };
     vi.stubGlobal("L", leaflet);

@@ -1,5 +1,5 @@
 import { append, h } from "../dom.js";
-import { dayKey, eventDayKey } from "../filters.js";
+import { dayKey, eventDateSpan, eventDayKey } from "../filters.js";
 
 const emptySelection = () => ({
   mode: "multiple",
@@ -18,13 +18,96 @@ const formatDay = (key) =>
     year: "numeric",
   }).format(new Date(`${key}T12:00:00`));
 
+const QUICK_PICKS = [
+  ["today", "Today"],
+  ["tomorrow", "Tomorrow"],
+  ["weekend", "This weekend"],
+  ["week", "This week"],
+  ["all", "All upcoming"],
+];
+
+function quickSelection(preset, todayKey) {
+  if (preset === "all") return null;
+  // Add calendar days in UTC after determining the Pacific day, so DST
+  // and the browser's time zone do not shift the selected dates.
+  const today = new Date(`${todayKey}T00:00:00Z`);
+  const monday = -((today.getUTCDay() + 6) % 7);
+  const dateAt = (offset) => {
+    const day = new Date(today);
+    day.setUTCDate(day.getUTCDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  if (preset === "today" || preset === "tomorrow") {
+    return {
+      ...emptySelection(),
+      preset,
+      dates: [dateAt(preset === "today" ? 0 : 1)],
+    };
+  }
+  return {
+    ...emptySelection(),
+    preset,
+    mode: "range",
+    start: dateAt(preset === "weekend" ? monday + 5 : monday),
+    end: dateAt(monday + 6),
+  };
+}
+
+const dateValues = (selection) =>
+  selection.mode === "range"
+    ? [`${selection.start}..${selection.end}`]
+    : selection.dates;
+
+function isDateKey(key) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const date = new Date(`${key}T00:00:00Z`);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === key;
+}
+
+/** Read fixed Pacific calendar dates from a shareable URL. */
+export function readDateSelection(params, now = new Date()) {
+  const values = params.getAll("date");
+  const range = values.length === 1 ? values[0].split("..") : [];
+  let selection;
+  if (range.length === 2) {
+    const [start, end] = range;
+    if (!isDateKey(start) || !isDateKey(end) || start > end) return null;
+    selection = { ...emptySelection(), mode: "range", start, end };
+  } else {
+    const dates = [...new Set(values.filter(isDateKey))].sort(compareDates);
+    if (!dates.length) return null;
+    selection = { ...emptySelection(), dates };
+  }
+  const preset = params.get("datePreset");
+  if (QUICK_PICKS.some(([key]) => key === preset)) {
+    const current = quickSelection(preset, eventDayKey(now));
+    if (current && dateValues(current).join() === dateValues(selection).join())
+      selection.preset = preset;
+  }
+  return selection;
+}
+
+/** Update only the date filter parameters on a URL. */
+export function writeDateSelection(params, selection) {
+  params.delete("date");
+  params.delete("datePreset");
+  if (!selection) return;
+  for (const date of dateValues(selection)) params.append("date", date);
+  if (selection.preset) params.set("datePreset", selection.preset);
+}
+
 /** Calendar with draft selections; Apply updates the shared list/map filter. */
-export function createDateFilter(root, { onChange, now = new Date() }) {
-  const todayKey = eventDayKey(now);
-  let month = new Date(`${todayKey.slice(0, 7)}-01T12:00:00`);
+export function createDateFilter(
+  root,
+  { onChange, loadMonthEvents, quickPicksRoot, now },
+) {
+  const todayKey = () => eventDayKey(now ?? new Date());
+  let month = new Date(`${todayKey().slice(0, 7)}-01T12:00:00`);
   let draft = emptySelection();
   let applied = null;
   let isOpen = false;
+  let eventSpans = [];
+  let monthRequest = 0;
   const trigger = h(
     "button",
     {
@@ -61,12 +144,52 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
     },
   });
   root.replaceChildren(trigger, picker);
+  const quickButtons = quickPicksRoot
+    ? QUICK_PICKS.map(([preset, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "date-quick-picks__button",
+            dataset: { preset },
+            onclick: () => onChange(quickSelection(preset, todayKey())),
+          },
+          label,
+        ),
+      )
+    : [];
+  quickPicksRoot?.replaceChildren(...quickButtons);
 
   function close() {
     if (typeof picker.hidePopover === "function") picker.hidePopover();
     picker.hidden = true;
     isOpen = false;
     trigger.setAttribute("aria-expanded", "false");
+  }
+
+  function markEventDays() {
+    for (const button of picker.querySelectorAll("[data-date]")) {
+      const key = button.dataset.date;
+      const hasEvents = eventSpans.some(
+        ([first, last]) => first <= key && key <= last,
+      );
+      button.classList.toggle("date-picker__day--has-events", hasEvents);
+      if (hasEvents)
+        button.setAttribute("aria-description", "Events scheduled");
+      else button.removeAttribute("aria-description");
+    }
+  }
+
+  async function loadEventDays() {
+    if (!loadMonthEvents) return;
+    const request = ++monthRequest;
+    eventSpans = [];
+    markEventDays();
+    const nextMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
+    const events = await loadMonthEvents(dayKey(month), dayKey(nextMonth));
+    if (request !== monthRequest || !isOpen) return;
+    eventSpans = events.map(eventDateSpan).filter(Boolean);
+    markEventDays();
   }
 
   function open() {
@@ -96,6 +219,7 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
     isOpen = true;
     trigger.setAttribute("aria-expanded", "true");
     picker.querySelector('[aria-pressed="true"]')?.focus();
+    void loadEventDays();
   }
 
   function selectDay(key) {
@@ -114,6 +238,7 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
   }
 
   function draw() {
+    const today = todayKey();
     const selected = (key) =>
       draft.mode === "multiple"
         ? draft.dates.includes(key)
@@ -138,10 +263,10 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
           "button",
           {
             type: "button",
-            class: `date-picker__day${key === todayKey ? " date-picker__day--today" : ""}`,
+            class: `date-picker__day${key === today ? " date-picker__day--today" : ""}`,
             "aria-label": formatDay(key),
             "aria-pressed": String(selected(key)),
-            "aria-current": key === todayKey ? "date" : null,
+            "aria-current": key === today ? "date" : null,
             dataset: { date: key },
             onclick: () => selectDay(key),
           },
@@ -167,6 +292,7 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
     const moveMonth = (offset) => {
       month = new Date(month.getFullYear(), month.getMonth() + offset, 1);
       draw();
+      void loadEventDays();
       picker
         .querySelector(
           offset < 0
@@ -195,19 +321,15 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
         "div",
         { class: "date-picker__heading" },
         h("h3", { id: "date-picker-title" }, "Event dates"),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "date-picker__close",
-            "aria-label": "Close calendar",
-            onclick: () => {
-              close();
-              trigger.focus();
-            },
+        h("button", {
+          type: "button",
+          class: "date-picker__close",
+          "aria-label": "Close calendar",
+          onclick: () => {
+            close();
+            trigger.focus();
           },
-          "×",
-        ),
+        }),
       ),
       h(
         "div",
@@ -297,11 +419,14 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
           "button",
           {
             type: "button",
-            class: "btn",
+            class: "btn date-picker__clear",
             onclick: () => {
-              close();
+              draft = { ...emptySelection(), mode: draft.mode };
               onChange(null);
-              trigger.focus();
+              draw();
+              picker
+                .querySelector(".date-picker__clear")
+                .focus({ preventScroll: true });
             },
           },
           "Clear",
@@ -310,10 +435,11 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
           "button",
           {
             type: "button",
-            class: "btn btn--gold",
+            class: "btn btn--gold date-picker__apply",
             disabled: !valid,
             onclick: () => {
-              const next = { ...draft, dates: [...draft.dates] };
+              const { mode, dates, start, end } = draft;
+              const next = { mode, dates: [...dates], start, end };
               close();
               onChange(next);
               trigger.focus();
@@ -323,10 +449,18 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
         ),
       ),
     ]);
+    markEventDays();
   }
 
   function render(selection) {
     applied = selection;
+    const activePreset = selection ? selection.preset : "all";
+    for (const button of quickButtons) {
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.preset === activePreset),
+      );
+    }
     const label = !selection
       ? "Choose event dates"
       : selection.mode === "range"
