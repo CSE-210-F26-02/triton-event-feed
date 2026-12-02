@@ -211,7 +211,10 @@ def _build_lifespan(
         """
         store = SqliteStore(settings.database_path)
         notifier = SubscriptionNotifier(store)
-        resolver = HandleResolver()
+        # One DID-document cache for both handle lookup and service auth,
+        # so an account's document is downloaded once, not twice.
+        did_documents = DidDocumentFetcher()
+        resolver = HandleResolver(did_documents)
         listener_changes = ListenerChangeSignal()
         processor = CommitProcessor(
             store,
@@ -219,7 +222,7 @@ def _build_lifespan(
             resolver,
             on_listeners_changed=listener_changes.notify,
         )
-        signing_keys = _build_signing_key_resolver(settings)
+        signing_keys = _build_signing_key_resolver(settings, did_documents)
         app.state.settings, app.state.store = settings, store
         app.state.notifier, app.state.processor = notifier, processor
         app.state.signing_keys = signing_keys

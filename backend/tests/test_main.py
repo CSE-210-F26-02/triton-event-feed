@@ -340,6 +340,24 @@ def test_site_url_or_development_does_not_warn():
     assert main.warn_about_missing_site_url(make_test_settings()) is False
 
 
+@pytest.mark.parametrize("dev_mode", [False, True])
+def test_handles_and_signing_keys_share_one_did_document_cache(
+    tmp_path, dev_mode
+):
+    settings = make_test_settings(
+        database_path=str(tmp_path / "t.db"), dev_mode=dev_mode
+    )
+    app = create_app(settings, background=False)
+    with TestClient(app):
+        state = app.state
+        handle_documents = state.processor.handle_resolver.did_documents
+        signing_keys = state.signing_keys
+        network_resolver = getattr(
+            signing_keys, "network_resolver", signing_keys
+        )
+        assert network_resolver.did_documents is handle_documents
+
+
 def test_dev_did_documents_route_is_hidden_outside_dev_mode(tmp_path):
     settings = make_test_settings(database_path=str(tmp_path / "t.db"))
     with TestClient(create_app(settings, background=False)) as client:
