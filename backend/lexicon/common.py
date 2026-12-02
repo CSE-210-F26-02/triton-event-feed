@@ -1,12 +1,34 @@
 """
-What every record validator in this package shares: reading a lexicon file,
-the error a broken record raises, and the AT Protocol datetime format.
+What every record validator in this package shares: finding and reading
+lexicon files, the error a broken record raises, the AT Protocol datetime
+format, and the two ways a lexicon measures text.
 
 Each record type's lexicon (its schema) is a JSON file under lexicons/ at
 the repo root, at the path its NSID spells: app.communitymap.event lives in
-lexicons/app/communitymap/event.json. The validators read their limits from
-those files through load_lexicon, so the numbers are never copied into
-Python. (Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md)
+lexicons/app/communitymap/event.json. Standard AT Protocol lexicons that
+ours point at (com.atproto.repo.strongRef) live in lexicon/standard/, at the
+same kind of path. The validators read every rule from those files, so no
+limit is ever copied into Python. (Terms:
+docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md)
+
+Background for newcomers: why no lexicon library
+------------------------------------------------
+The frontend validates with Bluesky's own engine (@atproto/lexicon). No
+Python package does the same job faithfully, so lexicon/schema_checker.py
+walks the lexicon JSON itself. What was checked (December 2026):
+
+- The atproto SDK (already a dependency): atproto_lexicon only parses a
+  lexicon document into Python objects; nothing validates a record against
+  one. Its generated models apply maxLength as a character count (the spec
+  says UTF-8 bytes) and ignore maxGraphemes, and they exist only for
+  Bluesky's own lexicons.
+- lexrpc 3.0 (PyPI, one maintainer): it does validate records, but it
+  stops at the first problem (we report every one), counts graphemes with
+  the `grapheme` package's Unicode 13 table (the `regex` package we use is
+  current), accepts datetimes this backend has always refused (no seconds,
+  "-00:00"), checks the cid format more strictly than we do, and installs
+  18 more packages (requests, websockets, CBOR codecs) the backend does not
+  need. Adopting it would change which records are accepted.
 """
 
 from __future__ import annotations
@@ -23,11 +45,17 @@ import regex
 # backend/lexicon/common.py -> parents[2] is the repo root. Resolving from
 # this file (not the current folder) means it works wherever Python runs.
 LEXICONS_DIRECTORY = Path(__file__).resolve().parents[2] / "lexicons"
+# Standard AT Protocol lexicons that our own ones reference.
+STANDARD_LEXICONS_DIRECTORY = Path(__file__).resolve().parent / "standard"
+# Where find_lexicon looks for a lexicon, in this order.
+LEXICON_DIRECTORIES = (LEXICONS_DIRECTORY, STANDARD_LEXICONS_DIRECTORY)
 LEXICON_FILE_SUFFIX = ".json"
 NSID_SEPARATOR = "."
 # An NSID is dot-separated segments of letters, digits and hyphens, e.g.
 # "app.communitymap.event"; nothing else may reach the file path.
 _NSID_RE = re.compile(r"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$")
+# The name of the definition a record type's lexicon describes it with.
+MAIN_DEFINITION = "main"
 
 # The datetime format every AT Protocol record uses:
 # "2026-12-01T18:00:00.000Z" or "...-08:00".
@@ -41,6 +69,9 @@ _UNKNOWN_TIMEZONE_SUFFIX = "-00:00"
 # Python keeps at most this many digits of fractional seconds.
 _PYTHON_FRACTION_DIGITS = 6
 DATETIME_EXAMPLE = "2026-12-01T18:00:00.000Z"
+
+# One character as a person sees it (an extended grapheme cluster).
+_GRAPHEME_PATTERN = regex.compile(r"\X")
 
 
 class InvalidRecord(ValueError):
@@ -103,6 +134,24 @@ def load_lexicon(
     return lexicon
 
 
+def find_lexicon(
+    nsid: str, lexicon_directories: tuple[Path, ...] = LEXICON_DIRECTORIES
+) -> dict[str, Any]:
+    """
+    Read a lexicon from the first folder that has it: ours first, then the
+    standard AT Protocol ones (e.g. com.atproto.repo.strongRef).
+
+    :param nsid: the lexicon's NSID.
+    :param lexicon_directories: the folders to look in, in order.
+    :returns: the parsed lexicon document (cached and shared: read-only).
+    :raises ValueError: when nsid is malformed or no folder has it.
+    """
+    for lexicons_directory in lexicon_directories:
+        if lexicon_path(nsid, lexicons_directory).is_file():
+            return load_lexicon(nsid, lexicons_directory)
+    raise ValueError(f"no lexicon file for {nsid}")
+
+
 def record_schema(lexicon: dict[str, Any]) -> dict[str, Any]:
     """
     Return the record object a lexicon defines (its defs.main.record).
@@ -110,7 +159,7 @@ def record_schema(lexicon: dict[str, Any]) -> dict[str, Any]:
     :param lexicon: a parsed lexicon document of a record type.
     :returns: the object schema with "required" and "properties".
     """
-    return lexicon["defs"]["main"]["record"]
+    return lexicon["defs"][MAIN_DEFINITION]["record"]
 
 
 def parse_datetime(value: Any) -> datetime | None:
@@ -143,22 +192,6 @@ def parse_datetime(value: Any) -> datetime | None:
         return None
 
 
-def check_datetime(value: Any, field: str) -> list[str]:
-    """
-    Check that a field holds a valid AT Protocol datetime string.
-
-    :param value: the field's value (untrusted).
-    :param field: the field's name, used in the error message.
-    :returns: one message when it is invalid (empty when it is fine).
-    """
-    if parse_datetime(value) is None:
-        return [
-            f"{field} must be a datetime with a timezone, "
-            f'e.g. "{DATETIME_EXAMPLE}"'
-        ]
-    return []
-
-
 def utf8_length(text: str) -> int:
     """
     Measure text the way a lexicon's maxLength does for strings: in UTF-8
@@ -180,7 +213,7 @@ def count_graphemes(text: str) -> int:
     :param text: the text to measure.
     :returns: the number of visible characters.
     """
-    return len(regex.findall(r"\X", text))
+    return len(_GRAPHEME_PATTERN.findall(text))
 
 
 def truncate_text(text: str, max_graphemes: int) -> str:
@@ -194,37 +227,4 @@ def truncate_text(text: str, max_graphemes: int) -> str:
     :param max_graphemes: the most visible characters to keep.
     :returns: the text, shortened when needed.
     """
-    return "".join(regex.findall(r"\X", text)[:max_graphemes])
-
-
-def check_string(value: Any, field: str, rules: dict) -> list[str]:
-    """
-    Check a string against its lexicon rules.
-
-    maxLength and minLength are measured in UTF-8 bytes, and maxGraphemes
-    in visible characters, as the AT Protocol lexicon spec defines them.
-
-    :param value: the field's value (untrusted).
-    :param field: the field's name, used in the error messages.
-    :param rules: the field's rules from the lexicon file.
-    :returns: one message per broken rule (empty when it is fine).
-    """
-    if not isinstance(value, str):
-        return [f"{field} must be a string"]
-
-    min_bytes = rules.get("minLength")
-    max_bytes = rules.get("maxLength")
-    max_chars = rules.get("maxGraphemes")
-    byte_length = utf8_length(value)
-
-    errors = []
-    if min_bytes is not None and byte_length < min_bytes:
-        if min_bytes == 1:
-            errors.append(f"{field} must not be empty")
-        else:
-            errors.append(f"{field} must be at least {min_bytes} bytes")
-    if max_bytes is not None and byte_length > max_bytes:
-        errors.append(f"{field} must be at most {max_bytes} bytes")
-    if max_chars is not None and count_graphemes(value) > max_chars:
-        errors.append(f"{field} must be at most {max_chars} characters")
-    return errors
+    return "".join(_GRAPHEME_PATTERN.findall(text)[:max_graphemes])

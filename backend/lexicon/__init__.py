@@ -10,6 +10,12 @@ does not fit. See docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md.
 Every record type has the same two functions: validate_<type>(record)
 returns a list of problems, and parse_<type>(record) returns the typed model
 or raises a subclass of InvalidRecord listing them.
+
+Layout: schema_checker.py applies a lexicon file's rules by walking its
+JSON; extra_rules.py holds the rules a lexicon cannot express;
+record_validator.py runs both for one record type; event.py, listener.py
+and subscription.py only pick the lexicon and extra rules. common.py says
+why no library is used.
 """
 
 from .common import InvalidRecord

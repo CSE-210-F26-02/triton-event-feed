@@ -1,0 +1,15 @@
+{
+  "description": "lng is -180.5, outside the allowed range of -180 to 180.",
+  "expectedErrorContains": "lng",
+  "record": {
+    "$type": "app.communitymap.event",
+    "name": "Study Jam at Geisel Library",
+    "startsAt": "2026-12-01T18:00:00.000Z",
+    "endsAt": "2026-12-01T21:00:00.000Z",
+    "location": {
+      "lat": "32.8801",
+      "lng": "-180.5"
+    },
+    "createdAt": "2026-11-20T09:30:00.000Z"
+  }
+}

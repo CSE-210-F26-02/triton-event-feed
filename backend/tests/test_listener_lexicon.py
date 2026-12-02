@@ -132,7 +132,21 @@ def test_hashtag_that_normalizes_to_nothing_is_refused(hashtag):
 @pytest.mark.parametrize("subject", [None, 5, "", "https://example.com"])
 def test_subject_must_be_a_record_address(subject):
     errors = validate_listener(make_record(subject=subject))
-    assert errors == ["subject must be the AT URI of a record"]
+    assert errors == ['subject must be a string starting with "at://"']
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "at://did:plc:abc/app.communitymap.event",
+        "at://did:plc:abc/app.communitymap.group/3lbxq7k2",
+    ],
+)
+def test_subject_must_be_an_event_record_address(subject):
+    errors = validate_listener(make_record(subject=subject))
+    assert errors == [
+        "subject must be the AT URI of an app.communitymap.event record"
+    ]
 
 
 def test_parse_listener_returns_the_normalized_model():

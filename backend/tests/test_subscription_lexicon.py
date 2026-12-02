@@ -123,7 +123,9 @@ def test_rejects_empty_or_non_string_cid(invalid_cid):
 def test_rejects_uri_that_is_not_an_event_record(non_event_uri):
     record = make_record(subject={"uri": non_event_uri, "cid": EVENT_CID})
     errors = validate_subscription(record)
-    expected = "subject.uri must point at an app.communitymap.event record"
+    expected = (
+        "subject.uri must be the AT URI of an app.communitymap.event record"
+    )
     assert errors == [expected]
 
 
