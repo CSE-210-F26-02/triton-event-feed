@@ -23,7 +23,7 @@ from collections.abc import Callable
 from models import EventRecord
 from store.sqlite.search_text import build_search_text
 
-MigrationStep = Callable[[sqlite3.Connection], None]
+type MigrationStep = Callable[[sqlite3.Connection], None]
 
 # Tables of the flat lexicon (before version 2), whose events can no longer be
 # read. The index can always be rebuilt (the events themselves live in their

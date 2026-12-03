@@ -59,7 +59,11 @@ target-version = "py312"
 #   D209: its closing """ goes on a line of its own.
 # One-sentence docstrings use the same three-line layout; ruff has no rule for
 # that, so tests/test_docstring_style.py checks it.
-select = ["E", "F", "I", "B", "UP", "D209", "D213"]
+# Modern Python only: UP (pyupgrade, for target-version), PTH (pathlib, not
+# os.path), FURB (refurb: newer standard-library idioms) and C4
+# (comprehensions and literals, not list()/dict() calls). f-strings are the
+# only string formatting (UP031, UP032 and tests/test_string_formatting.py).
+select = ["E", "F", "I", "B", "UP", "PTH", "FURB", "C4", "D209", "D213"]
 
 [build-system]
 requires = ["setuptools>=68"]

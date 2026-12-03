@@ -45,7 +45,7 @@ _NOT_RECORD_KEY_CHARACTERS = re.compile(r"[^a-z0-9]+")
 
 # (record key, author DID, author handle, name, description, place, start
 #  offset in hours, duration in hours, tags, group)
-SeedRow = tuple[
+type SeedRow = tuple[
     str, str, str, str, str, str, float, float, list[str], str | None
 ]
 SEED: list[SeedRow] = [

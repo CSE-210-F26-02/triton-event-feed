@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -68,7 +68,7 @@ class FakeConnect:
         messages = [] if isinstance(script, Exception) else script
 
         @asynccontextmanager
-        async def connection_context() -> AsyncIterator[AsyncIterator[str]]:
+        async def connection_context() -> AsyncGenerator[AsyncIterator[str]]:
             """
             The fake connection's lifetime.
 
@@ -487,7 +487,8 @@ async def test_listener_change_signal_wakes_a_waiter_once() -> None:
     await asyncio.sleep(0)
     assert not waiter.done()
     signal.notify([AUTHOR_DID])
-    await asyncio.wait_for(waiter, timeout=1)
+    async with asyncio.timeout(1):
+        await waiter
     signal.clear()
     second_waiter = asyncio.create_task(signal.wait())
     await asyncio.sleep(0)

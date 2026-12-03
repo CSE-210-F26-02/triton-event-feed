@@ -85,6 +85,6 @@ async def _import_logged(
             clock,
             url_guard=trust_configured_url,
         )
-        logger.info("imported %d events from %s", imported_count, url)
+        logger.info(f"imported {imported_count} events from {url}")
     except Exception as error:  # keep polling other feeds / next round
-        logger.warning("ical import failed for %s: %r", url, error)
+        logger.warning(f"ical import failed for {url}: {error!r}")

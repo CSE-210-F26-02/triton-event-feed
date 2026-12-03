@@ -26,7 +26,7 @@ from tests.service_auth_fakes import (
 )
 from tests.settings_factory import make_test_settings
 
-MakeEvent = Callable[..., IndexedEvent]
+type MakeEvent = Callable[..., IndexedEvent]
 
 # A well-formed CID for test strongRefs (the same as fixtures/event/).
 TEST_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"

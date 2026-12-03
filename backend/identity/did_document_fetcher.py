@@ -70,7 +70,7 @@ DID_DOCUMENT_CACHE_MAX_SIZE = 10_000
 HTTP_GET_METHOD = "GET"
 
 # Checks that a URL is safe to fetch; async so DNS lookups do not block.
-PublicUrlCheck = Callable[[str], Awaitable[bool]]
+type PublicUrlCheck = Callable[[str], Awaitable[bool]]
 
 
 def did_document_url(did: str, plc_url: str = DEFAULT_PLC_URL) -> str | None:
@@ -143,7 +143,7 @@ async def _download_did_document(
         response.raise_for_status()
         body = await _read_capped_body(response, MAX_DID_DOCUMENT_BYTES)
     if body is None:
-        logger.info("DID document of %s is too large", did)
+        logger.info(f"DID document of {did} is too large")
         return None
     document = json.loads(body)
     return document if isinstance(document, dict) else None
@@ -169,12 +169,12 @@ async def _fetch_did_document_unbounded(
     if url is None:
         return None
     if did.startswith(DID_WEB_PREFIX) and not await is_public(url):
-        logger.warning("refusing to fetch %s: host is not public", did)
+        logger.warning(f"refusing to fetch {did}: host is not public")
         return None
     try:
         return await _download_did_document(client, did, url)
     except (httpx.HTTPError, ValueError) as error:
-        logger.info("DID document lookup failed for %s: %r", did, error)
+        logger.info(f"DID document lookup failed for {did}: {error!r}")
         return None
 
 
@@ -204,9 +204,8 @@ async def fetch_did_document(
             )
     except TimeoutError:
         logger.info(
-            "DID document lookup for %s took over %s seconds",
-            did,
-            deadline_seconds,
+            f"DID document lookup for {did} took over {deadline_seconds} "
+            "seconds"
         )
         return None
 

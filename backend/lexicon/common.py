@@ -187,7 +187,7 @@ def parse_datetime(value: Any) -> datetime | None:
         )
         value = value.replace(fraction, "." + digits, 1)
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         return None
 

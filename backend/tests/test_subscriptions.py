@@ -136,7 +136,8 @@ async def next_message(connection) -> str:
     :param connection: the live connection to read.
     :returns: the notification's message.
     """
-    notification = await asyncio.wait_for(anext(connection), timeout=1)
+    async with asyncio.timeout(1):
+        notification = await anext(connection)
     return notification.message
 
 

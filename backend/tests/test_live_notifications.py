@@ -62,7 +62,8 @@ def make_connection(closed_connections: list) -> QueueLiveConnection:
 async def test_a_connection_yields_what_it_was_offered():
     connection = make_connection([])
     assert connection.offer(make_notification("first"))
-    received = await asyncio.wait_for(anext(connection), TEST_TIMEOUT_SECONDS)
+    async with asyncio.timeout(TEST_TIMEOUT_SECONDS):
+        received = await anext(connection)
     assert received.message == "first"
 
 
@@ -176,7 +177,8 @@ async def test_a_slow_client_is_skipped_and_logged(caplog):
         await notifier.publish(EVENT_URI, "updated", "first")
         await notifier.publish(EVENT_URI, "updated", "second")
     assert "slow client" in caplog.text
-    received = await asyncio.wait_for(anext(connection), TEST_TIMEOUT_SECONDS)
+    async with asyncio.timeout(TEST_TIMEOUT_SECONDS):
+        received = await anext(connection)
     assert received.message == "first"
     # Both are stored, so the client still gets "second" when it catches up.
     assert len(store.list_notifications(SUBSCRIBER_DID)) == 2

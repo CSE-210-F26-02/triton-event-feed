@@ -85,8 +85,8 @@ class SubscriptionNotifier:
         for connection in self._connections.get(subscriber_did, ()):
             if not connection.offer(notification):
                 logger.warning(
-                    "dropping live notification for slow client %s",
-                    subscriber_did,
+                    f"dropping live notification for slow client "
+                    f"{subscriber_did}"
                 )
 
     def connect(self, subscriber_did: str) -> QueueLiveConnection:

@@ -62,7 +62,7 @@ async def sweep_once(
     purge_cutoff = expiry_cutoff - timedelta(days=purge_days)
     removed = store.delete_expired(purge_cutoff)
     if removed:
-        logger.info("purged %d expired event(s)", len(removed))
+        logger.info(f"purged {len(removed)} expired event(s)")
     return removed
 
 

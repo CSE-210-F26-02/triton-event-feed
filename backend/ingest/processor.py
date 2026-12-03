@@ -56,7 +56,7 @@ from lexicon.common import utf8_length
 from models import EventUpdate, IndexedEvent, Listener, NotificationKind
 from notify.base import Notifier
 from store.base import EventStore
-from utils.clock import utcnow
+from utils.clock import Clock, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +69,9 @@ POST_TEXT_FIELD = "text"
 ANNOUNCEMENT_KIND: NotificationKind = "announcement"
 
 # Called with the DIDs of every host with a listener, whenever they change.
-ListenersChanged = Callable[[list[str]], None]
+type ListenersChanged = Callable[[list[str]], None]
 # Applies one commit to one record type (see CommitProcessor.handlers).
-CommitHandler = Callable[[Commit], Awaitable[None]]
+type CommitHandler = Callable[[Commit], Awaitable[None]]
 
 
 def propagation_milliseconds(
@@ -129,7 +129,7 @@ class CommitProcessor:
         notifier: Notifier,
         handle_resolver: HandleLookup | None = None,
         on_listeners_changed: ListenersChanged | None = None,
-        clock: Callable[[], datetime] = utcnow,
+        clock: Clock = utcnow,
     ) -> None:
         """
         Create a processor.
@@ -191,9 +191,8 @@ class CommitProcessor:
             record = parse_event(commit.record or {})
         except InvalidRecord as error:
             logger.info(
-                "skipping invalid event %s: %s",
-                commit.uri,
-                error.problems[:_MAX_LOGGED_ERRORS],
+                f"skipping invalid event {commit.uri}: "
+                f"{error.problems[:_MAX_LOGGED_ERRORS]}"
             )
             return
         existing = self.store.get_event(commit.uri)
@@ -228,7 +227,7 @@ class CommitProcessor:
             event.uri, event.cid, duration_milliseconds, event.indexed_at
         )
         logger.info(
-            "indexed event %s after %dms", event.uri, duration_milliseconds
+            f"indexed event {event.uri} after {duration_milliseconds}ms"
         )
 
     async def _author_handle(
@@ -286,9 +285,8 @@ class CommitProcessor:
             record = parse_listener(commit.record)
         except InvalidRecord as error:
             logger.info(
-                "skipping invalid listener %s: %s",
-                commit.uri,
-                error.problems[:_MAX_LOGGED_ERRORS],
+                f"skipping invalid listener {commit.uri}: "
+                f"{error.problems[:_MAX_LOGGED_ERRORS]}"
             )
             return None
         subject = parse_at_uri(record.subject)
@@ -298,9 +296,8 @@ class CommitProcessor:
             or subject.collection != EVENT_NSID
         ):
             logger.info(
-                "rejecting listener %s: subject %s not owned by author",
-                commit.uri,
-                record.subject,
+                f"rejecting listener {commit.uri}: subject {record.subject} "
+                "not owned by author"
             )
             return None
         return Listener(uri=commit.uri, author_did=commit.did, record=record)
@@ -325,9 +322,8 @@ class CommitProcessor:
             record = parse_subscription(commit.record)
         except InvalidRecord as error:
             logger.info(
-                "skipping invalid subscription %s: %s",
-                commit.uri,
-                error.problems[:_MAX_LOGGED_ERRORS],
+                f"skipping invalid subscription {commit.uri}: "
+                f"{error.problems[:_MAX_LOGGED_ERRORS]}"
             )
             self.store.delete_subscription(commit.uri)
             return
@@ -403,8 +399,7 @@ def _announcement_text(commit: Commit) -> str | None:
     if isinstance(text, str) and utf8_length(text) <= MAX_POST_TEXT_BYTES:
         return text
     logger.info(
-        "skipping post %s: text must be a string of at most %d bytes",
-        commit.uri,
-        MAX_POST_TEXT_BYTES,
+        f"skipping post {commit.uri}: text must be a string of at most "
+        f"{MAX_POST_TEXT_BYTES} bytes"
     )
     return None

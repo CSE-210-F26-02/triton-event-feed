@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 # A function that returns "now": utcnow in production, a fixed time in tests.
-Clock = Callable[[], datetime]
+type Clock = Callable[[], datetime]
 
 
 def utcnow() -> datetime:

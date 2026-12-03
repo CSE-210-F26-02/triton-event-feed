@@ -47,7 +47,7 @@ from .common import (
 )
 
 # Reads a lexicon document by its NSID (common.find_lexicon in the app).
-LexiconFinder = Callable[[str], dict[str, Any]]
+type LexiconFinder = Callable[[str], dict[str, Any]]
 
 # "#location" means the "location" definition of the current lexicon;
 # "app.example.thing#part" means the "part" definition of another one.
@@ -338,7 +338,9 @@ def _check_reference(
     return check_value(value, target_schema, field_path, target_scope)
 
 
-SchemaChecker = Callable[[Any, dict[str, Any], str, SchemaScope], list[str]]
+type SchemaChecker = Callable[
+    [Any, dict[str, Any], str, SchemaScope], list[str]
+]
 
 _CHECKERS_BY_TYPE: dict[str, SchemaChecker] = {
     "string": _check_string,

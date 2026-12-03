@@ -34,7 +34,7 @@ MAX_REDIRECTS = 5
 LOCATION_HEADER = "location"
 
 # Decides whether a URL may be fetched: True to allow it.
-UrlGuard = Callable[[str], bool]
+type UrlGuard = Callable[[str], bool]
 
 
 class UnsafeUrlError(Exception):

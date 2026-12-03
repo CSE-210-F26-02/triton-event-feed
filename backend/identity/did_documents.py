@@ -61,12 +61,12 @@ def signing_key_from_did_document(
     try:
         parsed = DidDocument.from_dict(document)
         if parsed.id != did:
-            logger.info("DID document for %s names %s instead", did, parsed.id)
+            logger.info(f"DID document for {did} names {parsed.id} instead")
             return None
         # Raises ValueError for key types the SDK cannot turn into did:key.
         return parsed.get_did_key()
     except _MALFORMED_DOCUMENT_ERRORS as error:
-        logger.info("malformed DID document for %s: %r", did, error)
+        logger.info(f"malformed DID document for {did}: {error!r}")
         return None
 
 

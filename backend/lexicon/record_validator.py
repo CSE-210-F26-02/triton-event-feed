@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -30,8 +30,7 @@ from .schema_checker import (
 )
 
 # A rule the lexicon cannot express: takes a record, returns its problems.
-ExtraRule = Callable[[dict[str, Any]], list[str]]
-ModelType = TypeVar("ModelType", bound=BaseModel)
+type ExtraRule = Callable[[dict[str, Any]], list[str]]
 
 TYPE_FIELD = "$type"
 RECORD_NOT_AN_OBJECT = "record must be an object"
@@ -99,7 +98,7 @@ class RecordValidator:
             problem for rule in self.extra_rules for problem in rule(record)
         ]
 
-    def parse(
+    def parse[ModelType: BaseModel](
         self,
         record: Any,
         model_class: type[ModelType],

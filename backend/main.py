@@ -18,7 +18,7 @@ Run from the backend/ folder:
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
@@ -102,7 +102,7 @@ API_ROUTERS = (
     service_identity.router,
 )
 
-Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
 
 def _start_background_tasks(
@@ -203,7 +203,7 @@ def _build_lifespan(
     """
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         """
         Create the services on startup and release them on shutdown.
 
@@ -315,17 +315,14 @@ def _mount_frontend(app: FastAPI, frontend_dir: str) -> None:
     frontend = Path(frontend_dir)
     if not frontend.is_dir():
         logger.warning(
-            "frontend dir %s not found; serving API only. %s",
-            frontend,
-            FRONTEND_BUILD_HINT,
+            f"frontend dir {frontend} not found; serving API only. "
+            f"{FRONTEND_BUILD_HINT}"
         )
         return
     if is_frontend_source(frontend):
         logger.error(
-            "FRONTEND_DIR %s is the frontend source, not a build; serving "
-            "API only. %s",
-            frontend,
-            FRONTEND_BUILD_HINT,
+            f"FRONTEND_DIR {frontend} is the frontend source, not a build; "
+            f"serving API only. {FRONTEND_BUILD_HINT}"
         )
         return
     app.mount(

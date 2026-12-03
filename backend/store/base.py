@@ -39,7 +39,7 @@ from models import (
     Page,
 )
 
-UpsertResult = Literal["created", "updated", "unchanged"]
+type UpsertResult = Literal["created", "updated", "unchanged"]
 
 
 class InvalidCursorError(ValueError):

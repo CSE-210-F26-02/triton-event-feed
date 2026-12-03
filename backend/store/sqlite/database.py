@@ -8,11 +8,11 @@ SqliteRole and reaches the database only through these helpers.
 
 from __future__ import annotations
 
-import os
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 # The path that makes sqlite3 open a throwaway database in memory.
@@ -31,7 +31,7 @@ def _create_parent_folder(path: str) -> None:
     """
     if path == IN_MEMORY_PATH:
         return
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    Path(path).resolve().parent.mkdir(parents=True, exist_ok=True)
 
 
 class SqliteDatabase:
@@ -66,7 +66,7 @@ class SqliteDatabase:
             self.connection.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Generator[sqlite3.Connection]:
         """
         Run the block in one transaction, holding the lock.
 

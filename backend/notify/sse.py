@@ -50,7 +50,8 @@ async def next_notification_within(
     :raises StopAsyncIteration: when the connection has been closed.
     """
     try:
-        return await asyncio.wait_for(anext(connection), timeout_seconds)
+        async with asyncio.timeout(timeout_seconds):
+            return await anext(connection)
     except TimeoutError:
         return None
 

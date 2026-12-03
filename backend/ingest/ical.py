@@ -381,7 +381,7 @@ def parse_ics(text: str, feed_url: str, now: datetime) -> list[IndexedEvent]:
         try:
             event = _indexed_event(vevent, feed_url, author, now)
         except MALFORMED_VEVENT_ERRORS as error:
-            logger.info("skipping malformed VEVENT in %s: %s", feed_url, error)
+            logger.info(f"skipping malformed VEVENT in {feed_url}: {error}")
             continue
         if event is not None:
             events.append(event)

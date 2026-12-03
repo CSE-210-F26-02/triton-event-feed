@@ -16,7 +16,7 @@ from models import EventQuery, normalize_tag
 from store.sqlite.cursor_codec import decode_cursor
 from store.sqlite.timestamps import to_iso
 
-WhereClauses = tuple[list[str], list[Any]]
+type WhereClauses = tuple[list[str], list[Any]]
 
 # ORDER BY clause for each sort mode.
 SORT_ORDER_BY = {

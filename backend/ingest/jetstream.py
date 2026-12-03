@@ -77,9 +77,9 @@ DEFAULT_CURSOR_NAME = "jetstream"
 POSTS_CURSOR_SUFFIX = ":posts"
 
 # A connection yields raw frames; websockets.connect() opens one.
-MessageStream = AbstractAsyncContextManager[AsyncIterable[str | bytes]]
-Connect = Callable[[str], MessageStream]
-Sleep = Callable[[float], Awaitable[None]]
+type MessageStream = AbstractAsyncContextManager[AsyncIterable[str | bytes]]
+type Connect = Callable[[str], MessageStream]
+type Sleep = Callable[[float], Awaitable[None]]
 
 
 def parse_message(raw_frame: str | bytes) -> dict[str, Any] | None:
@@ -170,14 +170,15 @@ class JetstreamClient:
         """
         Run the events stream and the posts stream until cancelled.
         """
-        await asyncio.gather(
-            self.run_stream(
-                self.cursor_name,
-                [EVENT_NSID, LISTENER_NSID, SUBSCRIPTION_NSID],
-                [],
-            ),
-            self._run_posts(),
-        )
+        async with asyncio.TaskGroup() as streams:
+            streams.create_task(
+                self.run_stream(
+                    self.cursor_name,
+                    [EVENT_NSID, LISTENER_NSID, SUBSCRIPTION_NSID],
+                    [],
+                )
+            )
+            streams.create_task(self._run_posts())
 
     async def run_stream(
         self, name: str, collections: list[str], dids: list[str]
@@ -197,7 +198,7 @@ class JetstreamClient:
             except asyncio.CancelledError:
                 raise
             except Exception as error:  # network errors, bad handshakes...
-                logger.warning("jetstream %s disconnected: %r", name, error)
+                logger.warning(f"jetstream {name} disconnected: {error!r}")
             await self.sleep(backoff.next_delay())
 
     async def consume_once(
@@ -224,7 +225,7 @@ class JetstreamClient:
         count = 0
         try:
             async with self.connect(url) as websocket:
-                logger.info("jetstream %s connected", name)
+                logger.info(f"jetstream {name} connected")
                 async for raw_frame in websocket:
                     count += 1
                     await self._process(raw_frame, saver, failures)
@@ -259,9 +260,8 @@ class JetstreamClient:
                 logger.exception("failed to process jetstream message")
                 raise
             logger.exception(
-                "skipping jetstream message %s after %d failed attempts",
-                time_us,
-                failures.max_attempts,
+                f"skipping jetstream message {time_us} after "
+                f"{failures.max_attempts} failed attempts"
             )
         else:
             failures.succeeded(time_us)
