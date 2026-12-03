@@ -85,7 +85,7 @@ function renderMethodForm(method, onCancel) {
   });
   const submit = createElementTree(
     "button",
-    { type: "submit", class: "btn btn--gold" },
+    { type: "submit", class: "button button--gold" },
     method.form.submitLabel,
   );
   const form = createElementTree(
@@ -99,7 +99,7 @@ function renderMethodForm(method, onCancel) {
       submit,
       createElementTree(
         "button",
-        { type: "button", class: "btn", onclick: onCancel },
+        { type: "button", class: "button", onclick: onCancel },
         "Cancel",
       ),
     ),

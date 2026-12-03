@@ -131,7 +131,7 @@ function createControls(onChange, { debounceMs, geoSupported, isNearMeOn }) {
       "button",
       {
         type: "button",
-        class: "btn btn--gold",
+        class: "button button--gold",
         "aria-pressed": "false",
         hidden: !geoSupported,
         onclick: () => onChange({ nearMe: !isNearMeOn() }),

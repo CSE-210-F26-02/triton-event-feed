@@ -350,8 +350,8 @@ export function createApi({
      */
     groups: () => get(client, "/api/groups"),
     // Subscriptions (#19) are app.communitymap.subscription records on the user's PDS
-    // (see records/accountWriter.js and subscriptions.js), so there are no subscription
-    // endpoints here.
+    // (see records/accountWriter.js and subscriptions/subscriptionStore.js), so there
+    // are no subscription endpoints here.
     ...notificationEndpoints(client),
     /**
      * Import the events of an iCal feed.

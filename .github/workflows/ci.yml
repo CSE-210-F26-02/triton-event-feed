@@ -1,6 +1,7 @@
 # The project's only workflow: backend (ruff, pyright, pytest), frontend
-# (eslint, prettier, vitest, vite build) and the end-to-end stories. The Node
-# version comes from .nvmrc so CI and local machines agree.
+# (eslint, prettier, vitest, vite build, bundle-size budget) and the end-to-end
+# stories (eslint and prettier on the stories, then Playwright). The Node version
+# comes from .nvmrc so CI and local machines agree.
 name: CI
 on:
   push:
@@ -61,6 +62,9 @@ jobs:
       - run: npm run test:coverage
       # The backend serves this build (frontend/dist), so it must keep building.
       - run: cp .env.example .env && npm run build
+      # Fails when the first download (the main chunk or sw.js) grows past its gzip
+      # budget in build/bundleBudget.js (see README.md, "Bundle-size budget").
+      - run: npm run check-bundle-budget
 
   e2e:
     runs-on: ubuntu-latest

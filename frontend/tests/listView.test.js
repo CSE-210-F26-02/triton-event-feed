@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_LIST_MESSAGE,
   NEWEST_SECTION_TITLE,
+  SAVED_LIST_INCOMPLETE_NOTE,
   createListView,
   renderEventSections,
   renderListContent,
@@ -91,7 +92,7 @@ describe("renderCard", () => {
     );
     // An event that is ending soon is still happening, so it gets both badges.
     expect(badges).toEqual(["Happening now", "Ending soon", "Updated"]);
-    expect(card.querySelector(".btn").getAttribute("aria-pressed")).toBe(
+    expect(card.querySelector(".button").getAttribute("aria-pressed")).toBe(
       "true",
     );
     expect(
@@ -412,6 +413,39 @@ describe("list view helpers", () => {
       /showing saved events from .+\.$/,
     );
     expect(renderStaleBanner(undefined).getAttribute("role")).toBe("status");
+  });
+
+  it("renderStaleBanner adds the back-online note only for an incomplete saved list", () => {
+    expect(renderStaleBanner(null, { incomplete: true }).textContent).toBe(
+      `You're offline or the connection is poor — showing saved events. ${SAVED_LIST_INCOMPLETE_NOTE}`,
+    );
+    expect(renderStaleBanner(null, { incomplete: false }).textContent).toBe(
+      "You're offline or the connection is poor — showing saved events.",
+    );
+    expect(SAVED_LIST_INCOMPLETE_NOTE).toBe(
+      "More events may appear once you're back online.",
+    );
+  });
+
+  it("shows one offline notice with the note when the saved list is incomplete", () => {
+    const text = (state) =>
+      renderListContent({ events: [], now: new Date(), ...state }, () => {})
+        .map((element) => element.textContent)
+        .join("|");
+    expect(text({ stale: true, savedListIncomplete: true })).toContain(
+      SAVED_LIST_INCOMPLETE_NOTE,
+    );
+    expect(text({ stale: false, savedListIncomplete: true })).toContain(
+      SAVED_LIST_INCOMPLETE_NOTE,
+    );
+    expect(text({ stale: true, savedListIncomplete: false })).not.toContain(
+      SAVED_LIST_INCOMPLETE_NOTE,
+    );
+    const notices = renderListContent(
+      { events: [], stale: true, savedListIncomplete: true },
+      () => {},
+    ).filter((element) => element.classList.contains("notice--stale"));
+    expect(notices).toHaveLength(1);
   });
 
   it("renderListContent shows the empty message only when nothing is loading or failing", () => {

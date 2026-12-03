@@ -25,6 +25,9 @@ import { EMPTY_FILTERS } from "./events/eventQuery.js";
  *   written by events/eventsController.js
  * @property {number|null} savedAt - when that saved copy was made (ms since the epoch);
  *   written by events/eventsController.js
+ * @property {boolean} savedListIncomplete - true when, offline, only some pages of the
+ *   saved list were available, so more events may appear once back online; written by
+ *   events/eventsController.js
  * @property {string|null} error - why the events could not load, shown in the list;
  *   written by events/eventsController.js
  * @property {string[]} tags - the tag choices of the filter bar; written by
@@ -52,6 +55,7 @@ export const createInitialAppState = () => ({
   loading: false,
   stale: false,
   savedAt: null,
+  savedListIncomplete: false,
   error: null,
   tags: [],
   groups: [],

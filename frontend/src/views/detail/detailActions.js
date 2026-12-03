@@ -55,7 +55,7 @@ const renderSubscribePlaceholder = () =>
     "button",
     {
       type: "button",
-      class: "btn",
+      class: "button",
       disabled: true,
       title: "Subscriptions are unavailable",
     },
@@ -171,7 +171,7 @@ function renderHostActions(event, options) {
     "button",
     {
       type: "button",
-      class: "btn",
+      class: "button",
       dataset: { action: "edit" },
       onclick: () => options.onEdit?.(event),
     },
@@ -179,7 +179,11 @@ function renderHostActions(event, options) {
   );
   const deleteButton = createElementTree(
     "button",
-    { type: "button", class: "btn btn--danger", dataset: { action: "delete" } },
+    {
+      type: "button",
+      class: "button button--danger",
+      dataset: { action: "delete" },
+    },
     "Delete",
   );
   const confirmation = buildDeleteConfirmation({

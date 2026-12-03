@@ -5,8 +5,10 @@
  * the backend:
  *   - backend/api/events.py (EventListParameters, _merge_tags, _event_query) reads the
  *     query string;
- *   - `_filter_clauses` and `_bbox_clauses` in backend/store/sqlite.py decide which
- *     events match; `_search_text` there decides what ?q= searches.
+ *   - `filter_clauses` and `bounding_box_clauses` in
+ *     backend/store/sqlite/event_filters.py decide which events match;
+ *     `build_search_text` in backend/store/sqlite/search_text.py decides what ?q=
+ *     searches.
  * fixtures/event-query/contract.json pins these rules: tests/eventQueryMatcher.test.js
  * runs every case in it against this module, and the same cases describe what the
  * backend answers.
@@ -41,7 +43,7 @@ const BOUNDING_BOX_EDGE_COUNT = 4;
 const LATITUDE_LIMIT_DEGREES = 90;
 const LONGITUDE_LIMIT_DEGREES = 180;
 
-/** What ?q= searches joins its fields with, like `_search_text` in the backend. */
+/** What ?q= searches joins its fields with, like `build_search_text` in the backend. */
 const SEARCH_FIELD_SEPARATOR = "\n";
 
 /**
@@ -62,7 +64,8 @@ const SEARCH_FIELD_SEPARATOR = "\n";
 
 /**
  * Every requested tag, from repeated ?tag= values and comma-separated ?tags= values,
- * normalized; empty ones are dropped (`_merge_tags` and `_filter_clauses`).
+ * normalized; empty ones are dropped (`_merge_tags` in backend/api/events.py and
+ * `filter_clauses` in backend/store/sqlite/event_filters.py).
  * @param {URLSearchParams} searchParameters - the request's query string
  * @returns {string[]} - the normalized tags
  */
@@ -185,7 +188,7 @@ export function parseEventListQuery(
 
 /**
  * The text ?q= searches: name, description, place name and address, one per line, in
- * lower case (`_search_text` in backend/store/sqlite.py).
+ * lower case (`build_search_text` in backend/store/sqlite/search_text.py).
  * @param {object} event - an EventView
  * @returns {string} - the searchable text
  */
@@ -210,7 +213,8 @@ export function eventCoordinates(event) {
 
 /**
  * Whether an event lies inside a map area; an area that crosses the antimeridian
- * (west > east) wraps around (`_bbox_clauses` in the backend).
+ * (west > east) wraps around (`bounding_box_clauses` in
+ * backend/store/sqlite/event_filters.py).
  * @param {object} event - an EventView
  * @param {BoundingBox} boundingBox - the map area
  * @returns {boolean} - true when the event has coordinates inside the area

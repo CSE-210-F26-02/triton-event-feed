@@ -167,7 +167,7 @@ export function markerPopup(markerInfo, onOpen) {
       "button",
       {
         type: "button",
-        class: "btn",
+        class: "button",
         onclick: () => onOpen?.(markerInfo.uri),
       },
       "Details",

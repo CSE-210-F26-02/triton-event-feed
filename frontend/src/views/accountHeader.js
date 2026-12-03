@@ -30,7 +30,7 @@ const DEMO_MODE_TITLE = "Posts go to the local dev index only";
 /**
  * A header button.
  * @param {string} label - the button text
- * @param {string} className - its CSS classes, e.g. "btn btn--primary"
+ * @param {string} className - its CSS classes, e.g. "button button--primary"
  * @param {() => void} onClick - what pressing it does
  * @param {object} [extraProps] - more attributes, e.g. {dataset: {...}}
  * @returns {HTMLButtonElement} - the button
@@ -57,10 +57,10 @@ function loggedInItems(account, actions) {
       { class: "muted" },
       `@${account.handle ?? account.did}`,
     ),
-    headerButton("My subscriptions", "btn", actions.onOpenSubscriptions, {
+    headerButton("My subscriptions", "button", actions.onOpenSubscriptions, {
       dataset: { action: "my-subscriptions" },
     }),
-    headerButton("Log out", "btn", actions.onLogout),
+    headerButton("Log out", "button", actions.onLogout),
   ];
 }
 
@@ -80,7 +80,7 @@ function loggedOutItems(isDemoMode, actions) {
         "Demo mode",
       ),
     );
-  items.push(headerButton("Log in", "btn btn--gold", actions.onLogin));
+  items.push(headerButton("Log in", "button button--gold", actions.onLogin));
   return items;
 }
 
@@ -96,7 +96,7 @@ export function accountHeaderItems(state, actions) {
     : loggedOutItems(state.isDemoMode, actions);
   if (state.canPost)
     items.push(
-      headerButton("Create event", "btn btn--primary", actions.onCompose),
+      headerButton("Create event", "button button--primary", actions.onCompose),
     );
   return items;
 }

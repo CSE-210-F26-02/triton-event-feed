@@ -22,6 +22,13 @@ const NEWEST_SECTION_ID = "sort-newest";
 export const EMPTY_LIST_MESSAGE =
   "No events match your filters. Try clearing a tag or search.";
 
+/**
+ * Added to the offline notice when only some pages of the saved list were available
+ * (events/eventsController.js marks the list `savedListIncomplete`).
+ */
+export const SAVED_LIST_INCOMPLETE_NOTE =
+  "More events may appear once you're back online.";
+
 /** How far below the screen "Load more" starts loading the next page. */
 const LOAD_MORE_ROOT_MARGIN = "400px";
 
@@ -30,10 +37,11 @@ const SAVED_TIME_FORMAT = Object.freeze({ hour: "numeric", minute: "2-digit" });
 
 /**
  * @typedef {{events: object[], hasMore?: boolean, loading?: boolean, stale?: boolean,
- *   savedAt?: number, error?: string|null, now?: Date, sort?: string}
- *   & import('./eventCard.js').CardOptions} ListState
+ *   savedAt?: number, savedListIncomplete?: boolean, error?: string|null, now?: Date,
+ *   sort?: string} & import('./eventCard.js').CardOptions} ListState
  * `sort` is a events/eventQuery.js SORT_ORDERS value (missing / unknown means the
- * default order).
+ * default order). `savedListIncomplete` adds SAVED_LIST_INCOMPLETE_NOTE to the offline
+ * notice.
  */
 
 /**
@@ -88,16 +96,19 @@ export function renderEventSections(events, state) {
 /**
  * The notice shown while the list comes from the offline cache.
  * @param {number|null|undefined} savedAt - when the copy was saved (milliseconds)
+ * @param {{incomplete?: boolean}} [options] - incomplete: only some pages of the saved
+ *   list were available, so the notice adds SAVED_LIST_INCOMPLETE_NOTE
  * @returns {HTMLElement} - the notice
  */
-export function renderStaleBanner(savedAt) {
+export function renderStaleBanner(savedAt, { incomplete = false } = {}) {
   const savedTime = savedAt
     ? ` from ${new Date(savedAt).toLocaleTimeString([], SAVED_TIME_FORMAT)}`
     : "";
+  const incompleteNote = incomplete ? ` ${SAVED_LIST_INCOMPLETE_NOTE}` : "";
   return createElementTree(
     "p",
     { class: "notice notice--stale", role: "status" },
-    `You're offline or the connection is poor — showing saved events${savedTime}.`,
+    `You're offline or the connection is poor — showing saved events${savedTime}.${incompleteNote}`,
   );
 }
 
@@ -112,7 +123,7 @@ const renderLoadMoreButton = (loading, onLoadMore) =>
     "button",
     {
       type: "button",
-      class: "btn load-more",
+      class: "button load-more",
       disabled: loading,
       dataset: { focusKey: LOAD_MORE_FOCUS_KEY },
       onclick: onLoadMore,
@@ -126,7 +137,10 @@ const renderLoadMoreButton = (loading, onLoadMore) =>
  * @returns {(HTMLElement|false)[]} - the notices (false entries are skipped)
  */
 const renderListNotices = (state) => [
-  Boolean(state.stale) && renderStaleBanner(state.savedAt),
+  Boolean(state.stale || state.savedListIncomplete) &&
+    renderStaleBanner(state.savedAt, {
+      incomplete: Boolean(state.savedListIncomplete),
+    }),
   Boolean(state.error) &&
     createElementTree(
       "p",

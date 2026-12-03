@@ -49,6 +49,7 @@ export function createAppRenderer({
       loading: state.loading,
       stale: state.stale,
       savedAt: state.savedAt,
+      savedListIncomplete: state.savedListIncomplete,
       error: state.error,
       activeTags: state.filters.tags,
       subscribed: state.subscribed,

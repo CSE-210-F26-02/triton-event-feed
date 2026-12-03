@@ -25,7 +25,7 @@ export const UNSUBSCRIBE_HINT = "Click to unsubscribe.";
 export const PRIVACY_NOTE_ID = "subscribe-privacy-note";
 
 /** CSS modifier per button variant when not subscribed. */
-const VARIANT_CLASS = Object.freeze({ primary: "btn--primary", plain: "" });
+const VARIANT_CLASS = Object.freeze({ primary: "button--primary", plain: "" });
 
 /**
  * @typedef {object} SubscribeButtonOpts
@@ -53,7 +53,7 @@ export function renderSubscribeButton(event, options = {}) {
     "button",
     {
       type: "button",
-      class: `btn ${subscribed ? "btn--on" : variant}`.trim(),
+      class: `button ${subscribed ? "button--on" : variant}`.trim(),
       "aria-pressed": String(subscribed),
       title: subscribed
         ? `${UNSUBSCRIBE_HINT} ${SUBSCRIPTION_PRIVACY_NOTE}`

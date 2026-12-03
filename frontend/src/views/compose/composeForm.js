@@ -250,7 +250,7 @@ function buildLocationFields(event) {
     ...buildCoordinateFields(eventLocation),
     createElementTree(
       "button",
-      { type: "button", class: "btn", dataset: { action: "locate" } },
+      { type: "button", class: "button", dataset: { action: "locate" } },
       "Use my location",
     ),
   ];
@@ -342,16 +342,16 @@ const buildFormButtons = (event) =>
     "div",
     { class: "card__actions" },
     buildFooterButton(
-      { type: "submit", class: "btn btn--primary" },
+      { type: "submit", class: "button button--primary" },
       event ? "Save changes" : "Create event",
     ),
     event &&
       buildFooterButton(
-        { class: "btn btn--danger", dataset: { action: "delete" } },
+        { class: "button button--danger", dataset: { action: "delete" } },
         "Delete",
       ),
     buildFooterButton(
-      { class: "btn", dataset: { action: "cancel" } },
+      { class: "button", dataset: { action: "cancel" } },
       "Cancel",
     ),
   );

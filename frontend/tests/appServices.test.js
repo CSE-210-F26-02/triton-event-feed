@@ -20,6 +20,7 @@ describe("createInitialAppState", () => {
       loading: false,
       stale: false,
       savedAt: null,
+      savedListIncomplete: false,
       error: null,
       tags: [],
       groups: [],

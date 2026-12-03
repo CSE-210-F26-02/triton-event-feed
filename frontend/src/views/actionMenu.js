@@ -95,7 +95,7 @@ export function createActionMenu({ label, menuId, items, slot }) {
     "button",
     {
       type: "button",
-      class: "btn",
+      class: "button",
       "aria-expanded": "false",
       "aria-controls": menuId,
       dataset: slot ? { slot } : null,

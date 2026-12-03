@@ -51,6 +51,19 @@ const UPDATED_NOTIFICATION_KIND = "updated";
  * @property {string|null} cursor - the page to start at (null: the first page)
  * @property {object[]} events - the events already listed, which the pages are added to
  * @property {() => boolean} isCurrent - whether this load still counts
+ * @property {boolean} [keepSavedPagesWhenOffline] - true when answering from the saved
+ *   unfiltered list: a later page that was never saved ends the list early (marked
+ *   `incomplete`) instead of failing the whole load
+ */
+
+/**
+ * @typedef {object} EventPages
+ * @property {object[]} events - the merged events of every page fetched
+ * @property {string|null} cursor - where the next page starts (null: no more to load)
+ * @property {boolean} stale - true when any page was a saved (offline) copy
+ * @property {number|null} savedAt - when the saved copy was made (ms since the epoch)
+ * @property {boolean} incomplete - true when the saved list had pages that were never
+ *   saved, so only the pages before them are listed
  */
 
 /**
@@ -73,15 +86,57 @@ function pageRequestFor(context, append, isCurrent) {
 }
 
 /**
+ * Add one API response to the pages fetched so far.
+ * @param {EventPages} page - the pages so far (updated in place)
+ * @param {{data: {events: object[], cursor?: string|null}, stale?: boolean,
+ *   savedAt?: number|null}} response - one page from api.listEvents
+ * @returns {void}
+ */
+function addResponseToPages(page, response) {
+  page.events = dedupeEvents([...page.events, ...response.data.events]);
+  page.cursor = response.data.cursor ?? null;
+  page.stale ||= response.stale;
+  page.savedAt = response.savedAt ?? page.savedAt;
+}
+
+/**
+ * Whether a failed page ends the saved list early instead of failing the load: the
+ * load answers from the saved unfiltered list, at least one of its pages was saved,
+ * and this later page was never saved (the network is unreachable).
+ * @param {unknown} error - why the page could not be fetched
+ * @param {PageRequest} start - the load the page belongs to
+ * @param {number} pagesFetched - how many pages of this load arrived before it
+ * @returns {boolean} - true when the pages fetched so far should be listed
+ */
+function isUnsavedLaterPage(error, start, pagesFetched) {
+  return Boolean(
+    start.keepSavedPagesWhenOffline && error?.offline && pagesFetched > 0,
+  );
+}
+
+/**
+ * Fetch one page of events for a load.
+ * @param {EventsContext} context - the controller's dependencies
+ * @param {PageRequest} start - what to ask for
+ * @param {string|null} cursor - where the page starts (null: the first page)
+ * @returns {Promise<object>} - the api.listEvents response
+ */
+const fetchEventPage = (context, start, cursor) =>
+  context.api.listEvents(
+    buildEventQuery(start.filters, { cursor, dateRange: start.dateRange }),
+  );
+
+/**
  * Fetch one page, or every page while a date filter is on: the server narrows the list
  * to the selection's overall time range, and the exact days are then filtered on the
  * client (filterEventsByDate), so every page of that range is needed.
  * @param {EventsContext} context - the controller's dependencies
  * @param {PageRequest} start - what to ask for, where to start, and whether this load
  *   still counts
- * @returns {Promise<{events: object[], cursor: string|null, stale: boolean,
- *   savedAt: number|null}|null>} - the merged pages, or null when a newer load started
- * @throws {Error} when the API fails or returns the same cursor twice
+ * @returns {Promise<EventPages|null>} - the merged pages, or null when a newer load
+ *   started
+ * @throws {Error} when the API fails (see isUnsavedLaterPage for the exception) or
+ *   returns the same cursor twice
  */
 async function fetchEventPages(context, start) {
   const seenCursors = new Set();
@@ -90,19 +145,22 @@ async function fetchEventPages(context, start) {
     cursor: start.cursor,
     stale: false,
     savedAt: null,
+    incomplete: false,
   };
+  let pagesFetched = 0;
   do {
-    const response = await context.api.listEvents(
-      buildEventQuery(start.filters, {
-        cursor: page.cursor,
-        dateRange: start.dateRange,
-      }),
-    );
+    let response;
+    try {
+      response = await fetchEventPage(context, start, page.cursor);
+    } catch (error) {
+      if (!isUnsavedLaterPage(error, start, pagesFetched)) throw error;
+      return start.isCurrent()
+        ? { ...page, cursor: null, incomplete: true }
+        : null;
+    }
     if (!start.isCurrent()) return null;
-    page.events = dedupeEvents([...page.events, ...response.data.events]);
-    page.cursor = response.data.cursor ?? null;
-    page.stale ||= response.stale;
-    page.savedAt = response.savedAt ?? page.savedAt;
+    addResponseToPages(page, response);
+    pagesFetched += 1;
     if (!start.dateFilter || !page.cursor) break;
     if (seenCursors.has(page.cursor)) throw new Error("Repeated event cursor");
     seenCursors.add(page.cursor);
@@ -127,13 +185,14 @@ function canFallBackToUnfilteredList(error, pageRequest) {
  * saved (its `before`/`after` change with the selection), so when it fails the same
  * filters are asked for without the date range: the service worker or the API cache
  * can answer that from the last unfiltered list (marked stale like any saved answer),
- * and visibleEvents() still keeps only the selected days. As before the date range was
- * sent, every page of that list is followed, so a next page that was never loaded
- * still makes the load fail offline.
+ * and visibleEvents() still keeps only the selected days. Every saved page of that list
+ * is followed; when a later page was never saved, the pages before it are listed and
+ * marked `incomplete` (the list says more events may appear once back online). Only
+ * when not even the first page was saved does the load fail offline.
  * @param {EventsContext} context - the controller's dependencies
  * @param {PageRequest} pageRequest - what to ask for
- * @returns {Promise<{events: object[], cursor: string|null, stale: boolean,
- *   savedAt: number|null}|null>} - the merged pages, or null when a newer load started
+ * @returns {Promise<EventPages|null>} - the merged pages, or null when a newer load
+ *   started
  * @throws {Error} when the API fails and no saved list can answer instead
  */
 async function fetchEventPagesWithOfflineFallback(context, pageRequest) {
@@ -142,7 +201,11 @@ async function fetchEventPagesWithOfflineFallback(context, pageRequest) {
   } catch (error) {
     if (!canFallBackToUnfilteredList(error, pageRequest)) throw error;
     if (!pageRequest.isCurrent()) return null;
-    return fetchEventPages(context, { ...pageRequest, dateRange: null });
+    return fetchEventPages(context, {
+      ...pageRequest,
+      dateRange: null,
+      keepSavedPagesWhenOffline: true,
+    });
   }
 }
 
@@ -169,6 +232,7 @@ async function loadEvents(context, { append = false } = {}) {
       cursor: page.cursor,
       stale: page.stale,
       savedAt: page.savedAt,
+      savedListIncomplete: page.incomplete,
       loading: false,
     });
   } catch (error) {

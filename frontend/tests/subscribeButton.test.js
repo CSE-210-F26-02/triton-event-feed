@@ -17,7 +17,7 @@ describe("renderSubscribeButton", () => {
     expect(button.getAttribute("aria-pressed")).toBe("false");
     expect(button.title).toBe(SUBSCRIPTION_PRIVACY_NOTE);
     expect(button.dataset.action).toBe("subscribe");
-    expect(button.className).toBe("btn btn--primary");
+    expect(button.className).toBe("button button--primary");
   });
 
   it("shows Subscribed ✓ with an unsubscribe hint when subscribed", () => {
@@ -26,7 +26,7 @@ describe("renderSubscribeButton", () => {
     expect(button.textContent).toBe(SUBSCRIBED_LABEL);
     expect(button.getAttribute("aria-pressed")).toBe("true");
     expect(button.title).toContain(UNSUBSCRIBE_HINT);
-    expect(button.className).toBe("btn btn--on");
+    expect(button.className).toBe("button button--on");
   });
 
   it("hides the button for ended events unless already subscribed", () => {
@@ -49,7 +49,7 @@ describe("renderSubscribeButton", () => {
       dataset: { focusKey: "subscribe:x" },
       describedBy: PRIVACY_NOTE_ID,
     });
-    expect(button.className).toBe("btn");
+    expect(button.className).toBe("button");
     expect(button.dataset).toMatchObject({
       action: "subscribe",
       focusKey: "subscribe:x",
@@ -59,7 +59,7 @@ describe("renderSubscribeButton", () => {
 
   it("falls back to primary for an unknown variant and survives no handler", () => {
     const button = renderSubscribeButton(sampleEvent(), { variant: "fancy" });
-    expect(button.className).toBe("btn btn--primary");
+    expect(button.className).toBe("button button--primary");
     expect(() => button.click()).not.toThrow();
   });
 });

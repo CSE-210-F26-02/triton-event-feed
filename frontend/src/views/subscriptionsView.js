@@ -116,7 +116,7 @@ const renderUnavailable = (uri, dependencies) =>
       "button",
       {
         type: "button",
-        class: "btn",
+        class: "button",
         dataset: { action: "unsubscribe" },
         onclick: () => dependencies.onUnsubscribe(uri),
       },
@@ -191,7 +191,7 @@ const renderLoggedOutContent = (dependencies) => [
     "button",
     {
       type: "button",
-      class: "btn btn--gold",
+      class: "button button--gold",
       dataset: { action: "login" },
       onclick: () => dependencies.onLogin(),
     },
@@ -226,7 +226,11 @@ export function renderSubscriptionsPage(state, dependencies) {
       { class: "detail__toolbar" },
       createElementTree(
         "button",
-        { type: "button", class: "btn", onclick: () => dependencies.onClose() },
+        {
+          type: "button",
+          class: "button",
+          onclick: () => dependencies.onClose(),
+        },
         "← Back to map",
       ),
     ),

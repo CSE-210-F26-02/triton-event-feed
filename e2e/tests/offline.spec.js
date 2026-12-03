@@ -5,6 +5,13 @@ import { openFeed } from "./helpers.js";
 test.use({ serviceWorkers: "allow" });
 
 /**
+ * The note the offline notice adds when only part of the saved list is available
+ * (SAVED_LIST_INCOMPLETE_NOTE in frontend/src/views/list/listView.js).
+ */
+const SAVED_LIST_INCOMPLETE_NOTE_TEXT =
+  "More events may appear once you're back online.";
+
+/**
  * Load the feed with the service worker in control, so it has cached the page and the
  * unfiltered event list.
  * @param {import('@playwright/test').Page} page - the page to prepare
@@ -33,9 +40,9 @@ test("feed still loads from cache when the network drops", async ({
 
 // The date filter asks the server for a time range (before/after), a URL never cached:
 // offline, the app filters the cached list without the date range by the chosen days.
-// The list is narrowed to #food first: the cached list must fit on one page (stories
-// before this one add events to the shared backend), as an uncached next page is not
-// available offline either.
+// The list is narrowed to #food first, so the cached list fits on one page (stories
+// before this one add events to the shared backend) and is complete: with an uncached
+// next page the app would list only the saved pages and add a back-online note.
 test("the date filter still works offline, from the cached list", async ({
   page,
   context,
@@ -63,5 +70,9 @@ test("the date filter still works offline, from the cached list", async ({
   ).toBeVisible();
   await expect(foodTruckNight).toHaveCount(0);
   await expect(page.locator(".notice--stale")).toBeVisible();
+  // The whole cached list was saved, so no "more events may appear" note.
+  await expect(page.locator(".notice--stale")).not.toContainText(
+    SAVED_LIST_INCOMPLETE_NOTE_TEXT,
+  );
   await expect(page.locator(".notice--error")).toHaveCount(0);
 });

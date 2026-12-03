@@ -42,6 +42,7 @@ function setup(api, state = {}, now = undefined) {
     events: [],
     cursor: null,
     dateFilter: null,
+    savedListIncomplete: false,
     ...state,
   });
   const geo = { position: null, request: vi.fn(), clear: vi.fn() };
@@ -330,6 +331,121 @@ describe("eventsController offline fallback for a date filter", () => {
       events: [onTheDay, inBetween],
       cursor: null,
       stale: true,
+      savedListIncomplete: false,
+    });
+  });
+
+  it("lists the saved pages it has when a later page was never saved", async () => {
+    const api = fakeApi([]);
+    api.listEvents
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay, inBetween], cursor: "page2" },
+        stale: true,
+        savedAt: SAVED_AT,
+      })
+      .mockRejectedValueOnce(offlineError());
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledTimes(3);
+    expect(store.get()).toMatchObject({
+      events: [onTheDay, inBetween],
+      cursor: null,
+      stale: true,
+      savedAt: SAVED_AT,
+      savedListIncomplete: true,
+      loading: false,
+      error: null,
+    });
+    expect(controller.visibleEvents()).toEqual([onTheDay]);
+  });
+
+  it("clears the incomplete mark once a later load gets the whole list", async () => {
+    const api = fakeApi([]);
+    api.listEvents
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay], cursor: "page2" },
+        stale: true,
+      })
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay, inBetween], cursor: null },
+        stale: false,
+      });
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(store.get().savedListIncomplete).toBe(true);
+    await controller.loadEvents();
+    expect(store.get()).toMatchObject({
+      events: [onTheDay, inBetween],
+      stale: false,
+      savedListIncomplete: false,
+    });
+  });
+
+  it("still fails when a later saved page fails for another reason", async () => {
+    const api = fakeApi([]);
+    api.listEvents
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay], cursor: "page2" },
+        stale: true,
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("HTTP 500"), { status: 500 }),
+      );
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    await controller.loadEvents();
+    expect(store.get()).toMatchObject({
+      loading: false,
+      error: LOAD_EVENTS_FAILED_MESSAGE,
+      savedListIncomplete: false,
+    });
+  });
+
+  it("drops a partial saved list when a newer load has started", async () => {
+    let failLaterPage;
+    const api = fakeApi([]);
+    api.listEvents
+      .mockRejectedValueOnce(offlineError())
+      .mockResolvedValueOnce({
+        data: { events: [inBetween], cursor: "page2" },
+        stale: true,
+      })
+      .mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (failLaterPage = reject)),
+      )
+      .mockResolvedValueOnce({
+        data: { events: [onTheDay], cursor: null },
+        stale: false,
+      });
+    const { controller, store } = setup(
+      api,
+      { dateFilter: twoDays },
+      beforeTheDays,
+    );
+    const olderLoad = controller.loadEvents();
+    await vi.waitFor(() => expect(failLaterPage).toBeTypeOf("function"));
+    await controller.loadEvents();
+    failLaterPage(offlineError());
+    await olderLoad;
+    expect(store.get()).toMatchObject({
+      events: [onTheDay],
+      savedListIncomplete: false,
+      error: null,
     });
   });
 
@@ -362,6 +478,7 @@ describe("eventsController offline fallback for a date filter", () => {
     expect(store.get()).toMatchObject({
       loading: false,
       error: OFFLINE_NO_EVENTS_MESSAGE,
+      savedListIncomplete: false,
     });
   });
 

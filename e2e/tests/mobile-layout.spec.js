@@ -12,7 +12,7 @@ const PHONE_WIDTHS = [280, 320];
 const PHONE_HEIGHT = 740;
 
 /** Everything that looks or acts like a button. */
-const BUTTON_SELECTOR = "button, .btn, .chip, [role=tab]";
+const BUTTON_SELECTOR = "button, .button, .chip, [role=tab]";
 
 /** Containers a button must stay inside. */
 const CONTAINER_SELECTOR =

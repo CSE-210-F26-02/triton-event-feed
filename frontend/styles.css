@@ -173,7 +173,7 @@ textarea {
   color: inherit;
 }
 
-.btn,
+.button,
 .chip,
 [role="tab"],
 input,
@@ -187,7 +187,7 @@ select {
  * inside its container on narrow phones; overflow-wrap breaks a word (e.g. a long
  * handle or #hashtag) when there is no space to wrap at.
  */
-.btn,
+.button,
 .chip {
   display: inline-flex;
   flex-wrap: wrap;
@@ -201,7 +201,7 @@ select {
   line-height: 1.25;
 }
 
-.btn {
+.button {
   min-width: var(--tap);
   padding: 0.5rem 1rem;
   border: 1px solid var(--border);
@@ -212,34 +212,34 @@ select {
   text-decoration: none;
   cursor: pointer;
 }
-.btn--primary,
-.btn--on,
-.btn[aria-pressed="true"] {
+.button--primary,
+.button--on,
+.button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
-.btn--danger {
+.button--danger {
   color: var(--danger);
   border-color: var(--danger);
 }
-.btn:disabled {
+.button:disabled {
   opacity: 0.6;
   cursor: progress;
 }
-.btn--gold,
-.btn--gold[aria-pressed="true"] {
+.button--gold,
+.button--gold[aria-pressed="true"] {
   background: #ffcc00;
   border-color: #ffcc00;
   color: #142b49;
   font-size: 1rem;
   font-weight: 600;
 }
-.btn--gold:hover {
+.button--gold:hover {
   background: #f2c200;
   border-color: #f2c200;
 }
-.btn--gold[aria-pressed="true"] {
+.button--gold[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2px #142b49;
 }
 
@@ -301,7 +301,7 @@ textarea {
 .filters__placeholder--search {
   flex: 5 1 12rem;
 }
-.filters__row .btn,
+.filters__row .button,
 .filters__placeholder--button {
   flex: 1 1 5rem;
 }
@@ -334,7 +334,7 @@ textarea {
 }
 .filters__row select,
 .filters__row input,
-.filters__row .btn {
+.filters__row .button {
   width: 100%;
   min-height: 55px;
   padding: 0.75rem clamp(0.25rem, 1vw, 0.75rem);
@@ -358,7 +358,7 @@ textarea {
 .filters__row > :not(.visually-hidden) {
   min-width: 0;
 }
-.filters__row .btn--gold {
+.filters__row .button--gold {
   font-size: 1rem;
   font-weight: 600;
 }

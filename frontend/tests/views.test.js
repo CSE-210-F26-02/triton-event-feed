@@ -360,7 +360,7 @@ describe("filterBar", () => {
     expect(onChange).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(300);
     expect(onChange).toHaveBeenLastCalledWith({ searchText: "tacos" });
-    root.querySelector("button.btn").click();
+    root.querySelector("button.button").click();
     expect(onChange).toHaveBeenLastCalledWith({ nearMe: true });
     vi.useRealTimers();
   });

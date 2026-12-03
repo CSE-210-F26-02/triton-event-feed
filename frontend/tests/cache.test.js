@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { createCache } from "../src/cache.js";
+import { DEFAULT_CACHE_KEY_PREFIX, createCache } from "../src/cache.js";
 import { memoryStorage } from "./helpers.js";
 
 describe("cache", () => {
+  it("keeps entries under the same stored key as before, cm:cache:<key>", () => {
+    expect(DEFAULT_CACHE_KEY_PREFIX).toBe("cm:cache:");
+    const storage = memoryStorage();
+    createCache({ storage, now: () => 7 }).set("events", [1]);
+    expect(JSON.parse(storage.getItem("cm:cache:events"))).toEqual({
+      value: [1],
+      savedAt: 7,
+    });
+  });
+
   it("round-trips values with savedAt", () => {
     const cache = createCache({ storage: memoryStorage(), now: () => 42 });
     cache.set("a", { eventCount: 1 });

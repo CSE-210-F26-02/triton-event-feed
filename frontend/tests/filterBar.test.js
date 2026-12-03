@@ -105,7 +105,7 @@ describe("createFilterBar", () => {
     const onChange = vi.fn();
     const filterBar = createFilterBar(root, { onChange });
     filterBar.render({ ...UNFILTERED, nearMe: true });
-    const nearMe = root.querySelector(".btn--gold");
+    const nearMe = root.querySelector(".button--gold");
     expect(nearMe.getAttribute("aria-pressed")).toBe("true");
     nearMe.click();
     expect(onChange).toHaveBeenCalledWith({ nearMe: false });
@@ -140,6 +140,6 @@ describe("createFilterBar", () => {
   it("hides Near me when location is not supported", () => {
     const root = document.createElement("div");
     createFilterBar(root, { onChange: vi.fn(), geoSupported: false });
-    expect(root.querySelector(".btn--gold").hidden).toBe(true);
+    expect(root.querySelector(".button--gold").hidden).toBe(true);
   });
 });

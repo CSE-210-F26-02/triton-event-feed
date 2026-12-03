@@ -95,7 +95,7 @@ describe("createRetryButton", () => {
     form.requestSubmit = vi.fn();
     const retryButton = createRetryButton(form);
     expect(retryButton.type).toBe("button");
-    expect(retryButton.className).toBe("btn");
+    expect(retryButton.className).toBe("button");
     expect(retryButton.dataset.action).toBe("retry");
     expect(retryButton.textContent).toBe(COMPOSE_BUTTON_LABELS.retry);
     retryButton.click();

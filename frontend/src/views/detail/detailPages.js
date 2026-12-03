@@ -24,14 +24,18 @@ export function renderToolbar({ onClose, onCopyLink } = {}, eventUri) {
     { class: "detail__toolbar" },
     createElementTree(
       "button",
-      { type: "button", class: "btn", onclick: () => onClose?.() },
+      { type: "button", class: "button", onclick: () => onClose?.() },
       BACK_TO_MAP_LABEL,
     ),
     eventUri &&
       onCopyLink &&
       createElementTree(
         "button",
-        { type: "button", class: "btn", onclick: () => onCopyLink(eventUri) },
+        {
+          type: "button",
+          class: "button",
+          onclick: () => onCopyLink(eventUri),
+        },
         "Copy link",
       ),
   );
@@ -81,7 +85,7 @@ export const renderNotFound = (options = {}) =>
       "button",
       {
         type: "button",
-        class: "btn btn--primary",
+        class: "button button--primary",
         onclick: () => options.onClose?.(),
       },
       "Browse all events",
@@ -107,7 +111,7 @@ export const renderLoadError = (options = {}) =>
     ),
     createElementTree(
       "button",
-      { type: "button", class: "btn", onclick: () => options.onRetry?.() },
+      { type: "button", class: "button", onclick: () => options.onRetry?.() },
       "Try again",
     ),
   );

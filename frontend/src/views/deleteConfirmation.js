@@ -65,12 +65,12 @@ export function buildDeleteConfirmation({ eventName, titleId }) {
       { class: "card__actions" },
       button(
         DELETE_CONFIRMATION_ACTIONS.confirm,
-        "btn btn--danger",
+        "button button--danger",
         DELETE_CONFIRMATION_TEXT.confirm,
       ),
       button(
         DELETE_CONFIRMATION_ACTIONS.cancel,
-        "btn",
+        "button",
         DELETE_CONFIRMATION_TEXT.cancel,
       ),
     ),

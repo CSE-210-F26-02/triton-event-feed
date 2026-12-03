@@ -81,7 +81,7 @@ export function createRetryButton(form) {
     "button",
     {
       type: "button",
-      class: "btn",
+      class: "button",
       dataset: { action: "retry" },
       onclick: () => form.requestSubmit(),
     },

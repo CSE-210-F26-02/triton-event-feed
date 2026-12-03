@@ -344,7 +344,7 @@ describe("detailView.renderNotFound", () => {
     expect(page.querySelector("#detail-title").textContent).toBe(
       "Event not found",
     );
-    page.querySelector(".btn--primary").click();
+    page.querySelector(".button--primary").click();
     expect(onClose).toHaveBeenCalled();
   });
 });

@@ -336,7 +336,7 @@ const actionRow = (view) =>
       "button",
       {
         type: "button",
-        class: "btn",
+        class: "button",
         onclick: () => {
           closePicker(view);
           view.onChange(null);
@@ -349,7 +349,7 @@ const actionRow = (view) =>
       "button",
       {
         type: "button",
-        class: "btn btn--gold",
+        class: "button button--gold",
         disabled: !isSelectionComplete(view.state.draft),
         onclick: () => {
           const appliedSelection = copySelection(view.state.draft);

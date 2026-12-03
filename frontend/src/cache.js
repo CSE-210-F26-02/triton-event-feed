@@ -2,7 +2,11 @@
  * Small localStorage-backed response cache. Every storage access is guarded.
  * @module cache
  */
+import { BROWSER_STORAGE_KEY_PREFIX } from "./browserStorageKeyPrefix.js";
 import { getStorage, storageGet, storageSet } from "./util.js";
+
+/** Start of every key the response cache stores by default: "cm:cache:". */
+export const DEFAULT_CACHE_KEY_PREFIX = `${BROWSER_STORAGE_KEY_PREFIX}cache:`;
 
 /**
  * @typedef {{value: any, savedAt: number}} CacheEntry
@@ -19,7 +23,7 @@ import { getStorage, storageGet, storageSet } from "./util.js";
  */
 export function createCache({
   storage = getStorage("localStorage"),
-  prefix = "cm:cache:",
+  prefix = DEFAULT_CACHE_KEY_PREFIX,
   now = Date.now,
 } = {}) {
   const keyOf = (key) => prefix + key;
