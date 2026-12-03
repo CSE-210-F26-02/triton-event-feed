@@ -5,6 +5,7 @@ event factory and an API test client.
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -81,69 +82,71 @@ def notifier(store: SqliteStore) -> SubscriptionNotifier:
     return SubscriptionNotifier(store)
 
 
+def build_test_event(
+    now: datetime,
+    rkey: str = "e1",
+    *,
+    name: str = "Test Event",
+    start_in_hours: float = 1,
+    end_in_hours: float = 2,
+    tags: list[str] | None = None,
+    group: str | None = None,
+    description: str = "",
+    location: str = "Price Center",
+    cid: str | None = "bafy1",
+    did: str = "did:plc:test",
+    **extra: Any,
+) -> IndexedEvent:
+    """
+    Build one network event for a test; times are hour offsets from `now`.
+
+    :param now: the test's current time.
+    :param rkey: the record key, the last part of the event's AT URI.
+    :param name: the event's name.
+    :param start_in_hours: hours from now until it starts.
+    :param end_in_hours: hours from now until it ends.
+    :param tags: its tags.
+    :param group: its group's record key (see group_ref).
+    :param description: its description.
+    :param location: its place name.
+    :param cid: its version fingerprint.
+    :param did: the author's permanent account id.
+    :param extra: other IndexedEvent fields to set, e.g. author_handle.
+    :returns: the event.
+    """
+    record = EventRecord(
+        name=name,
+        description=description,
+        starts_at=now + timedelta(hours=start_in_hours),
+        ends_at=now + timedelta(hours=end_in_hours),
+        location=Location(name=location, lat="32.8797", lng="-117.2362"),
+        tags=tags or [],
+        group=group_ref(group, did) if group else None,
+        created_at=now,
+    )
+    fields: dict[str, Any] = {
+        "indexed_at": now,
+        "updated_at": now,
+        **extra,
+    }
+    return IndexedEvent(
+        uri=f"at://{did}/{EVENT_NSID}/{rkey}",
+        cid=cid,
+        author_did=did,
+        record=record,
+        **fields,
+    )
+
+
 @pytest.fixture
 def make_event(now: datetime) -> MakeEvent:
     """
-    A factory that builds IndexedEvents; times are hour offsets from `now`.
+    A factory that builds IndexedEvents (build_test_event, bound to `now`).
 
     :param now: the test's current time.
     :returns: the factory function.
     """
-
-    def _make_event(
-        rkey: str = "e1",
-        *,
-        name: str = "Test Event",
-        start_in_hours: float = 1,
-        end_in_hours: float = 2,
-        tags: list[str] | None = None,
-        group: str | None = None,
-        description: str = "",
-        location: str = "Price Center",
-        cid: str | None = "bafy1",
-        did: str = "did:plc:test",
-        **extra: Any,
-    ) -> IndexedEvent:
-        """
-        Build one network event for a test.
-
-        :param rkey: the record key, the last part of the event's AT URI.
-        :param name: the event's name.
-        :param start_in_hours: hours from now until it starts.
-        :param end_in_hours: hours from now until it ends.
-        :param tags: its tags.
-        :param group: its group's record key (see group_ref).
-        :param description: its description.
-        :param location: its place name.
-        :param cid: its version fingerprint.
-        :param did: the author's permanent account id.
-        :param extra: other IndexedEvent fields to set, e.g. author_handle.
-        :returns: the event.
-        """
-        record = EventRecord(
-            name=name,
-            description=description,
-            starts_at=now + timedelta(hours=start_in_hours),
-            ends_at=now + timedelta(hours=end_in_hours),
-            location=Location(name=location, lat="32.8797", lng="-117.2362"),
-            tags=tags or [],
-            group=group_ref(group, did) if group else None,
-            created_at=now,
-        )
-        fields: dict[str, Any] = {
-            "indexed_at": now,
-            "updated_at": now,
-            **extra,
-        }
-        return IndexedEvent(
-            uri=f"at://{did}/{EVENT_NSID}/{rkey}",
-            cid=cid,
-            author_did=did,
-            record=record,
-            **fields,
-        )
-
-    return _make_event
+    return partial(build_test_event, now)
 
 
 @pytest.fixture

@@ -78,6 +78,101 @@ def make_built_frontend(parent):
     return built
 
 
+def subscription_commit(event_uri: str) -> dict:
+    """
+    Build the Jetstream commit of a student's subscription record.
+
+    :param event_uri: the AT URI of the event the student subscribes to.
+    :returns: the decoded message.
+    """
+    return {
+        "did": SUBSCRIBER_DID,
+        "time_us": 2,
+        "kind": "commit",
+        "commit": {
+            "operation": "create",
+            "collection": "app.communitymap.subscription",
+            "rkey": "3ksub",
+            "cid": "sub",
+            "record": {
+                "$type": "app.communitymap.subscription",
+                "subject": {"uri": event_uri, "cid": "create"},
+                "createdAt": "2026-11-11T00:00:00Z",
+            },
+        },
+    }
+
+
+def publish_and_find_event(client: TestClient) -> str:
+    """
+    Index RECORD through the dev route and find it in the feed by its tag.
+
+    :param client: a client of an app with dev mode on.
+    :returns: the indexed event's AT URI.
+    """
+    assert (
+        client.post(
+            "/api/dev/records", json=commit("create", RECORD)
+        ).status_code
+        == 200
+    )
+    events = client.get("/api/events", params={"tag": "food"}).json()["events"]
+    assert [event["name"] for event in events] == ["Taco Night"]
+    return events[0]["uri"]
+
+
+def subscribe_then_move_event(client: TestClient, event_uri: str) -> None:
+    """
+    Deliver the student's subscription, then move the event to Sun God Lawn
+    (an update the student should be notified about).
+
+    A student saves a subscription record in their own account; the network
+    (here, the dev route) delivers it to the indexer.
+
+    :param client: a client of an app with dev mode on.
+    :param event_uri: the AT URI of the event to subscribe to and move.
+    """
+    assert (
+        client.post(
+            "/api/dev/records", json=subscription_commit(event_uri)
+        ).status_code
+        == 200
+    )
+    moved = {
+        **RECORD,
+        "location": {
+            "name": "Sun God Lawn",
+            "lat": "32.8785",
+            "lng": "-117.2394",
+        },
+    }
+    client.post("/api/dev/records", json=commit("update", moved))
+
+
+def read_notifications_as_student(client: TestClient) -> list[dict]:
+    """
+    Read the student's notifications, checking that a request without a
+    service auth token is refused first.
+
+    Only the student may read their notifications: their PDS signs a
+    service auth token, checked against their published DID document.
+
+    :param client: a client of an app with dev mode on.
+    :returns: the notifications, as JSON.
+    """
+    student = make_test_account(SUBSCRIBER_DID)
+    assert client.post(
+        "/api/dev/did-documents", json=student.did_document()
+    ).json() == {"did": SUBSCRIBER_DID}
+    params = {"subscriberId": SUBSCRIBER_DID}
+    assert client.get("/api/notifications", params=params).status_code == 401
+    return client.get(
+        "/api/notifications",
+        params=params,
+        headers={"Authorization": f"Bearer {student.service_token()}"},
+    ).json()
+
+
 def test_end_to_end(tmp_path):
     settings = make_test_settings(
         database_path=str(tmp_path / "t.db"),
@@ -86,69 +181,12 @@ def test_end_to_end(tmp_path):
     )
     with TestClient(create_app(settings, background=False)) as client:
         assert client.get("/api/health").json()["ok"] is True
-        assert (
-            client.post(
-                "/api/dev/records", json=commit("create", RECORD)
-            ).status_code
-            == 200
-        )
+        event_uri = publish_and_find_event(client)
+        subscribe_then_move_event(client, event_uri)
 
-        events = client.get("/api/events", params={"tag": "food"}).json()[
-            "events"
-        ]
-        assert [event["name"] for event in events] == ["Taco Night"]
-        uri = events[0]["uri"]
-
-        # A student saves a subscription record in their own account; the
-        # network (here, the dev route) delivers it to the indexer.
-        subscription = {
-            "did": SUBSCRIBER_DID,
-            "time_us": 2,
-            "kind": "commit",
-            "commit": {
-                "operation": "create",
-                "collection": "app.communitymap.subscription",
-                "rkey": "3ksub",
-                "cid": "sub",
-                "record": {
-                    "$type": "app.communitymap.subscription",
-                    "subject": {"uri": uri, "cid": "create"},
-                    "createdAt": "2026-11-11T00:00:00Z",
-                },
-            },
-        }
-        assert (
-            client.post("/api/dev/records", json=subscription).status_code
-            == 200
-        )
-
-        moved = {
-            **RECORD,
-            "location": {
-                "name": "Sun God Lawn",
-                "lat": "32.8785",
-                "lng": "-117.2394",
-            },
-        }
-        client.post("/api/dev/records", json=commit("update", moved))
-
-        # Only the student may read their notifications: their PDS signs a
-        # service auth token, checked against their published DID document.
-        student = make_test_account(SUBSCRIBER_DID)
-        assert client.post(
-            "/api/dev/did-documents", json=student.did_document()
-        ).json() == {"did": SUBSCRIBER_DID}
-        params = {"subscriberId": SUBSCRIBER_DID}
-        assert (
-            client.get("/api/notifications", params=params).status_code == 401
-        )
-        notes = client.get(
-            "/api/notifications",
-            params=params,
-            headers={"Authorization": f"Bearer {student.service_token()}"},
-        ).json()
-        assert notes[0]["kind"] == "updated"
-        assert "Sun God Lawn" in notes[0]["message"]
+        notifications = read_notifications_as_student(client)
+        assert notifications[0]["kind"] == "updated"
+        assert "Sun God Lawn" in notifications[0]["message"]
 
         page = client.get("/")  # the built frontend is served
         assert page.status_code == 200
