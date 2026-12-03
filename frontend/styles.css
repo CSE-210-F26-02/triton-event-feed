@@ -11,9 +11,45 @@
   --soon: #a35200;
   --danger: #b3261e;
   --focus: #ffcc00;
-  --radius: 12px;
   --gap: 1rem;
   --tap: 44px;
+  /*
+   * Rounded corners are concentric: a container's corner radius is the radius of the
+   * control in its corner plus the space between their outer edges (padding + border),
+   * so the band between the two curves is as wide as the straight padding beside it
+   * (outer radius - inner radius = padding + border). Containers that hold a control
+   * in a corner therefore use the same padding on all four sides.
+   */
+  --border-width: 1px;
+  /* Buttons, inputs, selects, menu items and the map's zoom buttons. */
+  --control-radius: 10px;
+  /* Sidebar, map, detail pane and date picker. */
+  --panel-padding: 1rem;
+  --panel-radius: calc(
+    var(--control-radius) + var(--panel-padding) + var(--border-width)
+  );
+  /* Event cards and the delete confirmation. */
+  --card-padding: 0.75rem;
+  --card-radius: calc(
+    var(--control-radius) + var(--card-padding) + var(--border-width)
+  );
+  /* The filter card: tighter on narrow phones. */
+  --filters-padding: clamp(0.5rem, 2vw, 1.25rem);
+  --filters-radius: calc(
+    var(--control-radius) + var(--filters-padding) + var(--border-width)
+  );
+  --dialog-padding: 1.25rem;
+  --dialog-radius: calc(
+    var(--control-radius) + var(--dialog-padding) + var(--border-width)
+  );
+  /* The "Get directions" / "Add to calendar" menus. */
+  --menu-padding: 0.25rem;
+  --menu-radius: calc(
+    var(--control-radius) + var(--menu-padding) + var(--border-width)
+  );
+  /* The date picker's two-way mode switch (no border). */
+  --toggle-padding: 4px;
+  --toggle-radius: calc(var(--control-radius) + var(--toggle-padding));
   color-scheme: light;
 }
 
@@ -76,7 +112,7 @@ a {
   padding: 0.75rem 1rem;
   background: var(--accent);
   color: var(--accent-text);
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   z-index: 100;
 }
 .skip-link:focus {
@@ -204,8 +240,8 @@ select {
 .button {
   min-width: var(--tap);
   padding: 0.5rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--control-radius);
   background: var(--surface);
   color: inherit;
   font: inherit;
@@ -264,8 +300,8 @@ select,
 textarea {
   width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--control-radius);
   background: var(--bg);
 }
 
@@ -275,10 +311,10 @@ textarea {
   align-content: center;
   gap: 1rem;
   min-height: 7.5rem;
-  padding: 1.25rem clamp(0.5rem, 2vw, 1.5rem);
+  padding: var(--filters-padding);
   margin-bottom: 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--filters-radius);
   background: rgb(255 255 255 / 0.7);
 }
 /*
@@ -328,7 +364,7 @@ textarea {
 /* Stand-ins for the filter controls until the script draws them (see index.html). */
 .filters__placeholder {
   height: 55px;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   background: rgb(255 255 255 / 0.7);
   border: 1px solid var(--border);
 }
@@ -338,7 +374,7 @@ textarea {
   width: 100%;
   min-height: 55px;
   padding: 0.75rem clamp(0.25rem, 1vw, 0.75rem);
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   font-size: clamp(0.6875rem, 1.5vw, 0.9375rem);
 }
 .filters__row select,
@@ -413,8 +449,8 @@ textarea {
 .events-map {
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   background: var(--bg);
 }
 .events-sidebar {
@@ -430,7 +466,7 @@ textarea {
   min-height: calc(var(--tap) + 2rem);
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 1rem;
+  padding: var(--panel-padding);
   border-bottom: 1px solid var(--border);
   background: rgb(255 227 113 / 0.7);
 }
@@ -441,10 +477,10 @@ textarea {
 .date-filter__trigger {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: var(--tap);
+  height: var(--tap);
   border: 1px solid #ead898;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   background: #ffec9f;
   color: var(--text);
   cursor: pointer;
@@ -486,10 +522,10 @@ textarea {
   width: min(22rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
   margin: 0;
-  padding: 1rem;
+  padding: var(--panel-padding);
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   background: var(--bg);
   color: var(--text);
   box-shadow: 0 12px 40px #ffec9f;
@@ -512,7 +548,7 @@ textarea {
   width: 36px;
   height: 36px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--surface);
   cursor: pointer;
   font-size: 1.5rem;
@@ -521,15 +557,15 @@ textarea {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  padding: 4px;
+  padding: var(--toggle-padding);
   margin-top: 0.75rem;
   background: var(--surface);
-  border-radius: 10px;
+  border-radius: var(--toggle-radius);
 }
 .date-picker__modes button {
   min-height: 36px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: transparent;
   cursor: pointer;
   font-size: 0.875rem;
@@ -604,13 +640,12 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 0.75rem 0.75rem;
+  padding: 0 var(--panel-padding) var(--panel-padding);
 }
 .events-sidebar .grid {
   grid-template-columns: minmax(0, 1fr);
 }
 .events-sidebar .card {
-  padding: 0.75rem;
   overflow-wrap: anywhere;
 }
 .events-sidebar .day__title {
@@ -625,6 +660,44 @@ textarea {
 }
 .events-map #map {
   height: 100%;
+}
+/*
+ * Leaflet's zoom buttons (both maps) sit the panel's padding in from the map's corner
+ * and use the control radius, so the map's corner stays concentric with them. Leaflet
+ * draws the bar with a border on touch screens (2px, in its leaflet-touch rules), and
+ * the first and last buttons sit inside that border. Leaflet's stylesheet loads after
+ * this one, so these selectors are one class more specific than its own.
+ */
+.leaflet-container {
+  --leaflet-bar-border-width: 0px;
+}
+.leaflet-container.leaflet-touch {
+  --leaflet-bar-border-width: 2px;
+}
+.leaflet-container .leaflet-top .leaflet-control {
+  margin-top: var(--panel-padding);
+}
+.leaflet-container .leaflet-left .leaflet-control {
+  margin-left: var(--panel-padding);
+}
+.leaflet-container .leaflet-bar {
+  border-radius: var(--control-radius);
+}
+.leaflet-container .leaflet-control-container .leaflet-bar a:first-child {
+  border-top-left-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+  border-top-right-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+}
+.leaflet-container .leaflet-control-container .leaflet-bar a:last-child {
+  border-bottom-left-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+  border-bottom-right-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
 }
 .events-map #map > .notice,
 .events-map #map > [role="status"] {
@@ -647,8 +720,8 @@ textarea {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   background: rgb(255 255 255 / 0.92);
 }
 .events-detail[hidden],
@@ -658,7 +731,7 @@ textarea {
 .detail {
   display: grid;
   gap: 0.75rem;
-  padding: 1rem clamp(0.75rem, 3vw, 1.5rem) 1.5rem;
+  padding: var(--panel-padding);
   overflow-wrap: anywhere;
 }
 .detail p {
@@ -716,8 +789,8 @@ textarea {
 }
 .detail__map {
   height: 14rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   overflow: hidden;
   background: var(--surface);
 }
@@ -796,9 +869,9 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--card-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--card-radius);
   background: var(--surface);
 }
 .card p {
@@ -851,7 +924,7 @@ textarea {
 
 .notice {
   padding: 0.75rem 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   background: var(--surface);
   border-left: 4px solid var(--soon);
 }
@@ -883,9 +956,9 @@ textarea {
 .dialog {
   width: min(40rem, 100vw - 1rem);
   max-height: calc(100dvh - 1rem);
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--dialog-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--dialog-radius);
   background: var(--bg);
   color: var(--text);
 }
@@ -967,9 +1040,9 @@ textarea {
 .delete-confirm {
   flex-basis: 100%;
   margin-top: 0.75rem;
-  padding: 0.75rem;
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
+  padding: var(--card-padding);
+  border: var(--border-width) solid var(--danger);
+  border-radius: var(--card-radius);
 }
 .delete-confirm p {
   margin: 0;
@@ -988,7 +1061,7 @@ textarea {
 }
 .toast {
   padding: 0.75rem 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   background: var(--text);
   color: var(--bg);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
@@ -1018,7 +1091,7 @@ textarea {
   padding: 0.5rem 1rem;
   border: 1px solid transparent;
   border-bottom: none;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: var(--control-radius) var(--control-radius) 0 0;
   background: none;
   color: var(--muted);
   cursor: pointer;
@@ -1046,9 +1119,9 @@ textarea {
   top: calc(100% + 0.25rem);
   z-index: 20;
   min-width: 12rem;
-  padding: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--menu-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--menu-radius);
   background: var(--bg);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
   display: grid;
@@ -1064,7 +1137,7 @@ textarea {
   min-height: var(--tap);
   padding: 0.5rem 0.75rem;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: none;
   color: var(--text);
   text-decoration: none;
