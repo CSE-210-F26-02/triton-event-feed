@@ -900,6 +900,13 @@ textarea {
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
+/* An action row whose buttons share its full width, so the last button always ends
+   flush in its container's rounded corner (concentric, see :root) whatever the
+   font's width. Without it, a row that is nearly full leaves its last button a few
+   pixels short of the corner. */
+.card__actions--fill > .button {
+  flex: 1 1 auto;
+}
 
 .badge {
   display: inline-block;

@@ -95,7 +95,7 @@ function renderMethodForm(method, onCancel) {
     status,
     createElementTree(
       "div",
-      { class: "card__actions" },
+      { class: "card__actions card__actions--fill" },
       submit,
       createElementTree(
         "button",
