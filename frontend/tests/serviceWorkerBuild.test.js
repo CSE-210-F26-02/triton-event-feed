@@ -6,6 +6,7 @@ import {
   DEV_SERVER_VERSION,
   SERVICE_WORKER_FILE_NAME,
   buildVersion,
+  compareByCodeUnits,
   devServiceWorkerMiddleware,
   devServiceWorkerPath,
   devShellUrls,
@@ -36,6 +37,28 @@ const SAMPLE_SW = [
 /** A fresh, empty temporary folder. */
 const makeTempDir = () => mkdtempSync(path.join(tmpdir(), "sw-build-"));
 
+describe("compareByCodeUnits", () => {
+  it("orders strings by code unit, as a plain sort() does", () => {
+    const fileNames = ["b.js", "a.css", "B.js", "a.css.map", "_x.js", "a.css"];
+    expect([...fileNames].sort(compareByCodeUnits)).toEqual(
+      [...fileNames].sort(),
+    );
+  });
+
+  it("returns negative, zero or positive", () => {
+    expect(compareByCodeUnits("a", "b")).toBeLessThan(0);
+    expect(compareByCodeUnits("b", "a")).toBeGreaterThan(0);
+    expect(compareByCodeUnits("same", "same")).toBe(0);
+    expect(compareByCodeUnits("", "a")).toBeLessThan(0);
+  });
+
+  it("puts upper case before lower case whatever the locale", () => {
+    // localeCompare would put "a.js" first in most locales; the build must not
+    // depend on the machine's locale.
+    expect(["a.js", "Z.js"].sort(compareByCodeUnits)).toEqual(["Z.js", "a.js"]);
+  });
+});
+
 describe("precacheUrls", () => {
   it("puts the page first and sorts the built files", () => {
     expect(
@@ -59,6 +82,15 @@ describe("precacheUrls", () => {
     expect(
       precacheUrls(["./assets/x.js", "assets\\x.js", "/assets/x.js", ""]),
     ).toEqual(["./", "./index.html", "./assets/x.js"]);
+  });
+
+  it("sorts upper-case file names before lower-case ones", () => {
+    expect(precacheUrls(["assets/b.js", "assets/A.js"])).toEqual([
+      "./",
+      "./index.html",
+      "./assets/A.js",
+      "./assets/b.js",
+    ]);
   });
 
   it("still lists the page for an empty build", () => {
