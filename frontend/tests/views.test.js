@@ -230,9 +230,7 @@ describe("mapView config (from frontend/.env)", () => {
 
   it("starts the main map at the configured center and zoom", async () => {
     const leaflet = fakeLeaflet();
-    const setView = vi.fn(function () {
-      return this;
-    });
+    const setView = vi.fn().mockReturnThis();
     leaflet.map = vi.fn(() => ({
       setView,
       invalidateSize() {},

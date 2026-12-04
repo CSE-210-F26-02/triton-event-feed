@@ -57,6 +57,6 @@ export function blueskyProfileUrl(handle, authorDid) {
     typeof authorDid === "string" && authorDid.startsWith(DID_PREFIX);
   const actor = looksLikeHandle(handle) ? handle : isDid ? authorDid : null;
   return actor
-    ? `${BLUESKY_PROFILE_URL}${encodeURIComponent(actor).replace(/%3A/gi, ":")}`
+    ? `${BLUESKY_PROFILE_URL}${encodeURIComponent(actor).replaceAll(/%3A/gi, ":")}`
     : null;
 }

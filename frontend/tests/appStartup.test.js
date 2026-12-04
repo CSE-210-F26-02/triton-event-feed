@@ -345,4 +345,18 @@ describe("registerServiceWorker", () => {
     await flush();
     expect(() => registerServiceWorker(undefined)).not.toThrow();
   });
+
+  it("settles without rejecting when registration or the update fails", async () => {
+    const blocked = {
+      register: vi.fn(async () => Promise.reject(new Error("blocked"))),
+    };
+    await expect(registerServiceWorker(blocked)).resolves.toBeUndefined();
+    const failingUpdate = {
+      register: vi.fn(async () => ({
+        update: vi.fn(async () => Promise.reject(new Error("offline"))),
+      })),
+    };
+    await expect(registerServiceWorker(failingUpdate)).resolves.toBeUndefined();
+    await expect(registerServiceWorker(undefined)).resolves.toBeUndefined();
+  });
 });

@@ -41,7 +41,7 @@ const displayEvent = (overrides = {}) => ({
  * @returns {string[]} - the unfolded content lines
  */
 const unfoldedLines = (ics) =>
-  ics.replace(/\r\n /g, "").split("\r\n").filter(Boolean);
+  ics.replaceAll("\r\n ", "").split("\r\n").filter(Boolean);
 
 describe("toIcsUtc", () => {
   it("formats an instant as a UTC date-time", () => {
@@ -84,7 +84,7 @@ describe("foldIcsLine", () => {
     expect(physicalLines.slice(1).every((part) => part.startsWith(" "))).toBe(
       true,
     );
-    expect(foldIcsLine(line).replace(/\r\n /g, "")).toBe(line);
+    expect(foldIcsLine(line).replaceAll("\r\n ", "")).toBe(line);
   });
 
   it("never splits a multi-byte character", () => {
@@ -96,7 +96,7 @@ describe("foldIcsLine", () => {
         75,
       );
     }
-    expect(foldIcsLine(line).replace(/\r\n /g, "")).toBe(line);
+    expect(foldIcsLine(line).replaceAll("\r\n ", "")).toBe(line);
   });
 });
 
@@ -236,6 +236,8 @@ describe("downloadIcsFile", () => {
     const clickedLinks = [];
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
+      // A function, not an arrow: it stands in for a method, so `this` is the link.
+      // eslint-disable-next-line no-restricted-syntax
       .mockImplementation(function recordClick() {
         clickedLinks.push({ href: this.href, download: this.download });
       });

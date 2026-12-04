@@ -252,3 +252,56 @@ describe("service worker activation", () => {
     ]);
   });
 });
+
+describe("install and activate", () => {
+  it("installs by saving the app shell, then takes over without waiting", async () => {
+    const steps = [];
+    const cache = {
+      ...fakeCache(),
+      addAll: vi.fn(async () => steps.push("save shell")),
+    };
+    const { sandbox, listeners } = loadServiceWorker({
+      cache,
+      fetchImpl: vi.fn(),
+    });
+    sandbox.self.skipWaiting = vi.fn(async () => steps.push("skip waiting"));
+    let installation;
+    listeners.install({ waitUntil: (promise) => (installation = promise) });
+    await installation;
+    expect(cache.addAll).toHaveBeenCalledWith(["./", "./index.html"]);
+    expect(steps).toEqual(["save shell", "skip waiting"]);
+  });
+
+  it("activates by deleting old caches, then controlling open pages", async () => {
+    const steps = [];
+    const { sandbox, listeners } = loadServiceWorker({
+      cache: fakeCache(),
+      fetchImpl: vi.fn(),
+    });
+    sandbox.caches.keys = vi.fn(async () => ["cm-shell-build-old"]);
+    sandbox.caches.delete = vi.fn(async () => steps.push("delete old cache"));
+    sandbox.self.clients = {
+      claim: vi.fn(async () => steps.push("claim pages")),
+    };
+    let activation;
+    listeners.activate({ waitUntil: (promise) => (activation = promise) });
+    await activation;
+    expect(steps).toEqual(["delete old cache", "claim pages"]);
+  });
+
+  it("does not let a failed cache open reject a best-effort save", async () => {
+    const { sandbox, warn } = loadServiceWorker({
+      cache: fakeCache(),
+      fetchImpl: vi.fn(),
+    });
+    sandbox.caches.open = vi.fn(async () => Promise.reject(new Error("quota")));
+    await expect(
+      sandbox.putInCacheBestEffort(
+        "cm-api-dev",
+        new Request(`${ORIGIN}/api/events`),
+        new Response("x"),
+      ),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});

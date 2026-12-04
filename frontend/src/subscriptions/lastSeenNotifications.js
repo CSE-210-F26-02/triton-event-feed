@@ -42,7 +42,7 @@ export function mergeNotifications(lastSeenId, receivedNotifications) {
       (firstNotification, secondNotification) =>
         firstNotification.id - secondNotification.id,
     );
-  const newestId = fresh.length ? fresh[fresh.length - 1].id : lastSeenId;
+  const newestId = fresh.at(-1)?.id ?? lastSeenId;
   return { fresh, lastId: newestId };
 }
 

@@ -109,18 +109,21 @@ export function followLoginReturnRoute(
  * Register the service worker for offline use (best-effort; failures are ignored).
  * @param {ServiceWorkerContainer|undefined} [serviceWorkerContainer] - the browser's
  *   service worker API (navigator.serviceWorker); missing in browsers without one
- * @returns {void}
+ * @returns {Promise<void>} - settles once registered (or failed); never rejects
  */
-export function registerServiceWorker(
+export async function registerServiceWorker(
   serviceWorkerContainer = globalThis.navigator?.serviceWorker,
 ) {
   if (!serviceWorkerContainer) return;
-  serviceWorkerContainer
-    .register(SERVICE_WORKER_URL, { updateViaCache: "none" })
-    .then((registration) => registration.update())
-    .catch(() => {
-      /* offline support is best-effort */
-    });
+  try {
+    const registration = await serviceWorkerContainer.register(
+      SERVICE_WORKER_URL,
+      { updateViaCache: "none" },
+    );
+    await registration.update();
+  } catch {
+    /* offline support is best-effort */
+  }
 }
 
 /**

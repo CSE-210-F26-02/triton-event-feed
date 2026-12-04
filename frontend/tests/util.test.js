@@ -17,9 +17,8 @@ const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
 function fakeCrypto(byteSequence) {
   return {
     getRandomValues: vi.fn((buffer) => {
-      buffer.forEach((_currentByte, index) => {
+      for (const index of buffer.keys())
         buffer[index] = byteSequence[index % byteSequence.length];
-      });
       return buffer;
     }),
   };

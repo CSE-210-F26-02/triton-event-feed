@@ -186,12 +186,12 @@ function renderLoginTabs(methods, forms) {
    * @returns {void}
    */
   const select = (selectedIndex, { focus = false } = {}) => {
-    tabs.forEach((tab, index) => {
+    for (const [index, tab] of tabs.entries()) {
       const isSelected = index === selectedIndex;
       tab.setAttribute("aria-selected", String(isSelected));
       tab.tabIndex = isSelected ? 0 : -1;
       panels[index].hidden = !isSelected;
-    });
+    }
     if (focus) tabs[selectedIndex].focus();
   };
   const tabList = createElementTree(
@@ -199,9 +199,8 @@ function renderLoginTabs(methods, forms) {
     { role: "tablist", class: "tabs", "aria-label": "How to log in" },
     tabs,
   );
-  tabs.forEach((tab, index) =>
-    tab.addEventListener("click", () => select(index)),
-  );
+  for (const [index, tab] of tabs.entries())
+    tab.addEventListener("click", () => select(index));
   tabList.addEventListener("keydown", (keyEvent) => {
     const current = tabs.indexOf(document.activeElement);
     const next =

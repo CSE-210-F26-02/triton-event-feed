@@ -113,7 +113,7 @@ export function createLiveValidation({ form, event, writeState }) {
  * @returns {void}
  */
 export function wireLiveValidation(form, liveValidation) {
-  const description = form.elements.description;
+  const { description } = form.elements;
   const descriptionCounter = form.querySelector(
     `#${composeHintId("description")}`,
   );

@@ -1,7 +1,7 @@
 """
 Guard: no backend function is longer than 50 lines of code.
 
-CLAUDE.md caps every function at 50 lines of code (ideally 20-30). This test
+Every function is capped at 50 lines of code (ideally 20-30). This test
 counts them the way the frontend's ESLint rule (max-lines-per-function with
 skipBlankLines and skipComments, frontend/lintRules.js) does, so both stacks
 hold the same limit:
@@ -22,7 +22,7 @@ import tokenize
 from tests.test_docstring_style import docstring_nodes
 from tests.test_naming import BACKEND_DIR, backend_python_files
 
-# CLAUDE.md: "Each function should be no more than 50 lines of code".
+# The most lines of code one function may have.
 MAX_CODE_LINES_PER_FUNCTION = 50
 
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)

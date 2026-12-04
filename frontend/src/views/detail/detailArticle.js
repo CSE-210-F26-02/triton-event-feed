@@ -411,8 +411,8 @@ export function applyLexiconIssues(article, issues) {
   const header = article.querySelector(".detail__header");
   if (!issues.length || !header || header.querySelector(".detail__invalid"))
     return;
-  header.insertBefore(
-    renderInvalidRecordNotice(),
-    header.querySelector(".detail__updated"),
-  );
+  const notice = renderInvalidRecordNotice();
+  const updatedLine = header.querySelector(".detail__updated");
+  if (updatedLine) updatedLine.before(notice);
+  else header.append(notice);
 }

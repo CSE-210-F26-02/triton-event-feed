@@ -189,7 +189,7 @@ export const mockEvents = (context) =>
  */
 export function facetCounts(values) {
   const counts = new Map();
-  values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return [...counts].map(([value, count]) => ({ value, count }));
 }
 

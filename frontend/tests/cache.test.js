@@ -46,13 +46,13 @@ describe("cache", () => {
     expect(createCache({ storage: null }).get("a")).toBeNull();
     const storage = memoryStorage();
     storage.setItem("cm:cache:a", "{not json");
-    expect(createCache({ storage: storage }).get("a")).toBeNull();
+    expect(createCache({ storage }).get("a")).toBeNull();
   });
 
   it("clears only its own prefix", () => {
     const storage = memoryStorage();
     storage.setItem("other", "1");
-    const cache = createCache({ storage: storage });
+    const cache = createCache({ storage });
     cache.set("a", 1);
     cache.clear();
     expect(storage.getItem("other")).toBe("1");

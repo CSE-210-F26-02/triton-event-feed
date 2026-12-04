@@ -30,7 +30,7 @@ export const SUBSCRIPTIONS_ROUTE = "#/subscriptions";
  * @returns {string} - the segment, safe to put in the URL hash
  */
 const encodeSegment = (segment) =>
-  encodeURIComponent(segment).replace(/%3A/gi, ":");
+  encodeURIComponent(segment).replaceAll(/%3A/gi, ":");
 
 /**
  * Decode one path segment, or null when it is malformed (e.g. a stray "%").

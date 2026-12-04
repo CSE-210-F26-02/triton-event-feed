@@ -47,6 +47,8 @@ const HASH_ID_RADIX = 36;
 export function hashId(value) {
   const text = typeof value === "string" ? value : "";
   let hash = 0;
+  // An index loop, not for…of: for…of walks code points, but the hash is defined over
+  // UTF-16 code units (charCodeAt), so ids already in use stay the same.
   for (let index = 0; index < text.length; index++)
     hash = (Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index)) >>> 0;
   return hash.toString(HASH_ID_RADIX);

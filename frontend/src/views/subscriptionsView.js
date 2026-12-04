@@ -258,11 +258,11 @@ async function fetchMissing(subscribed, loaded, inFlight, loadDependencies) {
   const missing = [...subscribed].filter(
     (uri) => !loaded.has(uri) && !inFlight.has(uri),
   );
-  missing.forEach((uri) => inFlight.add(uri));
+  for (const uri of missing) inFlight.add(uri);
   const loadedEntries = await Promise.all(
     missing.map((uri) => loadSubscribedEvent(uri, loadDependencies)),
   );
-  missing.forEach((uri) => inFlight.delete(uri));
+  for (const uri of missing) inFlight.delete(uri);
   return new Map(missing.map((uri, index) => [uri, loadedEntries[index]]));
 }
 
@@ -334,7 +334,7 @@ async function refreshPage(page) {
   );
   if (!fetched.size || startedGeneration !== page.generation || !page.isOpen)
     return;
-  fetched.forEach((entry, uri) => page.loaded.set(uri, entry));
+  for (const [uri, entry] of fetched) page.loaded.set(uri, entry);
   paintPage(page);
 }
 

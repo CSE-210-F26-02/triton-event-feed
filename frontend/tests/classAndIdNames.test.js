@@ -1,6 +1,6 @@
 // @vitest-environment node
 // ESLint's Linter and jsdom's JSDOM both run under Node, so this test does too.
-// Class names and ids are names too: CLAUDE.md asks every name to say what it is, so
+// Class names and ids are names too: every name must say what it is, so
 // they may not contain the cryptic abbreviations in shared/naming-abbreviations.json
 // (`.button`, not `.btn`). ESLint's id-denylist only sees JavaScript identifiers, so
 // this test reads the stylesheet, the HTML pages and the class and id strings in src/.

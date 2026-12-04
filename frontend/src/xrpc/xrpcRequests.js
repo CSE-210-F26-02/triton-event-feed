@@ -57,6 +57,21 @@ export function asXrpcError(error) {
 }
 
 /**
+ * Read a response body as JSON, treating an empty or unreadable body as {}: an error
+ * response's body is optional, and its status alone must still be reported.
+ * @param {Response} response - the server's HTTP response
+ * @returns {Promise<object>} - the decoded JSON body ({} when empty or not JSON)
+ */
+async function readJsonBody(response) {
+  try {
+    const text = await response.text();
+    return text ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Decode an XRPC response, turning an error status into an XrpcError. Shared by both
  * login methods, so a refused request reads the same whichever way the user logged in.
  * @param {Response} response - the server's HTTP response
@@ -64,10 +79,7 @@ export function asXrpcError(error) {
  * @throws {XrpcError} when the server answered with an error status
  */
 export async function readXrpcResponse(response) {
-  const responseBody = await response
-    .text()
-    .then((text) => (text ? JSON.parse(text) : {}))
-    .catch(() => ({}));
+  const responseBody = await readJsonBody(response);
   if (!response.ok)
     throw new XrpcError(
       response.status,

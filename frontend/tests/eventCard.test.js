@@ -19,7 +19,7 @@ const BEFORE_EVENT = new Date("2026-11-01T00:00:00Z");
 
 describe("hashId", () => {
   it("is stable, short and base 36, and 0 for a missing or non-string value", () => {
-    const uri = sampleEvent().uri;
+    const { uri } = sampleEvent();
     expect(hashId(uri)).toBe(hashId(uri));
     expect(hashId(uri)).toMatch(/^[0-9a-z]+$/);
     expect(hashId(uri)).not.toBe(hashId(`${uri}x`));
@@ -99,7 +99,7 @@ describe("renderCardLocation", () => {
 
 describe("renderCardGroup", () => {
   it("keeps a strongRef group's URI on the line and is null without a group", () => {
-    const group = sampleEvent().group;
+    const { group } = sampleEvent();
     expect(renderCardGroup(group).dataset.groupUri).toBe(group.uri);
     expect(renderCardGroup(undefined)).toBeNull();
   });

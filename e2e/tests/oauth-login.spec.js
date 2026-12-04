@@ -77,7 +77,7 @@ const savedPrivateKeyExtractability = (page) =>
       if (value instanceof CryptoKey) {
         if (value.type === "private") flags.push(value.extractable);
       } else if (value && typeof value === "object")
-        Object.values(value).forEach(visit);
+        for (const nestedValue of Object.values(value)) visit(nestedValue);
     };
     visit(sessions);
     database.close();

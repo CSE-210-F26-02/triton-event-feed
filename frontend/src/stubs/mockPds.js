@@ -81,7 +81,7 @@ const XRPC_ERRORS = Object.freeze({
 export const mockDidForHandle = (handle) =>
   `did:plc:mock-${String(handle)
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")}`;
+    .replaceAll(/[^a-z0-9]+/g, "-")}`;
 
 /** HTTP Authorization scheme used by the atproto client. */
 const BEARER_PREFIX = "Bearer ";

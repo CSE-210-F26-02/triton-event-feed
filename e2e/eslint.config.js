@@ -10,6 +10,7 @@ import jsdoc from "eslint-plugin-jsdoc";
 import {
   FUNCTION_SIZE_RULES,
   JSDOC_RULES,
+  MODERN_SYNTAX_RULES,
   NAMING_RULES,
   UNUSED_VARIABLE_RULE,
 } from "../frontend/lintRules.js";
@@ -37,7 +38,8 @@ export default defineConfig([
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
     rules: {
       semi: "error",
-      "prefer-const": "error",
+      // Modern ES syntax, naming and unused-variable rules shared by both folders.
+      ...MODERN_SYNTAX_RULES,
       ...NAMING_RULES,
       ...UNUSED_VARIABLE_RULE,
     },

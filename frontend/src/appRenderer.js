@@ -34,7 +34,7 @@ export function createAppRenderer({
 }) {
   const changeTag = (tag) =>
     events.changeFilters({ tags: toggleTag(store.get().filters.tags, tag) });
-  return function render() {
+  const render = () => {
     const state = store.get();
     views.filterBar.render(state.filters, {
       tags: state.tags,
@@ -65,4 +65,5 @@ export function createAppRenderer({
       "Refreshing My subscriptions",
     );
   };
+  return render;
 }

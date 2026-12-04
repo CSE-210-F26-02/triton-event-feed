@@ -201,6 +201,7 @@ async function listAllRecords(transport, collection) {
   const records = [];
   const seenCursors = new Set();
   let cursor;
+  // A counted loop on purpose: it caps how many pages one listing may fetch.
   for (let pageNumber = 0; pageNumber < LIST_RECORDS_MAX_PAGES; pageNumber++) {
     const listedPage = await transport.getXrpc(
       XRPC_METHODS.listRecords,

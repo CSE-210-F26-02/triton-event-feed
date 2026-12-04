@@ -332,10 +332,10 @@ describe("compose validation", () => {
 });
 
 describe("compose submit", () => {
-  const fillForm = (form, values) =>
-    Object.entries(values).forEach(([fieldName, fieldValue]) => {
+  const fillForm = (form, values) => {
+    for (const [fieldName, fieldValue] of Object.entries(values))
       form.elements[fieldName].value = fieldValue;
-    });
+  };
   const flush = () =>
     new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
 

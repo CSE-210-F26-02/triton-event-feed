@@ -61,21 +61,36 @@ const SHELL_MATCH_OPTIONS = Object.freeze({
   ignoreVary: true,
 });
 
+/**
+ * Save the app shell, then take over from the previous version without waiting for
+ * its pages to close.
+ * @returns {Promise<void>} - settles once installed
+ */
+async function installShell() {
+  const cache = await caches.open(SHELL_CACHE);
+  await cache.addAll(SHELL);
+  await self.skipWaiting();
+}
+
+/**
+ * Drop the previous versions' caches, then control the pages already open.
+ * @returns {Promise<void>} - settles once activated
+ */
+async function activateThisVersion() {
+  await deleteOldCaches();
+  await self.clients.claim();
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(installShell());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(deleteOldCaches().then(() => self.clients.claim()));
+  event.waitUntil(activateThisVersion());
 });
 
 self.addEventListener("fetch", (event) => {
-  const request = event.request;
+  const { request } = event;
   const url = new URL(request.url);
   if (isLeftToBrowser(request, url)) return;
   event.respondWith(respondTo(request, url));
@@ -222,15 +237,16 @@ async function cacheFirst(request) {
  * @param {string} cacheName - e.g. API_CACHE or SHELL_CACHE
  * @param {Request} request - the request the response answers (the cache key)
  * @param {Response} response - a clone the cache may consume
- * @returns {void}
+ * @returns {Promise<void>} - settles once saved (or failed); never rejects, so
+ *   callers need not await it
  */
-function putInCacheBestEffort(cacheName, request, response) {
-  caches
-    .open(cacheName)
-    .then((cache) => cacheResponseQuietly(cache, request, response))
-    .catch((error) =>
-      console.warn(`Could not open cache ${cacheName}:`, error),
-    );
+async function putInCacheBestEffort(cacheName, request, response) {
+  try {
+    const cache = await caches.open(cacheName);
+    await cacheResponseQuietly(cache, request, response);
+  } catch (error) {
+    console.warn(`Could not open cache ${cacheName}:`, error);
+  }
 }
 
 /**

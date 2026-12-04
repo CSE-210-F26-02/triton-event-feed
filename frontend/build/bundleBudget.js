@@ -153,7 +153,7 @@ export function runBundleBudgetCheck(buildOutputPath, logger) {
     logger.error(`Bundle budget: ${measureError.message}`);
     return EXIT_CODE_OVER_BUDGET;
   }
-  describeBudgetResults(results).forEach((line) => logger.log(line));
+  for (const line of describeBudgetResults(results)) logger.log(line);
   if (results.every((result) => result.withinBudget)) {
     return EXIT_CODE_WITHIN_BUDGET;
   }

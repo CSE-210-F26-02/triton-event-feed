@@ -1,8 +1,8 @@
 """
 Guard: every backend module, class and function has a complete docstring.
 
-CLAUDE.md asks every function and class to describe its purpose, parameters
-and return value, so a newcomer never has to read the body to use it. This
+Every function and class must describe its purpose, parameters and return
+value, so a newcomer never has to read the body to use it. This
 test fails, so CI blocks the change, when
 
   * a module, class or function has no docstring at all;

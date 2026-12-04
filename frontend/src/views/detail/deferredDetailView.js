@@ -157,11 +157,13 @@ export function createDeferredDetailView(options) {
     open: (uri) => openWhenLoaded(pane, uri),
     close: () => closePane(pane),
     refreshActions: () => pane.loadedView?.refreshActions(),
-    preload: () =>
-      loadView(pane).then(
-        () => undefined,
-        () => undefined,
-      ),
+    preload: async () => {
+      try {
+        await loadView(pane);
+      } catch {
+        /* a failed preload is retried when the pane is opened */
+      }
+    },
     get currentUri() {
       return pane.pendingUri ?? pane.loadedView?.currentUri ?? null;
     },

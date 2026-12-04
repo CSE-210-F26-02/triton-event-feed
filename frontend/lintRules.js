@@ -30,7 +30,7 @@ export const NAMING_RULES = {
 };
 
 /**
- * The CLAUDE.md JSDoc rule as lint rules: every function declaration, method and class
+ * The JSDoc rule as lint rules: every function declaration, method and class
  * has a description, and every parameter and return value is typed and described.
  */
 export const JSDOC_RULES = {
@@ -53,9 +53,9 @@ export const JSDOC_RULES = {
 };
 
 /**
- * CLAUDE.md: "Each function should be no more than 50 lines of code". Lines of code,
- * so blank lines and comments are not counted: the same file also asks for verbose
- * JSDoc and explanatory comments, and counting them would push authors to cut
+ * Each function may have at most 50 lines of code. Lines of code, so blank lines and
+ * comments are not counted: the project also asks for verbose JSDoc and explanatory
+ * comments, and counting them would push authors to cut
  * documentation instead of code.
  */
 const MAXIMUM_CODE_LINES_PER_FUNCTION = 50;
@@ -98,6 +98,84 @@ export const UNUSED_VARIABLE_RULE = {
       varsIgnorePattern: "^_",
       argsIgnorePattern: "^_",
       caughtErrorsIgnorePattern: "^_",
+    },
+  ],
+};
+
+/**
+ * Use modern (ES6 and later) syntax and features whenever possible, and justify any
+ * older form in a comment. These rules refuse the older forms that have a modern equivalent:
+ * `var`, string concatenation, `function` callbacks, CommonJS, manual array and string
+ * idioms, and the pre-2011 DOM methods. Where an older form is still the right tool
+ * (an index loop over Storage, which has no iterator), disable the rule on that line
+ * with the reason.
+ */
+export const MODERN_SYNTAX_RULES = {
+  "no-var": "error",
+  "prefer-const": "error",
+  "prefer-arrow-callback": "error",
+  "prefer-template": "error",
+  "object-shorthand": "error",
+  "prefer-rest-params": "error",
+  "prefer-spread": "error",
+  "prefer-object-spread": "error",
+  "prefer-exponentiation-operator": "error",
+  "prefer-numeric-literals": "error",
+  "prefer-object-has-own": "error",
+  "prefer-regex-literals": "error",
+  "no-useless-concat": "error",
+  "logical-assignment-operators": ["error", "always"],
+  // `const { request } = event`, not `const request = event.request`. Reassigning an
+  // existing variable from a property stays allowed: `({ base } = config)` reads worse.
+  "prefer-destructuring": [
+    "error",
+    {
+      VariableDeclarator: { object: true, array: false },
+      AssignmentExpression: { object: false, array: false },
+    },
+  ],
+  "no-restricted-syntax": [
+    "error",
+    {
+      selector: "CallExpression[callee.name='require']",
+      message: "Use an ES module import, not CommonJS require().",
+    },
+    {
+      selector:
+        "AssignmentExpression[left.object.name='module'][left.property.name='exports']",
+      message: "Use an ES module export, not module.exports.",
+    },
+    {
+      selector:
+        ":not(MethodDefinition, Property[method=true], Property[kind='get'], Property[kind='set']) > FunctionExpression",
+      message:
+        "Use an arrow function (or a named function declaration), not a function expression.",
+    },
+    {
+      selector: "CallExpression[callee.property.name='forEach']",
+      message:
+        "Use for...of (it can break, continue and await), not .forEach().",
+    },
+    {
+      selector:
+        "CallExpression[callee.property.name='replace'][arguments.0.regex.flags=/g/]",
+      message:
+        "Use .replaceAll() to replace every match, not .replace(/.../g).",
+    },
+    {
+      selector:
+        "MemberExpression[computed=true][property.type='BinaryExpression'][property.operator='-'][property.right.value=1][property.left.property.name='length']",
+      message: "Use .at(-1) for the last item, not [length - 1].",
+    },
+    {
+      selector:
+        "CallExpression[callee.property.name=/^(appendChild|removeChild|insertBefore|replaceChild)$/]",
+      message:
+        "Use append(), before(), after(), remove() or replaceWith(), not the old DOM methods.",
+    },
+    {
+      selector: "CallExpression[callee.property.name='substr']",
+      message: "Use .slice(), not the deprecated .substr().",
     },
   ],
 };

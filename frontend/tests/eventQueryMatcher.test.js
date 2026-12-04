@@ -223,10 +223,10 @@ describe("stubs/eventQueryMatcher matching", () => {
   });
 
   it("ignores tags that are not a list", () => {
-    const query = parseEventListQuery(
+    const { query } = parseEventListQuery(
       new URLSearchParams("tag=food"),
       null,
-    ).query;
+    );
     expect(eventMatchesEventListQuery({ tags: "food" }, query)).toBe(false);
     expect(eventMatchesEventListQuery(SAMPLE_EVENT, query)).toBe(true);
   });

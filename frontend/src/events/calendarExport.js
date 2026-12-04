@@ -47,7 +47,7 @@ export function toIcsUtc(isoDateTime) {
   return date
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z")
-    .replace(/[-:]/g, "");
+    .replaceAll(/[-:]/g, "");
 }
 
 /**
@@ -58,10 +58,10 @@ export function toIcsUtc(isoDateTime) {
 export function escapeIcsText(text) {
   if (typeof text !== "string") return "";
   return text
-    .replace(/\\/g, "\\\\")
-    .replace(/\r\n|\r|\n/g, "\\n")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,");
+    .replaceAll("\\", "\\\\")
+    .replaceAll(/\r\n|\r|\n/g, "\\n")
+    .replaceAll(";", "\\;")
+    .replaceAll(",", "\\,");
 }
 
 /**
@@ -122,7 +122,7 @@ function exportDescription(event, pageUrl) {
  */
 function eventUid(event) {
   const source = event?.uri || event?.name || FALLBACK_FILENAME;
-  return `${source.replace(/[^A-Za-z0-9@._-]/g, "-")}@${ICS_UID_DOMAIN}`;
+  return `${source.replaceAll(/[^A-Za-z0-9@._-]/g, "-")}@${ICS_UID_DOMAIN}`;
 }
 
 /**
@@ -180,8 +180,8 @@ export function buildIcs(event, { now = new Date(), pageUrl = null } = {}) {
 export function icsFilename(event) {
   const stem = String(event?.name ?? "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
     .slice(0, FILENAME_MAX_LENGTH)
     .replace(/-+$/, "");
   return `${stem || FALLBACK_FILENAME}.ics`;

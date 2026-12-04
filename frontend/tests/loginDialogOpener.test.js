@@ -63,7 +63,7 @@ describe("createLoginDialogOpener", () => {
   it("reports a dialog that cannot load, and tries again on the next open", async () => {
     const { loginView, options } = fakes();
     const offline = new Error("offline");
-    const importLoginView = options.importLoginView;
+    const { importLoginView } = options;
     options.importLoginView = vi
       .fn()
       .mockRejectedValueOnce(offline)

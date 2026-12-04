@@ -217,8 +217,10 @@ function wireFormActions(context, formState) {
     startSaving(context, formState);
   });
   form.querySelector("[data-action=cancel]").onclick = guard.requestClose;
-  form.querySelector("[data-action=locate]").onclick = () =>
-    fillDeviceLocation(form, status, context.geo).then(liveValidation.refresh);
+  form.querySelector("[data-action=locate]").onclick = async () => {
+    await fillDeviceLocation(form, status, context.geo);
+    liveValidation.refresh();
+  };
   const deleteButton = form.querySelector("[data-action=delete]");
   if (deleteButton)
     wireDeleteConfirmation({

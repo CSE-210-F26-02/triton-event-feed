@@ -88,6 +88,8 @@ export function generateTimestampRecordKey(nowMs = Date.now()) {
   let remainingBits =
     ((timestampMicros & timestampMask) << CLOCK_ID_BITS) | clockId;
   let encodedRecordKey = "";
+  // A counted loop on purpose: a record key is always RECORD_KEY_LENGTH characters,
+  // one per 5-bit group, so there is no collection to iterate.
   for (
     let characterIndex = 0;
     characterIndex < RECORD_KEY_LENGTH;

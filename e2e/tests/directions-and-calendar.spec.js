@@ -84,7 +84,7 @@ const icsUtc = (isoDateTime) =>
   new Date(isoDateTime)
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z")
-    .replace(/[-:]/g, "");
+    .replaceAll(/[-:]/g, "");
 
 test.beforeEach(async ({ context }) => {
   await context.route(EXTERNAL_PAGES, (route) =>
@@ -176,8 +176,8 @@ test.describe("Add to calendar (#22)", () => {
       detail.getByRole("button", { name: "Download .ics" }).click(),
     ]);
     expect(download.suggestedFilename()).toMatch(/^trip-ics-\d+\.ics$/);
-    const ics = (await readFile(await download.path(), "utf8")).replace(
-      /\r\n /g,
+    const ics = (await readFile(await download.path(), "utf8")).replaceAll(
+      "\r\n ",
       "",
     );
     expect(ics).toContain("BEGIN:VEVENT");

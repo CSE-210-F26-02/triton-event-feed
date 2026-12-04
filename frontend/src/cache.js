@@ -73,6 +73,8 @@ export function createCache({
    */
   function clear() {
     try {
+      // Storage has no iterator, and removing keys renumbers them, so walk the
+      // indexes backwards (an index loop is the only way to visit every key).
       for (let index = storage.length - 1; index >= 0; index--) {
         const storageKey = storage.key(index);
         if (storageKey && storageKey.startsWith(prefix))

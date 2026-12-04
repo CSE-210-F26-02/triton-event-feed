@@ -81,6 +81,18 @@ describe("readXrpcResponse", () => {
     });
   });
 
+  it("survives a body that cannot be read at all", async () => {
+    const response = {
+      ok: false,
+      status: 502,
+      text: async () => Promise.reject(new TypeError("network error")),
+    };
+    await expect(readXrpcResponse(response)).rejects.toMatchObject({
+      status: 502,
+      message: "XRPC 502",
+    });
+  });
+
   it("survives a body that is not JSON", async () => {
     const response = { ok: false, status: 500, text: async () => "<html>" };
     await expect(readXrpcResponse(response)).rejects.toMatchObject({

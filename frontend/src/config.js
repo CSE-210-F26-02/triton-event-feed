@@ -379,7 +379,7 @@ export function loadMockConfig(env) {
  */
 function deepFreeze(value) {
   if (value && typeof value === "object") {
-    Object.values(value).forEach(deepFreeze);
+    for (const nestedValue of Object.values(value)) deepFreeze(nestedValue);
     Object.freeze(value);
   }
   return value;
