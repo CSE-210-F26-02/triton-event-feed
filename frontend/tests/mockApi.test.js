@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findLexiconIssues } from "../src/lexicon/eventIssues.js";
 import { validateSubscription } from "../src/lexicon/validateSubscription.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
-import { DEMO_DID_STORAGE_KEY } from "../src/records/devWriter.js";
+import { buildCommit, DEMO_DID_STORAGE_KEY } from "../src/records/devWriter.js";
 import {
   buildMockEvent,
   createMockFetch,
@@ -14,6 +14,7 @@ import {
 } from "../src/stubs/mockApi.js";
 import { MOCK_EVENT_DEFINITIONS } from "../src/stubs/mockEventDefinitions.js";
 import { MOCK_RECORD_CID } from "../src/stubs/stubConstants.js";
+import fullEventFixture from "../../fixtures/event/valid/full.json";
 import { memoryStorage } from "./helpers.js";
 
 /** A fixed clock for the tests that check times. */
@@ -356,5 +357,109 @@ describe("stubs/mockApi builders", () => {
       { value: group.uri, count: 2, label: "chess" },
     ]);
     expect(groupFacets([])).toEqual([]);
+  });
+});
+
+describe("stubs/mockApi POST /api/dev/records (the fake indexer behind the feed)", () => {
+  /** A tag no sample event uses, so /api/tags shows when a new event is indexed. */
+  const NEW_EVENT_TAG = "brand-new-tag";
+
+  /**
+   * POST a Jetstream-shaped message to the mock dev route.
+   * @param {(url: string, init?: object) => Promise<Response>} mockFetch - the mock
+   * @param {unknown} body - the request body (strings are sent as they are)
+   * @returns {Promise<{status: number, body: any}>} - the answer
+   */
+  async function postDevRecord(mockFetch, body) {
+    const response = await mockFetch("/api/dev/records", {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  /**
+   * A commit about an event, keyed by its AT URI's account and record key.
+   * @param {string} eventUri - at://<did>/app.communitymap.event/<rkey>
+   * @param {"create"|"update"|"delete"} operation - the change
+   * @param {object} [record] - the record (creates and updates)
+   * @returns {object} - the message
+   */
+  function commitFor(eventUri, operation, record) {
+    const [, , did, collection, rkey] = eventUri.split("/");
+    return buildCommit({
+      did,
+      operation,
+      collection,
+      rkey,
+      record,
+      cid: "bafy",
+    });
+  }
+
+  it("lists a saved edit of a sample event from /api/events and /api/event", async () => {
+    const storage = memoryStorage();
+    const mockFetch = createMockFetch({ storage });
+    const { body } = await getJson(mockFetch, "/api/events");
+    const [sample] = body.events;
+    const edited = { ...fullEventFixture.record, description: "Edited text" };
+    const posted = await postDevRecord(
+      mockFetch,
+      commitFor(sample.uri, "update", edited),
+    );
+    expect(posted).toEqual({ status: 200, body: { ok: true } });
+    const found = await getJson(
+      mockFetch,
+      `/api/event?uri=${encodeURIComponent(sample.uri)}`,
+    );
+    expect(found.body).toMatchObject({
+      description: "Edited text",
+      indexedAt: sample.indexedAt,
+    });
+    const reloaded = await getJson(createMockFetch({ storage }), "/api/events");
+    const reloadedEvent = reloaded.body.events.find(
+      (event) => event.uri === sample.uri,
+    );
+    expect(reloadedEvent.description).toBe("Edited text");
+  });
+
+  it("removes a deleted sample event", async () => {
+    const mockFetch = createMockFetch({ storage: memoryStorage() });
+    const { body } = await getJson(mockFetch, "/api/events");
+    const [sample] = body.events;
+    await postDevRecord(mockFetch, commitFor(sample.uri, "delete"));
+    const after = await getJson(mockFetch, "/api/events");
+    expect(after.body.events.map((event) => event.uri)).not.toContain(
+      sample.uri,
+    );
+  });
+
+  it("adds a created event to the feed and its tags to /api/tags", async () => {
+    const mockFetch = createMockFetch({ storage: memoryStorage() });
+    const newUri = "at://did:plc:newhost/app.communitymap.event/3knew";
+    const record = { ...fullEventFixture.record, tags: [NEW_EVENT_TAG] };
+    await postDevRecord(mockFetch, commitFor(newUri, "create", record));
+    const { body } = await getJson(mockFetch, "/api/events");
+    expect(body.events.map((event) => event.uri)).toContain(newUri);
+    const tags = await getJson(mockFetch, "/api/tags");
+    expect(tags.body).toContainEqual({ value: NEW_EVENT_TAG, count: 1 });
+  });
+
+  it("answers 422 when the body is not a JSON object, and ignores invalid records", async () => {
+    const mockFetch = createMockFetch({ storage: memoryStorage() });
+    for (const badBody of ["{not json", "[1, 2]", "null"]) {
+      const answer = await postDevRecord(mockFetch, badBody);
+      expect(answer.status).toBe(422);
+      expect(answer.body.detail).toEqual(expect.any(String));
+    }
+    const before = await getJson(mockFetch, "/api/events");
+    const [sample] = before.body.events;
+    const invalid = { ...fullEventFixture.record, name: "" };
+    const posted = await postDevRecord(
+      mockFetch,
+      commitFor(sample.uri, "update", invalid),
+    );
+    expect(posted).toEqual({ status: 200, body: { ok: true } });
+    expect(await getJson(mockFetch, "/api/events")).toEqual(before);
   });
 });

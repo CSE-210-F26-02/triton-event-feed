@@ -43,12 +43,12 @@ const DEMO_HANDLE = "demo";
 /** The `kind` that tells the demo writer apart from an account writer. */
 const DEV_WRITER_KIND = "dev";
 /** Jetstream's `kind` for a record change. */
-const COMMIT_KIND = "commit";
+export const COMMIT_KIND = "commit";
 /** Jetstream times are in microseconds. */
 const MICROSECONDS_PER_MILLISECOND = 1000;
 
 /** Jetstream's names for the three kinds of record change. */
-const COMMIT_OPERATIONS = Object.freeze({
+export const COMMIT_OPERATIONS = Object.freeze({
   create: "create",
   update: "update",
   delete: "delete",

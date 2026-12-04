@@ -18,6 +18,9 @@
  * - The fake tokens it issues come from frontend/.env (VITE_MOCK_PDS_*_TOKEN_PREFIX,
  *   read by loadMockConfig in src/config.js): each is the prefix + the user's DID.
  * - Records live in localStorage, so they survive reloads (e.g. "Subscribed ✓" stays).
+ * - Every saved or deleted record is reported as a Jetstream-shaped commit (onCommit),
+ *   as a real PDS's changes reach Jetstream; mockMode.js hands them to the fake
+ *   indexer (stubs/mockIndexer.js), so a saved event shows in the feed.
  * - Only the XRPC calls the app makes are implemented.
  * @module stubs/mockPds
  */
@@ -26,6 +29,7 @@ import {
   PDS_SERVICE_ID_SUFFIX,
   PDS_SERVICE_TYPE,
 } from "../login/accountServerDiscovery.js";
+import { buildCommit, COMMIT_OPERATIONS } from "../records/devWriter.js";
 import {
   buildAtUri,
   generateTimestampRecordKey,
@@ -343,12 +347,14 @@ function sessionHandlers(tokens, handles) {
 
 /**
  * Record handlers (save new, replace, delete, list): createRecord / putRecord /
- * deleteRecord / listRecords.
+ * deleteRecord / listRecords. Each change is published as a commit afterwards.
  * @param {ReturnType<typeof createRepoStore>} store - every account's records
  * @param {ReturnType<typeof createTokenIssuer>} tokens - checks the access tokens
+ * @param {(commitFields: object) => void} publish - reports one record change (the
+ *   fields of devWriter's buildCommit)
  * @returns {Record<string, (url: URL, init?: RequestInit) => Response>} - by method
  */
-function repoHandlers(store, tokens) {
+function repoHandlers(store, tokens, publish) {
   const write = (requestInit, chooseRecordKey) => {
     const {
       repo,
@@ -359,7 +365,19 @@ function repoHandlers(store, tokens) {
     if (!tokens.isAccessFor(requestInit, repo))
       return authenticationRequired("Bad token");
     const key = chooseRecordKey(requestedRecordKey);
+    // Jetstream calls the first write of a record key a create, later ones updates.
+    const operation = store.collection(repo, collection)[key]
+      ? COMMIT_OPERATIONS.update
+      : COMMIT_OPERATIONS.create;
     store.put(repo, collection, key, { cid: MOCK_RECORD_CID, value: record });
+    publish({
+      did: repo,
+      operation,
+      collection,
+      rkey: key,
+      record,
+      cid: MOCK_RECORD_CID,
+    });
     return respond({
       uri: buildAtUri(repo, collection, key),
       cid: MOCK_RECORD_CID,
@@ -375,6 +393,12 @@ function repoHandlers(store, tokens) {
       if (!tokens.isAccessFor(requestInit, repo))
         return authenticationRequired("Bad token");
       store.remove(repo, collection, recordKey);
+      publish({
+        did: repo,
+        operation: COMMIT_OPERATIONS.delete,
+        collection,
+        rkey: recordKey,
+      });
       return respond({});
     },
     "com.atproto.repo.listRecords": (url) => listRecords(store, url),
@@ -434,8 +458,10 @@ function resolveIdentity(url) {
 /**
  * Create a fetch replacement for new AppPasswordLogin({fetchImpl}).
  * @param {{tokens: {accessTokenPrefix: string, refreshTokenPrefix: string},
- *   storage?: Storage|null}} options - `tokens` is loadMockConfig(env).pds; `storage`
- *   keeps the records (localStorage by default)
+ *   storage?: Storage|null, onCommit?: (message: object, details: {authorHandle:
+ *   string|null}) => void}} options - `tokens` is loadMockConfig(env).pds; `storage`
+ *   keeps the records (localStorage by default); `onCommit` hears every record change
+ *   as a Jetstream-shaped message, with the account's handle (default: nobody)
  * @returns {(url: string|URL, init?: RequestInit) => Promise<Response>} - the fake
  *   fetch: answers the PDS, handle resolver and PLC directory in-page
  * @throws {TypeError} when the token prefixes are missing
@@ -443,11 +469,17 @@ function resolveIdentity(url) {
 export function createMockPdsFetch({
   tokens,
   storage = getStorage("localStorage"),
+  onCommit = () => {},
 }) {
   const issuer = createTokenIssuer(tokens);
+  const handleBook = createHandleBook(storage);
+  const publish = (commitFields) =>
+    onCommit(buildCommit(commitFields), {
+      authorHandle: handleBook.handleOf(commitFields.did),
+    });
   const handlers = {
-    ...sessionHandlers(issuer, createHandleBook(storage)),
-    ...repoHandlers(createRepoStore(storage), issuer),
+    ...sessionHandlers(issuer, handleBook),
+    ...repoHandlers(createRepoStore(storage), issuer, publish),
   };
   return async (url, requestInit) => {
     const parsed = new URL(url);

@@ -63,15 +63,27 @@ export async function mockOptions(readMockConfig, search) {
     { createMockFetch },
     { createMockPdsFetch },
     { createMockOAuthProvider },
+    { createMockIndex, createJetstreamRelay },
   ] = await Promise.all([
     import("./stubs/mockApi.js"),
     import("./stubs/mockPds.js"),
     import("./stubs/mockOAuth.js"),
+    import("./stubs/mockIndexer.js"),
   ]);
+  // One fake indexer hears every record change: those saved in the fake PDS by a
+  // logged-in account arrive through the fake Jetstream, a moment later as they do
+  // for real; those the demo writer posts to the fake backend's dev route are indexed
+  // at once, as the real dev route does. The fake backend lists the indexed events.
+  const index = createMockIndex();
+  const jetstream = createJetstreamRelay({ applyCommit: index.applyCommit });
+  globalThis.addEventListener?.("pagehide", jetstream.flush);
   // One fake PDS for both login methods, so either one sees the same account.
-  const pdsFetch = createMockPdsFetch({ tokens: mockConfig.tokenPrefixes });
+  const pdsFetch = createMockPdsFetch({
+    tokens: mockConfig.tokenPrefixes,
+    onCommit: jetstream.deliver,
+  });
   return {
-    api: { fetchImpl: createMockFetch(), cache: NO_CACHE },
+    api: { fetchImpl: createMockFetch({ index }), cache: NO_CACHE },
     atproto: { fetchImpl: pdsFetch },
     createOAuthProvider: () => createMockOAuthProvider({ pdsFetch }),
     isMock: true,

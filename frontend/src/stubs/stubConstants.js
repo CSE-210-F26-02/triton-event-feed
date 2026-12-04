@@ -26,5 +26,11 @@ export const HTTP_STATUS = Object.freeze({
 /** A leading "@" people type before a handle ("@you.demo.test"); handles have none. */
 export const LEADING_AT_SIGN = /^@/;
 
+/** The status the AppView would compute for a mock event; the app re-checks "ended" itself. */
+export const MOCK_EVENT_STATUS = "upcoming";
+
+/** Where every mock event says it came from (an AT Protocol record). */
+export const MOCK_EVENT_SOURCE = "atproto";
+
 /** Milliseconds in one hour, for mock times placed relative to now. */
 export const MILLISECONDS_PER_HOUR = 3_600_000;

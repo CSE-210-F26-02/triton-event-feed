@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { recordWriterFor } from "../src/records/accountWriter.js";
 import { AppPasswordLogin } from "../src/login/appPasswordLogin.js";
 import { buildSubscriptionRecord } from "../src/lexicon/subscriptionSchema.js";
@@ -12,6 +12,7 @@ import {
   createTokenIssuer,
   mockDidForHandle,
 } from "../src/stubs/mockPds.js";
+import fullEventFixture from "../../fixtures/event/valid/full.json";
 import { memoryStorage, testMockConfig } from "./helpers.js";
 
 /** Fake token prefixes, from the shared test env (frontend/.env in the app). */
@@ -291,5 +292,55 @@ describe("mock PDS constants shared with the app", () => {
       type: "AtprotoPersonalDataServer",
     });
     expect(pdsUrlFromDidDocument(didDocument)).toBe(MOCK_PDS_ORIGIN);
+  });
+});
+
+describe("stubs/mockPds commits (what the fake Jetstream hears)", () => {
+  /**
+   * Log larry.test in to a fake PDS that reports each record change to a spy.
+   * @returns {Promise<{writer: object, onCommit: import("vitest").Mock}>} - the
+   *   logged-in record writer and the spy
+   */
+  async function loggedInWriterWithCommitSpy() {
+    const onCommit = vi.fn();
+    const login = new AppPasswordLogin({
+      plcBase: "https://plc.directory",
+      resolverBases: ["https://public.api.bsky.app"],
+      fetchImpl: createMockPdsFetch({
+        tokens: TOKENS,
+        storage: memoryStorage(),
+        onCommit,
+      }),
+      storage: memoryStorage(),
+    });
+    await login.login({ handle: "larry.test", password: "pw" });
+    return { writer: recordWriterFor(login), onCommit };
+  }
+
+  it("reports a create, then an update, then a delete, with the author's handle", async () => {
+    const { writer, onCommit } = await loggedInWriterWithCommitSpy();
+    const created = await writer.createEvent(fullEventFixture.record);
+    const recordKey = created.uri.split("/").pop();
+    const edited = { ...fullEventFixture.record, description: "Edited" };
+    await writer.updateEvent(recordKey, edited);
+    await writer.deleteEvent(recordKey);
+    const commits = onCommit.mock.calls.map(([message]) => message.commit);
+    expect(commits.map((commit) => commit.operation)).toEqual([
+      "create",
+      "update",
+      "delete",
+    ]);
+    expect(commits[1]).toMatchObject({
+      collection: "app.communitymap.event",
+      rkey: recordKey,
+      record: { description: "Edited" },
+    });
+    for (const [message, details] of onCommit.mock.calls) {
+      expect(message).toMatchObject({
+        did: mockDidForHandle("larry.test"),
+        kind: "commit",
+      });
+      expect(details).toEqual({ authorHandle: "larry.test" });
+    }
   });
 });

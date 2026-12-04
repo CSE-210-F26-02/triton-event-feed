@@ -3,8 +3,10 @@
 //
 // These stories use the app's `?mock` mode: an in-browser fake of a Bluesky account
 // server (PDS) plus mock /api/* data, so a real login and a real write to "the host's
-// account" happen without a Bluesky account. The mock AppView never indexes new
-// events, which is exactly the "posted but not indexed yet" moment #8 handles.
+// account" happen without a Bluesky account. As for real, the fake Jetstream hands a
+// new event to the fake indexer about a second after it is saved
+// (frontend/src/stubs/mockIndexer.js), so right after posting the event is in the
+// "posted but not indexed yet" moment #8 handles.
 import { test, expect } from "@playwright/test";
 import {
   MOCK_PDS_STORAGE_KEY,

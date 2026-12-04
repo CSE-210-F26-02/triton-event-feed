@@ -6,12 +6,18 @@
  * real backend (backend/api/): GET /api/events filters with stubs/eventQueryMatcher.js,
  * which fixtures/event-query/contract.json pins to the backend's rules.
  *
+ * Its events are the samples of stubs/mockEventDefinitions.js with every saved change
+ * applied: records saved in the fake PDS (stubs/mockPds.js) and commits posted to
+ * POST /api/dev/records both reach stubs/mockIndexer.js, the stand-in for Jetstream and
+ * the backend's indexer, so a created, edited or deleted event shows in the feed the
+ * way it does for real.
+ *
  * One deliberate difference: with no ?after=, the backend hides events that have
  * ended, but the demo keeps listing its ended event (and counting it in /api/tags and
  * /api/groups) so the "This event has ended" state can be previewed from the list.
  * @module stubs/mockApi
  */
-import { describeGroup } from "../lexicon/eventView.js";
+import { describeGroup, isPlainObject } from "../lexicon/eventView.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
 import { GROUP_NSID } from "../lexicon/groupSchema.js";
 import { buildAtUri } from "../records/recordIdentifiers.js";
@@ -22,9 +28,12 @@ import {
   parseEventListQuery,
 } from "./eventQueryMatcher.js";
 import { MOCK_EVENT_DEFINITIONS } from "./mockEventDefinitions.js";
+import { createMockIndex } from "./mockIndexer.js";
 import {
   HTTP_STATUS,
   MILLISECONDS_PER_HOUR,
+  MOCK_EVENT_SOURCE,
+  MOCK_EVENT_STATUS,
   MOCK_RECORD_CID,
 } from "./stubConstants.js";
 
@@ -43,14 +52,12 @@ const MOCK_DEFAULT_ENDS_AFTER_MILLISECONDS = null;
 /** How long before now every mock event was created and indexed. */
 const MOCK_EVENT_AGE_HOURS = 48;
 
-/** Where every mock event says it came from (an AT Protocol record). */
-const MOCK_EVENT_SOURCE = "atproto";
-
-/** The status the AppView would compute; the app re-checks "ended" itself. */
-const MOCK_EVENT_STATUS = "upcoming";
-
 /** The error name the mock answers unknown paths with. */
 const NOT_FOUND_ERROR = "NotFound";
+
+/** POST /api/dev/records' 422 detail when the body is not a JSON object. */
+const DEV_RECORD_BODY_DETAIL =
+  "the body must be a Jetstream-shaped JSON object";
 
 /** GET /api/event's 404 detail, as the backend words it (backend/api/events.py). */
 const EVENT_NOT_FOUND_DETAIL = "event not found";
@@ -278,48 +285,86 @@ function getEventResponse(events, searchParameters) {
 }
 
 /**
- * The mock's answer for each /api/* path.
- * @param {object[]} events - every mock event
- * @returns {Record<string, (searchParameters: URLSearchParams) => Response>} - the
- *   handlers, by path
+ * Read a request's JSON body.
+ * @param {RequestInit|undefined} requestInit - the request's options
+ * @returns {object|null} - the body when it is a JSON object, otherwise null
  */
-function apiHandlers(events) {
+function jsonObjectBody(requestInit) {
+  try {
+    const body = JSON.parse(requestInit?.body ?? "");
+    return isPlainObject(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Answer POST /api/dev/records like the backend's dev route: index the Jetstream-shaped
+ * message as if it came from the network. The answer is {ok: true} whether or not the
+ * record was valid, as the backend's (it skips an invalid record and logs it).
+ * @param {RequestInit|undefined} requestInit - the request, with the message as body
+ * @param {ReturnType<typeof createMockIndex>} index - the fake indexer
+ * @returns {Response} - {ok: true}, or a 422 when the body is not a JSON object
+ */
+function devRecordResponse(requestInit, index) {
+  const message = jsonObjectBody(requestInit);
+  if (!message)
+    return respond(
+      { detail: DEV_RECORD_BODY_DETAIL },
+      HTTP_STATUS.UNPROCESSABLE_CONTENT,
+    );
+  index.applyCommit(message);
+  return respond({ ok: true });
+}
+
+/**
+ * The mock's answer for each /api/* path.
+ * @param {() => object[]} currentEvents - lists every event, saved changes included
+ * @param {ReturnType<typeof createMockIndex>} index - the fake indexer
+ * @returns {Record<string, (searchParameters: URLSearchParams, requestInit?:
+ *   RequestInit) => Response>} - the handlers, by path
+ */
+function apiHandlers(currentEvents, index) {
   return {
     "/api/config": () => respond(MOCK_APP_CONFIG),
     "/api/events": (searchParameters) =>
-      listEventsResponse(events, searchParameters),
+      listEventsResponse(currentEvents(), searchParameters),
     "/api/event": (searchParameters) =>
-      getEventResponse(events, searchParameters),
+      getEventResponse(currentEvents(), searchParameters),
     "/api/tags": () =>
-      respond(facetCounts(events.flatMap((event) => event.tags))),
-    "/api/groups": () => respond(groupFacets(events)),
+      respond(facetCounts(currentEvents().flatMap((event) => event.tags))),
+    "/api/groups": () => respond(groupFacets(currentEvents())),
     "/api/notifications": () => respond([]),
     "/api/notifications/stream-ticket": () => respond(MOCK_STREAM_TICKET),
-    "/api/dev/records": () => respond({ ok: true }),
+    "/api/dev/records": (_searchParameters, requestInit) =>
+      devRecordResponse(requestInit, index),
   };
 }
 
 /**
- * Create a fetch replacement that answers /api/* from mock data (in memory, per page load).
- * @param {{storage?: Storage|null, now?: () => number}} [dependencies] - where the demo
- *   DID is kept (localStorage by default) and the clock mock times are relative to
- *   (injected for tests)
+ * Create a fetch replacement that answers /api/* from the sample events (timed relative
+ * to the page load) with every indexed change applied.
+ * @param {{storage?: Storage|null, now?: () => number,
+ *   index?: ReturnType<typeof createMockIndex>}} [dependencies] - where the demo DID
+ *   is kept (localStorage by default), the clock mock times are relative to, and the
+ *   fake indexer, shared with the fake PDS by mockMode.js (injected for tests)
  * @returns {(url: string, init?: RequestInit) => Promise<Response>} - the fake fetch
  */
 export function createMockFetch({
   storage = getStorage("localStorage"),
   now = Date.now,
+  index = createMockIndex({ storage, now }),
 } = {}) {
-  const events = mockEvents({
+  const sampleEvents = mockEvents({
     demoDid: demoAccountDid(storage),
     nowMilliseconds: now(),
   });
-  const handlers = apiHandlers(events);
-  return async (url) => {
+  const handlers = apiHandlers(() => index.eventsWith(sampleEvents), index);
+  return async (url, requestInit) => {
     const parsedUrl = new URL(url, globalThis.location.origin);
     const handler = handlers[parsedUrl.pathname];
     return handler
-      ? handler(parsedUrl.searchParams)
+      ? handler(parsedUrl.searchParams, requestInit)
       : respond({ error: NOT_FOUND_ERROR }, HTTP_STATUS.NOT_FOUND);
   };
 }
