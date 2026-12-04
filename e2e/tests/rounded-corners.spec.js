@@ -22,6 +22,9 @@ const SCREEN_SIZES = [
 /** A radius no frontend/styles.css container uses, to bend the filter card's corners. */
 const BENT_RADIUS = "3px";
 
+/** Layout rounds to fractions of a pixel; edges this close (px) count as flush. */
+const FLUSH_TOLERANCE_PX = 1;
+
 /**
  * Open the feed in mock mode and wait for its first card.
  * @param {import('@playwright/test').Page} page - the app page
@@ -90,6 +93,29 @@ for (const viewport of SCREEN_SIZES) {
           Object.keys(problemsByScreen).map((screen) => [screen, []]),
         ),
       );
+    });
+
+    // Whether a nearly full row leaves its last button a few pixels short of the
+    // corner depends on the machine's fonts (it did on CI's Linux, not on macOS), so
+    // the login dialog's buttons must fill their row on every machine.
+    test("the login dialog's last button ends flush in its corner", async ({
+      page,
+    }) => {
+      await openMockFeed(page);
+      await page.getByRole("button", { name: "Log in" }).click();
+      const visibleActionRow = page
+        .getByRole("dialog")
+        .locator(".card__actions:visible");
+      const rowBox = await visibleActionRow.boundingBox();
+      const lastButtonBox = await visibleActionRow
+        .getByRole("button")
+        .last()
+        .boundingBox();
+      expect(
+        Math.abs(
+          rowBox.x + rowBox.width - (lastButtonBox.x + lastButtonBox.width),
+        ),
+      ).toBeLessThanOrEqual(FLUSH_TOLERANCE_PX);
     });
   });
 }
