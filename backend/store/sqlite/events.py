@@ -173,11 +173,16 @@ class SqliteEventIndex(SqliteRole):
 
         :param query: the query the page answers (for its sort order).
         :param last_row: the page's last events row.
+            Copied into a dict to read columns by name, as in
+            event_rows.row_to_event.
         :returns: the opaque cursor.
         """
         cursor_column = SORT_CURSOR_COLUMN[query.sort]
+        last_row_columns = dict(last_row)
         return encode_cursor(
-            query.sort, last_row[cursor_column], last_row["uri"]
+            query.sort,
+            last_row_columns[cursor_column],
+            last_row_columns["uri"],
         )
 
     def delete_expired(self, cutoff: datetime) -> list[str]:

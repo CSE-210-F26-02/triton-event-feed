@@ -375,7 +375,7 @@ function answerPdsWrite(route, serverState) {
 function answerPdsCall(route, serverState) {
   const url = new URL(route.request().url());
   const readResponse = answerPdsReadCall(route, url);
-  if (readResponse) return readResponse;
+  if (readResponse !== null) return readResponse;
   if (serverState.expireFirstWrite && !serverState.writeRejected) {
     serverState.writeRejected = true;
     return fulfillJson(

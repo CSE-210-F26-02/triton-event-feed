@@ -17,7 +17,7 @@ import {
   MOCK_OAUTH_PENDING_KEY,
   MOCK_OAUTH_SESSION_KEY,
 } from "../login/savedLoginHints.js";
-import { getStorage, storageGet, storageSet } from "../util.js";
+import { getStorage, randomId, storageGet, storageSet } from "../util.js";
 import { LEADING_AT_SIGN } from "./stubConstants.js";
 
 // sessionStorage key of a login on its way to the (pretend) sign-in page, and the
@@ -25,9 +25,6 @@ import { LEADING_AT_SIGN } from "./stubConstants.js";
 // session with tokens, never localStorage, even fake ones). Defined in
 // login/savedLoginHints.js, which looks for them at startup.
 export { MOCK_OAUTH_PENDING_KEY, MOCK_OAUTH_SESSION_KEY };
-
-/** The fake PDS accepts any password; the mock sign-in uses this one. */
-const MOCK_SIGN_IN_PASSWORD = "mock-oauth-sign-in";
 
 /** The XRPC call that opens a session on the fake PDS. */
 const CREATE_SESSION_URL = `${MOCK_PDS_ORIGIN}/xrpc/com.atproto.server.createSession`;
@@ -65,7 +62,9 @@ async function signIn(pdsFetch, handle) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       identifier: handle,
-      password: MOCK_SIGN_IN_PASSWORD,
+      // The fake PDS accepts any non-empty password, so each mock sign-in sends a
+      // throwaway random one instead of a password written into the code.
+      password: randomId(),
     }),
   });
   const session = await response.json();

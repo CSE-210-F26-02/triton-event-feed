@@ -49,7 +49,18 @@ const JAVASCRIPT_CONTENT_TYPE = "text/javascript; charset=utf-8";
 const NO_CACHE = "no-cache";
 
 /** Origin used only to parse the dev server's relative request URLs. */
-const URL_PARSING_ORIGIN = "http://dev-server.invalid";
+const URL_PARSING_ORIGIN = "https://dev-server.invalid";
+
+/**
+ * Order two strings by their UTF-16 code units, as `Array#sort` does with no compare
+ * function, but stated explicitly. Unlike `localeCompare`, this order does not change
+ * with the machine's locale, so every machine lists and hashes a build the same way.
+ * @param {string} firstText - one string
+ * @param {string} secondText - another string
+ * @returns {number} - negative, zero or positive, as required by Array#sort
+ */
+export const compareByCodeUnits = (firstText, secondText) =>
+  Number(firstText > secondText) - Number(firstText < secondText);
 
 /** Characters of the SHA-256 digest kept in VERSION. */
 const VERSION_HASH_LENGTH = 12;
@@ -80,7 +91,7 @@ export function precacheUrls(fileNames) {
     .filter((name) => name && !NOT_PRECACHED.test(name))
     .map((name) => `./${name}`)
     .filter((url) => !PAGE_ENTRIES.includes(url));
-  return [...PAGE_ENTRIES, ...[...new Set(files)].sort()];
+  return [...PAGE_ENTRIES, ...[...new Set(files)].sort(compareByCodeUnits)];
 }
 
 /**
@@ -90,7 +101,9 @@ export function precacheUrls(fileNames) {
  */
 export function buildVersion(contentsByFileName) {
   const hash = createHash("sha256");
-  for (const fileName of Object.keys(contentsByFileName).sort()) {
+  for (const fileName of Object.keys(contentsByFileName).sort(
+    compareByCodeUnits,
+  )) {
     hash.update(fileName);
     hash.update("\0");
     hash.update(contentsByFileName[fileName]);

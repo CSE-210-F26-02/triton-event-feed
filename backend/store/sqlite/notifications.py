@@ -22,15 +22,18 @@ def row_to_notification(row: sqlite3.Row) -> Notification:
     Build a Notification from a ``notifications`` table row.
 
     :param row: one row of the notifications table.
+        Copied into a dict to read columns by name, as in
+        event_rows.row_to_event.
     :returns: the notification.
     """
+    columns = dict(row)
     return Notification(
-        id=row["id"],
-        subscriber_did=row["subscriber_did"],
-        event_uri=row["event_uri"],
-        kind=row["kind"],
-        message=row["message"],
-        created_at=from_iso(row["created_at"]),
+        id=columns["id"],
+        subscriber_did=columns["subscriber_did"],
+        event_uri=columns["event_uri"],
+        kind=columns["kind"],
+        message=columns["message"],
+        created_at=from_iso(columns["created_at"]),
     )
 
 
