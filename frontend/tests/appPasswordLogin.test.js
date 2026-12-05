@@ -774,8 +774,9 @@ describe("AppPasswordLogin: login failures say what to do (#3)", () => {
     await login
       .login({ handle: "alice.test", password: "secret-pw" })
       .catch(() => {});
-    const storedValues = Array.from({ length: storage.length }, (_unused, index) =>
-      storage.getItem(storage.key(index)),
+    const storedValues = Array.from(
+      { length: storage.length },
+      (_unused, index) => storage.getItem(storage.key(index)),
     );
     expect(storedValues.join(" ")).not.toContain("secret-pw");
     expect(storage.getItem(APP_PASSWORD_SESSION_KEY)).toBeNull();
