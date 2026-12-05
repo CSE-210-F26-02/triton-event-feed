@@ -22,11 +22,12 @@ PRODUCTION = make_test_settings(
     is_prod=True, cors_allowed_origins=[SITE_URL], public_site_url=SITE_URL
 )
 
-# Permissions the app needs: log in, write its own three record types, and get
+# Permissions the app needs: log in, write its own four record types, and get
 # service auth tokens that prove who is reading notifications.
 EXPECTED_SCOPES = {
     "atproto",
     "repo:app.communitymap.event",
+    "repo:app.communitymap.group",
     "repo:app.communitymap.listener",
     "repo:app.communitymap.subscription",
     "rpc:app.communitymap.getNotifications?aud=*",
