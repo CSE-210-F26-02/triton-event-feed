@@ -671,6 +671,20 @@ textarea {
 .leaflet-container {
   --leaflet-bar-border-width: 0px;
 }
+/*
+ * Keep each map's layers inside the map. Leaflet gives its panes and controls their own
+ * z-index (tiles 200, markers 600, popups 700, controls 800-1000) so they stack in the
+ * right order within a map. Without a stacking context of its own, a map's panes
+ * compete with the rest of the page instead: the "Get directions" menu (z-index 20)
+ * opened onto the detail pane's map and was painted underneath it, hiding Apple Maps,
+ * and toasts (z-index 50) slid under the events map. `overflow: hidden` on
+ * .events-map and .detail__map clips the panes but does not contain their z-index;
+ * `isolation: isolate` does, so a map stacks as one ordinary box in page order.
+ * e2e/tests/map-stacking.spec.js holds both cases.
+ */
+.leaflet-container {
+  isolation: isolate;
+}
 .leaflet-container.leaflet-touch {
   --leaflet-bar-border-width: 2px;
 }
