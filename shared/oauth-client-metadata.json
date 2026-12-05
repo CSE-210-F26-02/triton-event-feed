@@ -3,7 +3,7 @@
   "client_name": "Triton Event Feed",
   "client_uri": "{SITE_URL}",
   "redirect_uris": ["{SITE_URL}/"],
-  "scope": "atproto repo:app.communitymap.event repo:app.communitymap.listener repo:app.communitymap.subscription rpc:app.communitymap.getNotifications?aud=*",
+  "scope": "atproto repo:app.communitymap.event repo:app.communitymap.group repo:app.communitymap.listener repo:app.communitymap.subscription rpc:app.communitymap.getNotifications?aud=*",
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none",
