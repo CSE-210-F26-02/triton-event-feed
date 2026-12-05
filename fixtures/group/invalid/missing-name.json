@@ -1,0 +1,9 @@
+{
+  "description": "name is required.",
+  "expectedErrorContains": "name",
+  "record": {
+    "$type": "app.communitymap.group",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

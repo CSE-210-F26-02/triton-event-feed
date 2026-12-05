@@ -398,6 +398,21 @@ def test_file_store_persists(tmp_path, make_event):
     reopened_store.close()
 
 
+def test_seed_stores_the_group_of_every_grouped_sample_event(store, now):
+    seed(store, now)
+    page = store.query_events(EventQuery(limit=100), now)
+    group_uris = {
+        event.record.group.uri for event in page.events if event.record.group
+    }
+    assert group_uris
+    names = store.group_names(sorted(group_uris))
+    assert set(names) == group_uris
+    assert "ACM at UCSD" in names.values()
+    for group in store.list_group_records():
+        # Only a group's own creator can put events in it.
+        assert group.uri.startswith(f"at://{group.author_did}/")
+
+
 def test_seed(store, now):
     assert seed(store, now) == 12
     page = store.query_events(EventQuery(limit=100), now)

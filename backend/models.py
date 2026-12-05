@@ -10,8 +10,9 @@ docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md):
     An event record is checked against its lexicon by lexicon/event.py
     (parse_event), the single place its rules live; EventRecord is only the
     typed shape of a record that passed.
-  * Index models (IndexedEvent, Listener, ...) are our own: a record plus
-    what we know about it, such as its address and its author.
+  * Index models (IndexedEvent, IndexedGroup, Listener, ...) are our own:
+    a record plus what we know about it, such as its address and its
+    author.
 
 Lexicon record JSON is camelCase; Python attributes are snake_case. Use
 `model_validate(record_json)` to parse and `model_dump(by_alias=True)` to emit.
@@ -85,8 +86,9 @@ class StrongRef(_Camel):
 
 def group_label(group_uri: str) -> str:
     """
-    The name shown for a group until group records (#17) are indexed: its
-    record key, the last part of its AT URI.
+    The name shown for a group whose record is not in the index (not
+    delivered yet, or deleted): its record key, the last part of its AT URI.
+    Indexed groups are shown by their own name instead.
 
     :param group_uri: e.g. "at://did:plc:acm/app.communitymap.group/acm".
     :returns: e.g. "acm".
@@ -247,6 +249,59 @@ class Listener(_Camel):
     record: ListenerRecord
 
 
+class GroupRecord(_Camel):
+    """
+    A named collection of events, such as a campus club (#17).
+
+    Exactly the app.communitymap.group record. Build it with
+    lexicon.group.parse_group, which checks the lexicon's rules (such as
+    the name's length in characters) first.
+
+    :ivar name: the group's name, trimmed.
+    :ivar description: what the group is about, trimmed ("" when none).
+    :ivar created_at: when the group was created.
+    """
+
+    name: str
+    description: str = ""
+    created_at: datetime
+
+    @field_validator("name", "description")
+    @classmethod
+    def _strip_surrounding_whitespace(cls, text: str) -> str:
+        """
+        Trim the spaces someone typed around a name or description.
+
+        :param text: the text as written in the record.
+        :returns: the trimmed text.
+        """
+        return text.strip()
+
+
+class IndexedGroup(_Camel):
+    """
+    A group record as stored in our index.
+
+    :ivar uri: the group record's AT URI,
+        at://<creator DID>/app.communitymap.group/<record key>.
+    :ivar cid: a fingerprint of this version of the record.
+    :ivar author_did: the permanent account id of the group's creator; only
+        their own events can join the group.
+    :ivar author_handle: the creator's username, if it could be looked up.
+    :ivar record: the group's content.
+    :ivar indexed_at: when we first stored the group.
+    :ivar updated_at: when we last stored a change to it.
+    """
+
+    uri: str
+    cid: str | None = None
+    author_did: str
+    author_handle: str | None = None
+    record: GroupRecord
+    indexed_at: datetime
+    updated_at: datetime
+
+
 class EventUpdate(_Camel):
     """
     An announcement attached to an event (e.g. from a Bluesky post
@@ -310,8 +365,8 @@ class Count(_Camel):
 
     :ivar value: the tag, or the group's record address (AT URI).
     :ivar count: how many visible events have it.
-    :ivar label: for groups, the name to show; until group records (#17)
-        are indexed this is the group record's key.
+    :ivar label: for groups, the name to show: the group record's name, or
+        its record key while the record is not in the index.
     """
 
     value: str

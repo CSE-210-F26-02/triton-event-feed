@@ -1,12 +1,14 @@
 /**
- * What the app needs to know about app.communitymap.group records: their record type
- * (NSID). An event's optional `group` field is a strongRef (AT URI + CID) to one of
- * these records.
+ * What every module needs to know about app.communitymap.group records (#17): their
+ * record type (NSID). An event's optional `group` field is a strongRef (AT URI + CID)
+ * to one of these records, and the router, the writers and the indexer stand-ins all
+ * need the NSID.
  *
- * STUB(#17): the group lexicon is not defined yet, so unlike eventSchema.js and
- * listenerSchema.js this value cannot be read from a file in lexicons/. It is the same
- * value as GROUP_NSID in backend/atproto_ids.py; once the lexicon exists, read it from
- * lexicons/app/communitymap/group.json instead.
+ * It is written out here, like SUBSCRIPTION_NSID in subscriptionSchema.js, instead of
+ * being read from lexicons/app/communitymap/group.json, so the modules of the page's
+ * first download do not carry the whole lexicon document. A test
+ * (tests/validateGroup.test.js) pins it to the document's id. The group's size limits,
+ * which only the "New group" form needs, are in groupLimits.js.
  * @module lexicon/groupSchema
  */
 

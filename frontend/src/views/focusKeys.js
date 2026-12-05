@@ -8,6 +8,7 @@
 /** What each kind of control's key starts with. */
 export const FOCUS_KEY_PREFIXES = Object.freeze({
   openEvent: "open",
+  openGroup: "group",
   tagFilter: "tag",
   subscribe: "subscribe",
 });
@@ -37,6 +38,14 @@ const buildFocusKey = (prefix, ...parts) =>
  */
 export const openEventFocusKey = (eventUri) =>
   buildFocusKey(FOCUS_KEY_PREFIXES.openEvent, eventUri);
+
+/**
+ * Key of the button on an event's card that opens the event's group page.
+ * @param {string} eventUri - the event's AT URI
+ * @returns {string} - the focus key
+ */
+export const openGroupFocusKey = (eventUri) =>
+  buildFocusKey(FOCUS_KEY_PREFIXES.openGroup, eventUri);
 
 /**
  * Key of one tag chip on one event's card.

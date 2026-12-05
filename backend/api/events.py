@@ -31,6 +31,7 @@ from models import (
     BoundingBox,
     Count,
     EventQuery,
+    IndexedEvent,
     SortOrder,
 )
 from store.base import EventStore, InvalidCursorError
@@ -164,6 +165,34 @@ class EventListParameters(BaseModel):
     cursor: str | None = Field(default=None, max_length=MAX_CURSOR_LENGTH)
 
 
+def event_views(
+    store: EventStore, events: list[IndexedEvent], now: datetime
+) -> list[dict[str, object]]:
+    """
+    The JSON views of several events, each with its group's name, looked up
+    for all of them in one query.
+
+    :param store: the index, for the group names.
+    :param events: the events to serialise.
+    :param now: the current time (decides each event's status).
+    :returns: one EventView dictionary per event, in the same order.
+    """
+    group_uris = [
+        event.record.group.uri for event in events if event.record.group
+    ]
+    names_by_group_uri = store.group_names(group_uris)
+    return [
+        event_view(
+            event,
+            now,
+            names_by_group_uri.get(event.record.group.uri)
+            if event.record.group
+            else None,
+        )
+        for event in events
+    ]
+
+
 def _event_query(
     parameters: EventListParameters, now: datetime, settings: Settings
 ) -> EventQuery:
@@ -225,7 +254,7 @@ def list_events(
             detail=INVALID_CURSOR_DETAIL,
         ) from error
     payload = {
-        "events": [event_view(event, now) for event in page.events],
+        "events": event_views(store, page.events, now),
         "cursor": page.cursor,
     }
     return cached_json_response(request, payload)
@@ -260,7 +289,7 @@ def get_event(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=EVENT_NOT_FOUND_DETAIL,
         )
-    view = event_view(event, clock())
+    [view] = event_views(store, [event], clock())
     view[UPDATES_KEY] = [
         update_view(update) for update in store.list_updates(uri)
     ]

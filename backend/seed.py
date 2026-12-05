@@ -1,5 +1,6 @@
 """
-Sample UCSD campus events for local development.
+Sample UCSD campus events, and the groups they belong to, for local
+development.
 
 Each sample is stored as if a campus account had published it on the AT
 Protocol network: it gets a made-up author account id (DID, e.g.
@@ -17,7 +18,8 @@ from datetime import UTC, datetime, timedelta
 from atproto_ids import EVENT_NSID, GROUP_NSID, build_at_uri
 from config import load_settings_from_environment
 from lexicon.event import parse_event
-from models import IndexedEvent
+from lexicon.group import parse_group
+from models import IndexedEvent, IndexedGroup
 from store.base import EventStore
 
 PLACES: dict[str, tuple[str, str, str]] = {
@@ -200,8 +202,8 @@ def _group_ref(group_name: str, owner_did: str) -> dict[str, str]:
     """
     The strongRef to a sample group's record, owned by the event's author.
 
-    Group records (#17) do not exist yet, so the record key is made readable
-    ("ACM at UCSD" -> "acm-at-ucsd"): the app shows it as the group's name.
+    The record key is made readable from the name ("ACM at UCSD" ->
+    "acm-at-ucsd"); seed_groups stores the group record it points at.
 
     :param group_name: the group's name.
     :param owner_did: the account whose group record it is.
@@ -266,6 +268,54 @@ def _seed_event(row: SeedRow, now: datetime) -> IndexedEvent:
     )
 
 
+def _seed_group(
+    group_name: str, owner_did: str, owner_handle: str, now: datetime
+) -> IndexedGroup:
+    """
+    Build the group record a sample event's group points at.
+
+    :param group_name: the group's name, e.g. "ACM at UCSD".
+    :param owner_did: the account that created the group (the events'
+        author, as only a group's creator may add events to it).
+    :param owner_handle: that account's username.
+    :param now: when the group was created and indexed.
+    :returns: the sample group, ready to upsert.
+    """
+    record = parse_group(
+        {
+            "$type": GROUP_NSID,
+            "name": group_name,
+            "createdAt": _datetime_json(now),
+        }
+    )
+    return IndexedGroup(
+        uri=_group_ref(group_name, owner_did)["uri"],
+        cid=SEED_GROUP_CID,
+        author_did=owner_did,
+        author_handle=owner_handle,
+        record=record,
+        indexed_at=now,
+        updated_at=now,
+    )
+
+
+def seed_groups(now: datetime) -> list[IndexedGroup]:
+    """
+    Build every group a sample event belongs to, once each.
+
+    :param now: when the groups were created and indexed.
+    :returns: the sample groups, in the order SEED first names them.
+    """
+    groups_by_uri: dict[str, IndexedGroup] = {}
+    for row in SEED:
+        did, handle = row[1], row[2]
+        group_name = row[9]
+        if group_name:
+            group = _seed_group(group_name, did, handle, now)
+            groups_by_uri.setdefault(group.uri, group)
+    return list(groups_by_uri.values())
+
+
 def seed_events(now: datetime) -> list[IndexedEvent]:
     """
     Build every sample event, timed relative to now.
@@ -278,12 +328,14 @@ def seed_events(now: datetime) -> list[IndexedEvent]:
 
 def seed(store: EventStore, now: datetime) -> int:
     """
-    Upsert the sample events.
+    Upsert the sample groups and events.
 
     :param store: the event index to fill.
     :param now: the moment the start offsets are measured from.
     :returns: how many events were created or changed.
     """
+    for group in seed_groups(now):
+        store.upsert_group(group)
     return sum(
         store.upsert_event(event) != "unchanged" for event in seed_events(now)
     )

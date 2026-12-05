@@ -39,6 +39,9 @@ describe("api", () => {
     await api.getEvent("at://x/y/z");
     await api.tags();
     await api.groups();
+    await api.listGroupRecords();
+    await api.listGroupRecords("did:plc:abc");
+    await api.getGroup("at://did:plc:abc/app.communitymap.group/g");
     await api.notifications("s1", 7);
     const urls = fetchMock.mock.calls.map((call) => call[0]);
     expect(urls).toEqual([
@@ -47,6 +50,9 @@ describe("api", () => {
       "/api/event?uri=at%3A%2F%2Fx%2Fy%2Fz",
       "/api/tags",
       "/api/groups",
+      "/api/groups/records",
+      "/api/groups/records?author=did%3Aplc%3Aabc",
+      "/api/group?uri=at%3A%2F%2Fdid%3Aplc%3Aabc%2Fapp.communitymap.group%2Fg",
       "/api/notifications?subscriberId=s1&since=7",
     ]);
     expect(api.notificationStreamUrl("s 1")).toBe(

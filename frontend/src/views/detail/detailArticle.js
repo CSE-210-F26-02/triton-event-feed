@@ -14,6 +14,7 @@ import { blueskyProfileUrl } from "../../events/eventLinks.js";
 import { formatDateTime, formatEventWhen } from "../../events/eventFormat.js";
 import { displayStatus, isEnded, isUpdated } from "../../events/eventStatus.js";
 import { toDisplayEvent } from "../../lexicon/eventView.js";
+import { renderGroupLabel } from "../group/groupLink.js";
 import { renderStatusBadges } from "../statusBadges.js";
 import { renderPrivacyNote } from "../subscribeButton.js";
 import { renderActions } from "./detailActions.js";
@@ -58,7 +59,7 @@ const NEW_TAB_LINK_ATTRIBUTES = Object.freeze({
 /**
  * @typedef {import('./detailActions.js').ActionOptions & {stale?: boolean, now?: Date,
  *   locale?: string, timeZone?: string, onClose?: () => void,
- *   onCopyLink?: (uri: string) => void,
+ *   onCopyLink?: (uri: string) => void, onOpenGroup?: (groupUri: string) => void,
  *   lexiconIssues?: import('../../lexicon/validateEvent.js').ValidationIssue[]}}
  *   DetailOptions
  *   `lexiconIssues` is the result of the record check, when it has already run; left
@@ -195,19 +196,17 @@ function renderLocation(event) {
 }
 
 /**
- * Group label. For lexicon strongRefs the group record's URI is kept on the element
- * (data-group-uri) so #17 can swap the placeholder label for the group's real name.
+ * The event's group (#17): its name, which opens the group's page when the pane has an
+ * onOpenGroup handler. The group record's URI is kept on the element (data-group-uri).
  * @param {import('../../lexicon/eventView.js').DisplayGroup} group - the event's group
+ * @param {DetailOptions} options - the group link's handler
  * @returns {HTMLElement} - the group line
  */
-const renderGroup = (group) =>
+const renderGroup = (group, { onOpenGroup }) =>
   createElementTree(
     "span",
-    {
-      class: "detail__group",
-      dataset: group.uri ? { groupUri: group.uri } : null,
-    },
-    group.label,
+    { class: "detail__group", dataset: { groupUri: group.uri } },
+    renderGroupLabel(group, { onOpenGroup }),
   );
 
 /**
@@ -256,7 +255,7 @@ const renderFacts = (event, options) =>
     { class: "detail__facts" },
     renderFact("When", renderWhen(event, options)),
     renderFact("Where", ...renderLocation(event)),
-    event.group && renderFact("Group", renderGroup(event.group)),
+    event.group && renderFact("Group", renderGroup(event.group, options)),
     renderFact("Host", renderHost(event)),
   );
 

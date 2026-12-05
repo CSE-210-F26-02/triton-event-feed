@@ -47,7 +47,7 @@ describe("detailView.renderDetail", () => {
       ),
     ).toEqual(["#food", "#free"]);
     expect(article.querySelector(".detail__group").textContent).toBe(
-      "triton-eats", // the group record's key, until group records exist (#17)
+      "triton-eats", // the group record's key: the event has no groupName
     );
     const host = article.querySelector(".detail__host");
     expect(host.textContent).toBe("@alice.test");
@@ -586,7 +586,7 @@ describe("detailView.renderDetail with lexicon records", () => {
     expect(article.dataset.lexiconValid).toBe("true");
   });
 
-  it("labels a strongRef group with its record key and keeps its URI (STUB #17)", () => {
+  it("labels a strongRef group with its record key while no group name is known", () => {
     const group = renderDetail(lexiconEvent(), LOS_ANGELES_TIME).querySelector(
       ".detail__group",
     );
@@ -594,7 +594,7 @@ describe("detailView.renderDetail with lexicon records", () => {
     expect(group.dataset.groupUri).toBe(fullFixture.record.group.uri);
   });
 
-  it("keeps the group's URI on the element, for when group records exist (#17)", () => {
+  it("keeps the group's URI on the element", () => {
     const group = renderDetail(sampleEvent(), UTC_OPTIONS).querySelector(
       ".detail__group",
     );
@@ -602,6 +602,18 @@ describe("detailView.renderDetail with lexicon records", () => {
     expect(group.dataset.groupUri).toBe(
       "at://did:plc:abc/app.communitymap.group/triton-eats",
     );
+  });
+
+  it("shows the group's name as a button that opens the group's page (#17)", () => {
+    const onOpenGroup = vi.fn();
+    const event = sampleEvent({ groupName: "Triton Eats" });
+    const groupLink = renderDetail(event, {
+      ...UTC_OPTIONS,
+      onOpenGroup,
+    }).querySelector(".detail__group button.group-link");
+    expect(groupLink.textContent).toBe("Triton Eats");
+    groupLink.click();
+    expect(onOpenGroup).toHaveBeenCalledWith(event.group.uri);
   });
 
   it("renders the minimal fixture: no group, tags, description or address", () => {

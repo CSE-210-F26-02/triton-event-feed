@@ -129,11 +129,29 @@ describe("eventView.findLexiconIssues", () => {
 });
 
 describe("eventView.describeGroup", () => {
-  it("labels a lexicon strongRef with its record key (STUB #17) and keeps the URI", () => {
+  it("labels a lexicon strongRef with its record key while no group name is known", () => {
     expect(describeGroup(fullFixture.record.group)).toEqual({
       label: "3lbxq7k2mzs2a",
       uri: GROUP_URI,
     });
+    for (const unusableName of [null, "   ", 42])
+      expect(describeGroup(fullFixture.record.group, unusableName).label).toBe(
+        "3lbxq7k2mzs2a",
+      );
+  });
+
+  it("labels the group with the AppView's trimmed group name (#17)", () => {
+    expect(
+      describeGroup(fullFixture.record.group, "  Triton Hackers "),
+    ).toEqual({ label: "Triton Hackers", uri: GROUP_URI });
+  });
+
+  it("toDisplayEvent passes the EventView's groupName to the group", () => {
+    const view = toDisplayEvent({
+      ...lexiconEventView(fullFixture.record),
+      groupName: "Triton Hackers",
+    });
+    expect(view.group).toEqual({ label: "Triton Hackers", uri: GROUP_URI });
   });
 
   it("ignores plain-string groups, which the lexicon does not allow", () => {

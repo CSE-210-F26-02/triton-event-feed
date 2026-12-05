@@ -1,6 +1,6 @@
 """
-Shared pytest fixtures: an in-memory SQLite store, the real notifier, an
-event factory and an API test client.
+Shared pytest fixtures: an in-memory SQLite store, the real notifier, event
+and group factories and an API test client.
 """
 
 from collections.abc import Callable, Iterator
@@ -12,11 +12,18 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import events, meta, subscriptions
+from api import events, groups, meta, subscriptions
 from atproto_ids import EVENT_NSID, GROUP_NSID, SUBSCRIPTION_NSID
 from config import Settings
 from identity.stream_tickets import StreamTickets
-from models import EventRecord, IndexedEvent, Location, StrongRef
+from models import (
+    EventRecord,
+    GroupRecord,
+    IndexedEvent,
+    IndexedGroup,
+    Location,
+    StrongRef,
+)
 from notify.service import SubscriptionNotifier
 from store.sqlite import SqliteStore
 from tests.service_auth_fakes import (
@@ -27,6 +34,7 @@ from tests.service_auth_fakes import (
 from tests.settings_factory import make_test_settings
 
 type MakeEvent = Callable[..., IndexedEvent]
+type MakeGroup = Callable[..., IndexedGroup]
 
 # A well-formed CID for test strongRefs (the same as fixtures/event/).
 TEST_CID = "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
@@ -138,6 +146,50 @@ def build_test_event(
     )
 
 
+def build_test_group(
+    now: datetime,
+    record_key: str = "acm",
+    *,
+    name: str = "ACM at UCSD",
+    description: str = "",
+    did: str = "did:plc:test",
+    cid: str | None = TEST_CID,
+    **extra: Any,
+) -> IndexedGroup:
+    """
+    Build one indexed group record for a test.
+
+    :param now: when the group was created and indexed.
+    :param record_key: the record key; group_ref(record_key, did) links to it.
+    :param name: the group's name.
+    :param description: what the group is about.
+    :param did: the creator's permanent account id.
+    :param cid: its version fingerprint.
+    :param extra: other IndexedGroup fields to set, e.g. author_handle.
+    :returns: the group.
+    """
+    record = GroupRecord(name=name, description=description, created_at=now)
+    fields: dict[str, Any] = {"indexed_at": now, "updated_at": now, **extra}
+    return IndexedGroup(
+        uri=group_ref(record_key, did).uri,
+        cid=cid,
+        author_did=did,
+        record=record,
+        **fields,
+    )
+
+
+@pytest.fixture
+def make_group(now: datetime) -> MakeGroup:
+    """
+    A factory that builds IndexedGroups (build_test_group, bound to `now`).
+
+    :param now: the test's current time.
+    :returns: the factory function.
+    """
+    return partial(build_test_group, now)
+
+
 @pytest.fixture
 def make_event(now: datetime) -> MakeEvent:
     """
@@ -178,7 +230,7 @@ def app(
     now: datetime,
 ) -> FastAPI:
     """
-    A FastAPI app with the event, meta and subscription routes.
+    A FastAPI app with the event, group, meta and subscription routes.
 
     :param store: the test's event index.
     :param notifier: the test's notifier.
@@ -188,7 +240,7 @@ def app(
     :returns: the app, without background loops.
     """
     app = FastAPI()
-    for module in (meta, events, subscriptions):
+    for module in (meta, events, groups, subscriptions):
         app.include_router(module.router)
     app.state.store = store
     app.state.notifier = notifier

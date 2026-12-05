@@ -13,12 +13,13 @@ const mockActions = () => ({
   onLogout: vi.fn(),
   onCompose: vi.fn(),
   onOpenSubscriptions: vi.fn(),
+  onCreateGroup: vi.fn(),
 });
 
 const labels = (items) => items.map((item) => item.textContent);
 
 describe("accountHeader", () => {
-  it("shows the handle, My subscriptions, Log out and Create event when logged in", () => {
+  it("shows the handle, My subscriptions, Log out, New group and Create event when logged in", () => {
     const actions = mockActions();
     const items = accountHeaderItems(
       {
@@ -32,13 +33,13 @@ describe("accountHeader", () => {
       "@host.test",
       "My subscriptions",
       "Log out",
+      "New group",
       "Create event",
     ]);
-    items[1].click();
-    items[2].click();
-    items[3].click();
+    for (const item of items.slice(1)) item.click();
     expect(actions.onOpenSubscriptions).toHaveBeenCalledOnce();
     expect(actions.onLogout).toHaveBeenCalledOnce();
+    expect(actions.onCreateGroup).toHaveBeenCalledOnce();
     expect(actions.onCompose).toHaveBeenCalledOnce();
   });
 
@@ -50,13 +51,18 @@ describe("accountHeader", () => {
     expect(items[0].textContent).toBe("@did:plc:host");
   });
 
-  it("shows Log in, plus the demo badge and Create event in demo mode", () => {
+  it("shows Log in, plus the demo badge, New group and Create event in demo mode", () => {
     const actions = mockActions();
     const items = accountHeaderItems(
       { account: null, isDemoMode: true, canPost: true },
       actions,
     );
-    expect(labels(items)).toEqual(["Demo mode", "Log in", "Create event"]);
+    expect(labels(items)).toEqual([
+      "Demo mode",
+      "Log in",
+      "New group",
+      "Create event",
+    ]);
     items[1].click();
     expect(actions.onLogin).toHaveBeenCalledOnce();
   });
@@ -81,7 +87,11 @@ describe("accountHeader", () => {
     expect(labels([...root.children])).toEqual(["Log in"]);
     state = { ...state, canPost: true };
     header.render();
-    expect(labels([...root.children])).toEqual(["Log in", "Create event"]);
+    expect(labels([...root.children])).toEqual([
+      "Log in",
+      "New group",
+      "Create event",
+    ]);
   });
 
   it("refuses a missing root element", () => {
