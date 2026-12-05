@@ -1,44 +1,450 @@
-import { append, h } from "../dom.js";
-import { dayKey, eventDayKey } from "../filters.js";
+/**
+ * The calendar button and pop-over that filter the list and map by event date.
+ *
+ * The user edits a draft selection in the calendar; Apply hands it to the app
+ * (onChange) and Clear removes the filter. Which days are selected, and how a
+ * selection is described, is decided in src/events/dateSelection.js; this view only draws
+ * the calendar and turns clicks into calls to it.
+ * @module views/dateFilter
+ */
+import { append, createElementTree } from "../dom.js";
+import {
+  SELECTION_MODES,
+  copySelection,
+  dateOfDayKey,
+  daysOfMonth,
+  describeAppliedSelection,
+  describeDraft,
+  emptySelection,
+  formatDay,
+  isDaySelected,
+  isSelectionComplete,
+  monthStart,
+  monthToShow,
+  selectDay,
+  shiftMonth,
+} from "../events/dateSelection.js";
+import { eventDayKey } from "../events/eventDays.js";
 
-const emptySelection = () => ({
-  mode: "multiple",
-  dates: [],
-  start: "",
-  end: "",
+/** The calendar button's label while no date filter is applied. */
+const NO_FILTER_LABEL = "Choose event dates";
+
+/** Pop-over size and placement, in CSS pixels. */
+const POPOVER_MAX_WIDTH_PX = 352;
+const POPOVER_MAX_HEIGHT_PX = 520;
+const VIEWPORT_MARGIN_PX = 16;
+const TRIGGER_GAP_PX = 8;
+
+/** Weekday column headings, Sunday first (the grid starts on Sunday). */
+const WEEKDAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+/** "November 2026" above the grid. */
+const MONTH_FORMAT = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  year: "numeric",
 });
 
-// The YYYY-MM-DD keys are zero-padded, so string order is chronological.
-const compareDates = (first, second) => first.localeCompare(second);
+/** Help text per selection mode. */
+const MODE_HINTS = Object.freeze({
+  [SELECTION_MODES.multiple]:
+    "Select one or more days. Click again to deselect.",
+  [SELECTION_MODES.range]: "Select the first and last day of your range.",
+});
 
-const formatDay = (key) =>
-  new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${key}T12:00:00`));
+/** id prefix of the range inputs, e.g. "event-date-start" (each field needs an id). */
+const RANGE_INPUT_ID_PREFIX = "event-date-";
 
-/** Calendar with draft selections; Apply updates the shared list/map filter. */
-export function createDateFilter(root, { onChange, now = new Date() }) {
-  const todayKey = eventDayKey(now);
-  let month = new Date(`${todayKey.slice(0, 7)}-01T12:00:00`);
-  let draft = emptySelection();
-  let applied = null;
-  let isOpen = false;
-  const trigger = h(
+/** Labels of the month buttons, also used to find them again to keep focus. */
+const PREVIOUS_MONTH_LABEL = "Previous month";
+const NEXT_MONTH_LABEL = "Next month";
+
+/**
+ * @typedef {object} DateFilterView
+ * @property {{month: Date, draft: import('../events/dateSelection.js').DateSelection,
+ *   applied: import('../events/dateSelection.js').DateSelection|null, isOpen: boolean}} state -
+ *   the month shown, the selection being edited, the applied one, and visibility
+ * @property {HTMLButtonElement} triggerButton - the calendar button
+ * @property {HTMLElement} picker - the pop-over
+ * @property {string} todayKey - today on the Pacific calendar (the zone the site shows
+ *   event times in), e.g. "2026-11-21"; marked in the grid
+ * @property {(selection: object|null) => void} onChange - receives an applied
+ *   selection, or null when the filter is cleared
+ */
+
+/**
+ * Redraw the pop-over, then focus one of its elements again (redrawing replaces them).
+ * @param {DateFilterView} view - the date filter
+ * @param {string} [focusSelector] - CSS selector of the element to focus afterwards
+ * @returns {void}
+ */
+function redraw(view, focusSelector) {
+  renderPicker(view);
+  if (focusSelector) view.picker.querySelector(focusSelector)?.focus();
+}
+
+/**
+ * Hide the pop-over.
+ * @param {DateFilterView} view - the date filter
+ * @returns {void}
+ */
+function closePicker(view) {
+  if (typeof view.picker.hidePopover === "function") view.picker.hidePopover();
+  view.picker.hidden = true;
+  view.state.isOpen = false;
+  view.triggerButton.setAttribute("aria-expanded", "false");
+}
+
+/**
+ * Hide the pop-over and give focus back to the calendar button.
+ * @param {DateFilterView} view - the date filter
+ * @returns {void}
+ */
+function closeAndRefocus(view) {
+  closePicker(view);
+  view.triggerButton.focus();
+}
+
+/**
+ * Place the pop-over under the calendar button, inside the window.
+ * @param {DateFilterView} view - the date filter
+ * @param {{innerWidth: number, innerHeight: number}} [viewport] - the window
+ * @returns {void}
+ */
+function positionPicker(view, viewport = globalThis.window) {
+  const bounds = view.triggerButton.getBoundingClientRect();
+  const width = Math.min(
+    POPOVER_MAX_WIDTH_PX,
+    viewport.innerWidth - 2 * VIEWPORT_MARGIN_PX,
+  );
+  const left = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(
+      bounds.right - width,
+      viewport.innerWidth - width - VIEWPORT_MARGIN_PX,
+    ),
+  );
+  const height = Math.min(
+    POPOVER_MAX_HEIGHT_PX,
+    viewport.innerHeight - 2 * VIEWPORT_MARGIN_PX,
+  );
+  const top = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(
+      bounds.bottom + TRIGGER_GAP_PX,
+      viewport.innerHeight - height - VIEWPORT_MARGIN_PX,
+    ),
+  );
+  view.picker.style.left = `${left}px`;
+  view.picker.style.top = `${top}px`;
+  view.picker.style.maxHeight = `${viewport.innerHeight - top - VIEWPORT_MARGIN_PX}px`;
+}
+
+/**
+ * Show the pop-over, starting from the applied selection.
+ * @param {DateFilterView} view - the date filter
+ * @returns {void}
+ */
+function openPicker(view) {
+  const { state, picker, triggerButton } = view;
+  state.draft = copySelection(state.applied);
+  state.month = monthToShow(state.draft, state.month);
+  renderPicker(view);
+  picker.hidden = false;
+  positionPicker(view);
+  if (typeof picker.showPopover === "function") picker.showPopover();
+  state.isOpen = true;
+  triggerButton.setAttribute("aria-expanded", "true");
+  picker.querySelector('[aria-pressed="true"]')?.focus();
+}
+
+/**
+ * The title row: "Event dates" and the close button.
+ * @param {DateFilterView} view - the date filter
+ * @returns {HTMLElement} - the row
+ */
+const headingRow = (view) =>
+  createElementTree(
+    "div",
+    { class: "date-picker__heading" },
+    createElementTree("h3", { id: "date-picker-title" }, "Event dates"),
+    createElementTree(
+      "button",
+      {
+        type: "button",
+        class: "date-picker__close",
+        "aria-label": "Close calendar",
+        onclick: () => closeAndRefocus(view),
+      },
+      "×",
+    ),
+  );
+
+/**
+ * One mode switch button ("Multiple dates" / "Date range"); switching starts over.
+ * @param {DateFilterView} view - the date filter
+ * @param {"multiple"|"range"} mode - the mode this button selects
+ * @param {string} label - the button text
+ * @returns {HTMLButtonElement} - the button
+ */
+const modeButton = (view, mode, label) =>
+  createElementTree(
+    "button",
+    {
+      type: "button",
+      "aria-pressed": String(view.state.draft.mode === mode),
+      onclick: () => {
+        view.state.draft = emptySelection(mode);
+        redraw(view, `[data-mode="${mode}"]`);
+      },
+      dataset: { mode },
+    },
+    label,
+  );
+
+/**
+ * One month-navigation button.
+ * @param {DateFilterView} view - the date filter
+ * @param {number} offset - -1 for the previous month, 1 for the next
+ * @returns {HTMLButtonElement} - the button
+ */
+function monthButton(view, offset) {
+  const label = offset < 0 ? PREVIOUS_MONTH_LABEL : NEXT_MONTH_LABEL;
+  return createElementTree(
+    "button",
+    {
+      type: "button",
+      "aria-label": label,
+      onclick: () => {
+        view.state.month = shiftMonth(view.state.month, offset);
+        redraw(view, `[aria-label="${label}"]`);
+      },
+    },
+    offset < 0 ? "‹" : "›",
+  );
+}
+
+/**
+ * The month row: previous, the month's name, next.
+ * @param {DateFilterView} view - the date filter
+ * @returns {HTMLElement} - the row
+ */
+const monthRow = (view) =>
+  createElementTree(
+    "div",
+    { class: "date-picker__month" },
+    monthButton(view, -1),
+    createElementTree(
+      "span",
+      { "aria-live": "polite" },
+      MONTH_FORMAT.format(view.state.month),
+    ),
+    monthButton(view, 1),
+  );
+
+/**
+ * One day of the grid: a toggle button, pressed when the day is selected.
+ * @param {DateFilterView} view - the date filter
+ * @param {string} key - the day
+ * @param {number} dayOfMonth - its number, e.g. 12
+ * @returns {HTMLButtonElement} - the button
+ */
+function dayButton(view, key, dayOfMonth) {
+  const isToday = key === view.todayKey;
+  return createElementTree(
+    "button",
+    {
+      type: "button",
+      class: `date-picker__day${isToday ? " date-picker__day--today" : ""}`,
+      "aria-label": formatDay(key),
+      "aria-pressed": String(isDaySelected(view.state.draft, key)),
+      "aria-current": isToday ? "date" : null,
+      dataset: { date: key },
+      onclick: () => {
+        view.state.draft = selectDay(view.state.draft, key);
+        redraw(view, `[data-date="${key}"]`);
+      },
+    },
+    String(dayOfMonth),
+  );
+}
+
+/**
+ * The day grid: blank cells up to the month's first weekday, then one button per day.
+ * @param {DateFilterView} view - the date filter
+ * @returns {HTMLElement} - the grid
+ */
+function dayGrid(view) {
+  const leadingBlanks = Array.from({ length: view.state.month.getDay() }, () =>
+    createElementTree("span", { "aria-hidden": "true" }),
+  );
+  const days = daysOfMonth(view.state.month).map((key, dayIndex) =>
+    dayButton(view, key, dayIndex + 1),
+  );
+  return createElementTree(
+    "div",
+    { class: "date-picker__days", "aria-label": "Choose dates" },
+    [...leadingBlanks, ...days],
+  );
+}
+
+/**
+ * The start / end date inputs shown in range mode.
+ * @param {DateFilterView} view - the date filter
+ * @returns {HTMLElement} - the two labelled inputs
+ */
+function rangeInputs(view) {
+  const rangeField = (field, label, inputIndex) =>
+    createElementTree(
+      "label",
+      null,
+      label,
+      createElementTree("input", {
+        type: "date",
+        id: `${RANGE_INPUT_ID_PREFIX}${field}`,
+        name: field,
+        value: view.state.draft[field],
+        min: field === "end" ? view.state.draft.start : null,
+        onchange: (event) => {
+          view.state.draft = {
+            ...view.state.draft,
+            [field]: event.target.value,
+          };
+          renderPicker(view);
+          // Keep focus on the start/end input that was just changed.
+          view.picker.querySelectorAll("input")[inputIndex]?.focus();
+        },
+      }),
+    );
+  return createElementTree(
+    "div",
+    { class: "date-picker__range" },
+    rangeField("start", "Start date", 0),
+    rangeField("end", "End date", 1),
+  );
+}
+
+/**
+ * The Clear and Apply buttons.
+ * @param {DateFilterView} view - the date filter
+ * @returns {HTMLElement} - the row
+ */
+const actionRow = (view) =>
+  createElementTree(
+    "div",
+    { class: "date-picker__actions" },
+    createElementTree(
+      "button",
+      {
+        type: "button",
+        class: "button",
+        onclick: () => {
+          closePicker(view);
+          view.onChange(null);
+          view.triggerButton.focus();
+        },
+      },
+      "Clear",
+    ),
+    createElementTree(
+      "button",
+      {
+        type: "button",
+        class: "button button--gold",
+        disabled: !isSelectionComplete(view.state.draft),
+        onclick: () => {
+          const appliedSelection = copySelection(view.state.draft);
+          closePicker(view);
+          view.onChange(appliedSelection);
+          view.triggerButton.focus();
+        },
+      },
+      "Apply",
+    ),
+  );
+
+/**
+ * Draw the whole pop-over for the current draft.
+ * @param {DateFilterView} view - the date filter
+ * @returns {void}
+ */
+function renderPicker(view) {
+  const { draft } = view.state;
+  view.picker.replaceChildren();
+  append(view.picker, [
+    headingRow(view),
+    createElementTree(
+      "div",
+      { class: "date-picker__modes", "aria-label": "Date selection mode" },
+      modeButton(view, SELECTION_MODES.multiple, "Multiple dates"),
+      modeButton(view, SELECTION_MODES.range, "Date range"),
+    ),
+    createElementTree(
+      "p",
+      { class: "date-picker__hint" },
+      MODE_HINTS[draft.mode],
+    ),
+    monthRow(view),
+    createElementTree(
+      "div",
+      { class: "date-picker__weekdays", "aria-hidden": "true" },
+      WEEKDAY_LABELS.map((weekdayLabel) =>
+        createElementTree("span", null, weekdayLabel),
+      ),
+    ),
+    dayGrid(view),
+    draft.mode === SELECTION_MODES.range && rangeInputs(view),
+    createElementTree(
+      "p",
+      { class: "date-picker__summary", role: "status" },
+      describeDraft(draft),
+    ),
+    actionRow(view),
+  ]);
+}
+
+/**
+ * Show the applied filter on the calendar button.
+ * @param {DateFilterView} view - the date filter
+ * @param {object|null} selection - the applied selection, or null for none
+ * @returns {void}
+ */
+function renderTrigger(view, selection) {
+  view.state.applied = selection;
+  const label = describeAppliedSelection(selection) ?? NO_FILTER_LABEL;
+  view.triggerButton.setAttribute(
+    "aria-label",
+    selection ? `Filter event dates: ${label}` : label,
+  );
+  view.triggerButton.title = label;
+  view.triggerButton.classList.toggle(
+    "date-filter__trigger--active",
+    Boolean(selection),
+  );
+}
+
+/**
+ * The calendar button and the (still empty) pop-over element.
+ * @param {DateFilterView} view - the date filter, whose triggerButton and picker are set
+ * @returns {void}
+ */
+function createElements(view) {
+  view.triggerButton = createElementTree(
     "button",
     {
       type: "button",
       class: "date-filter__trigger",
-      "aria-label": "Choose event dates",
+      "aria-label": NO_FILTER_LABEL,
       "aria-haspopup": "dialog",
       "aria-expanded": "false",
       "aria-controls": "event-date-picker",
-      onclick: () => (isOpen ? close() : open()),
+      onclick: () => (view.state.isOpen ? closePicker(view) : openPicker(view)),
     },
-    h("span", { class: "calendar-icon", "aria-hidden": "true" }),
+    createElementTree("span", {
+      class: "calendar-icon",
+      "aria-hidden": "true",
+    }),
   );
-  const picker = h("div", {
+  view.picker = createElementTree("div", {
     id: "event-date-picker",
     class: "date-picker",
     popover: "auto",
@@ -47,304 +453,46 @@ export function createDateFilter(root, { onChange, now = new Date() }) {
     "aria-labelledby": "date-picker-title",
     hidden: true,
     onkeydown: (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-        trigger.focus();
-      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeAndRefocus(view);
     },
     ontoggle: (event) => {
-      if (event.newState === "closed") {
-        isOpen = false;
-        trigger.setAttribute("aria-expanded", "false");
-      }
+      if (event.newState !== "closed") return;
+      view.state.isOpen = false;
+      view.triggerButton.setAttribute("aria-expanded", "false");
     },
   });
-  root.replaceChildren(trigger, picker);
+}
 
-  function close() {
-    if (typeof picker.hidePopover === "function") picker.hidePopover();
-    picker.hidden = true;
-    isOpen = false;
-    trigger.setAttribute("aria-expanded", "false");
-  }
-
-  function open() {
-    draft = applied
-      ? { ...applied, dates: [...(applied.dates || [])] }
-      : emptySelection();
-    const first = draft.mode === "range" ? draft.start : draft.dates[0];
-    if (first) {
-      const day = new Date(`${first}T12:00:00`);
-      month = new Date(day.getFullYear(), day.getMonth(), 1);
-    }
-    draw();
-    picker.hidden = false;
-    const bounds = trigger.getBoundingClientRect();
-    const width = Math.min(352, window.innerWidth - 32);
-    picker.style.left = `${Math.max(16, Math.min(bounds.right - width, window.innerWidth - width - 16))}px`;
-    const top = Math.max(
-      16,
-      Math.min(
-        bounds.bottom + 8,
-        window.innerHeight - Math.min(520, window.innerHeight - 32) - 16,
-      ),
-    );
-    picker.style.top = `${top}px`;
-    picker.style.maxHeight = `${window.innerHeight - top - 16}px`;
-    if (typeof picker.showPopover === "function") picker.showPopover();
-    isOpen = true;
-    trigger.setAttribute("aria-expanded", "true");
-    picker.querySelector('[aria-pressed="true"]')?.focus();
-  }
-
-  function selectDay(key) {
-    if (draft.mode === "multiple") {
-      draft.dates = draft.dates.includes(key)
-        ? draft.dates.filter((d) => d !== key)
-        : [...draft.dates, key].sort(compareDates);
-    } else if (!draft.start || draft.end) {
-      draft.start = key;
-      draft.end = "";
-    } else {
-      [draft.start, draft.end] = [draft.start, key].sort(compareDates);
-    }
-    draw();
-    picker.querySelector(`[data-date="${key}"]`)?.focus();
-  }
-
-  function draw() {
-    const selected = (key) =>
-      draft.mode === "multiple"
-        ? draft.dates.includes(key)
-        : Boolean(
-            draft.start &&
-            key >= draft.start &&
-            key <= (draft.end || draft.start),
-          );
-    const days = new Date(
-      month.getFullYear(),
-      month.getMonth() + 1,
-      0,
-    ).getDate();
-    const cells = Array.from({ length: month.getDay() }, () =>
-      h("span", { "aria-hidden": "true" }),
-    );
-    for (let day = 1; day <= days; day++) {
-      const date = new Date(month.getFullYear(), month.getMonth(), day);
-      const key = dayKey(date);
-      cells.push(
-        h(
-          "button",
-          {
-            type: "button",
-            class: `date-picker__day${key === todayKey ? " date-picker__day--today" : ""}`,
-            "aria-label": formatDay(key),
-            "aria-pressed": String(selected(key)),
-            "aria-current": key === todayKey ? "date" : null,
-            dataset: { date: key },
-            onclick: () => selectDay(key),
-          },
-          String(day),
-        ),
-      );
-    }
-    const modeButton = (mode, label) =>
-      h(
-        "button",
-        {
-          type: "button",
-          "aria-pressed": String(draft.mode === mode),
-          onclick: () => {
-            draft = { ...emptySelection(), mode };
-            draw();
-            picker.querySelector(`[data-mode="${mode}"]`)?.focus();
-          },
-          dataset: { mode },
-        },
-        label,
-      );
-    const moveMonth = (offset) => {
-      month = new Date(month.getFullYear(), month.getMonth() + offset, 1);
-      draw();
-      picker
-        .querySelector(
-          offset < 0
-            ? '[aria-label="Previous month"]'
-            : '[aria-label="Next month"]',
-        )
-        ?.focus();
-    };
-    const valid =
-      draft.mode === "multiple"
-        ? draft.dates.length > 0
-        : Boolean(draft.start && draft.end && draft.start <= draft.end);
-    const summary =
-      draft.mode === "multiple"
-        ? `${draft.dates.length} date${draft.dates.length === 1 ? "" : "s"} selected`
-        : !draft.start
-          ? "Choose a start and end date."
-          : !draft.end
-            ? "Now choose the end date."
-            : draft.start > draft.end
-              ? "End date must be on or after start date."
-              : `${formatDay(draft.start)} – ${formatDay(draft.end)}`;
-    picker.replaceChildren();
-    append(picker, [
-      h(
-        "div",
-        { class: "date-picker__heading" },
-        h("h3", { id: "date-picker-title" }, "Event dates"),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "date-picker__close",
-            "aria-label": "Close calendar",
-            onclick: () => {
-              close();
-              trigger.focus();
-            },
-          },
-          "×",
-        ),
-      ),
-      h(
-        "div",
-        { class: "date-picker__modes", "aria-label": "Date selection mode" },
-        modeButton("multiple", "Multiple dates"),
-        modeButton("range", "Date range"),
-      ),
-      h(
-        "p",
-        { class: "date-picker__hint" },
-        draft.mode === "multiple"
-          ? "Select one or more days. Click again to deselect."
-          : "Select the first and last day of your range.",
-      ),
-      h(
-        "div",
-        { class: "date-picker__month" },
-        h(
-          "button",
-          {
-            type: "button",
-            "aria-label": "Previous month",
-            onclick: () => moveMonth(-1),
-          },
-          "‹",
-        ),
-        h(
-          "span",
-          { "aria-live": "polite" },
-          new Intl.DateTimeFormat("en-US", {
-            month: "long",
-            year: "numeric",
-          }).format(month),
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            "aria-label": "Next month",
-            onclick: () => moveMonth(1),
-          },
-          "›",
-        ),
-      ),
-      h(
-        "div",
-        { class: "date-picker__weekdays", "aria-hidden": "true" },
-        ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) =>
-          h("span", null, d),
-        ),
-      ),
-      h(
-        "div",
-        { class: "date-picker__days", "aria-label": "Choose dates" },
-        cells,
-      ),
-      draft.mode === "range" &&
-        h(
-          "div",
-          { class: "date-picker__range" },
-          ...["start", "end"].map((field) =>
-            h(
-              "label",
-              null,
-              field === "start" ? "Start date" : "End date",
-              h("input", {
-                type: "date",
-                value: draft[field],
-                min: field === "end" ? draft.start : null,
-                onchange: (event) => {
-                  draft[field] = event.target.value;
-                  draw();
-                  picker
-                    .querySelectorAll("input")
-                    .item(field === "start" ? 0 : 1)
-                    ?.focus();
-                },
-              }),
-            ),
-          ),
-        ),
-      h("p", { class: "date-picker__summary", role: "status" }, summary),
-      h(
-        "div",
-        { class: "date-picker__actions" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "btn",
-            onclick: () => {
-              close();
-              onChange(null);
-              trigger.focus();
-            },
-          },
-          "Clear",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--gold",
-            disabled: !valid,
-            onclick: () => {
-              const next = { ...draft, dates: [...draft.dates] };
-              close();
-              onChange(next);
-              trigger.focus();
-            },
-          },
-          "Apply",
-        ),
-      ),
-    ]);
-  }
-
-  function render(selection) {
-    applied = selection;
-    const label = !selection
-      ? "Choose event dates"
-      : selection.mode === "range"
-        ? `${formatDay(selection.start)} – ${formatDay(selection.end)}`
-        : selection.dates.map(formatDay).join(", ");
-    trigger.setAttribute(
-      "aria-label",
-      !selection ? label : `Filter event dates: ${label}`,
-    );
-    trigger.title = label;
-    trigger.classList.toggle(
-      "date-filter__trigger--active",
-      Boolean(selection),
-    );
-  }
+/**
+ * Create the date filter: a calendar with a draft selection; Apply updates the shared
+ * list/map filter.
+ * @param {HTMLElement} root - where the calendar button goes (#event-date-filter)
+ * @param {{onChange: (selection: object|null) => void, now?: Date}} dependencies -
+ *   what to do with an applied selection, and today (injected for tests)
+ * @returns {{render(selection: object|null): void}} - render shows the applied filter
+ */
+export function createDateFilter(root, { onChange, now = new Date() }) {
+  // "Today" and the month shown first follow the Pacific calendar, like the event
+  // times, so a visitor in another zone sees the same days the list is grouped by.
+  const todayKey = eventDayKey(now);
+  /** @type {DateFilterView} */
+  const view = {
+    state: {
+      month: monthStart(dateOfDayKey(todayKey)),
+      draft: emptySelection(),
+      applied: null,
+      isOpen: false,
+    },
+    todayKey,
+    onChange,
+  };
+  createElements(view);
+  root.replaceChildren(view.triggerButton, view.picker);
   document.addEventListener("pointerdown", (event) => {
-    if (isOpen && !root.contains(event.target)) close();
+    if (view.state.isOpen && !root.contains(event.target)) closePicker(view);
   });
-  render(null);
-  return { render };
+  renderTrigger(view, null);
+  return { render: (selection) => renderTrigger(view, selection) };
 }

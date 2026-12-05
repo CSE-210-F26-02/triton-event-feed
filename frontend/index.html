@@ -6,32 +6,35 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Community Map — UCSD events</title>
+    <title>Triton Event Feed — UCSD events</title>
     <meta
       name="description"
       content="What's happening on campus right now: events from UCSD students and orgs."
     />
     <meta name="theme-color" content="#ffffff" />
-    <!-- API origin/prefix; empty = same origin ("/api/..."). -->
-    <meta name="cm-api-base" content="" />
-    <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <!-- Files in public/ keep their names in the build (the manifest names the icon). -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
-    <script type="module" src="./src/app.js"></script>
+    <script type="module" src="./src/main.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to events</a>
 
     <header class="site-header">
       <h1 class="site-title">
+        <!-- sizes repeats the icon's CSS width (.site-title__icon in styles.css), so a
+             phone, where it is 40px wide, downloads the small copy. -->
         <img
           class="site-title__icon"
-          src="./assets/triton.jpg"
+          src="./assets/triton-228.webp"
+          srcset="./assets/triton-120.webp 120w, ./assets/triton-228.webp 228w"
+          sizes="clamp(2.5rem, 7vw, 4.75rem)"
           alt=""
           width="76"
           height="76"
         />
-        <span class="site-title__text">Community Map</span>
+        <span class="site-title__text">Triton Event Feed</span>
       </h1>
       <div id="account" class="account" aria-label="Account"></div>
     </header>
@@ -42,7 +45,29 @@
         class="filters"
         role="search"
         aria-label="Filter events"
-      ></section>
+      >
+        <!--
+          Placeholder shaped like the filter bar (same flex layout, same heights), so the
+          page does not jump when src/views/filterBar.js replaces it after loading.
+        -->
+        <div class="filters__row" aria-hidden="true">
+          <span
+            class="filters__placeholder filters__placeholder--select"
+          ></span>
+          <span
+            class="filters__placeholder filters__placeholder--search"
+          ></span>
+          <span
+            class="filters__placeholder filters__placeholder--button"
+          ></span>
+        </div>
+        <div class="filters__extras" aria-hidden="true">
+          <div class="chips"></div>
+          <span
+            class="filters__placeholder filters__placeholder--select"
+          ></span>
+        </div>
+      </section>
 
       <div class="events-layout">
         <section
@@ -61,13 +86,34 @@
         <section id="panel-map" class="events-map" aria-label="Map">
           <div id="map"></div>
         </section>
+        <!-- Event detail pane (#14): replaces the map pane while an event is open. -->
+        <section
+          id="panel-detail"
+          class="events-detail"
+          aria-label="Event details"
+          hidden
+        ></section>
+        <!-- A group's page (#17): also replaces the map pane while open. -->
+        <section
+          id="panel-group"
+          class="events-detail"
+          aria-label="Group"
+          hidden
+        ></section>
+        <!-- My subscriptions (#19): also replaces the map pane while open. -->
+        <section
+          id="panel-subscriptions"
+          class="events-detail"
+          aria-label="My subscriptions"
+          hidden
+        ></section>
       </div>
     </main>
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
     <noscript
       ><p class="notice">
-        Community Map needs JavaScript to load events.
+        Triton Event Feed needs JavaScript to load events.
       </p></noscript
     >
   </body>

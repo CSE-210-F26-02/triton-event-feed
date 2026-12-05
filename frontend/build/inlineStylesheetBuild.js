@@ -1,0 +1,145 @@
+/**
+ * Build-time inlining of the app's stylesheet into index.html.
+ *
+ * A <link rel="stylesheet"> blocks the first paint until that second file has arrived:
+ * a whole extra round trip on a slow phone network (Lighthouse's "Render-blocking
+ * requests", about 700 ms with DevTools' throttling). The app's CSS is small (about
+ * 15 KB, 4 KB gzipped), so this Vite plugin copies it into a <style> in the built
+ * index.html instead, and drops the separate file from the build.
+ *
+ * All of it is inlined, rather than only the "critical" part a tool such as Beasties
+ * would pick from the static HTML: most of this app's markup (cards, dialogs) is drawn
+ * by JavaScript, so a static-HTML pick would leave it unstyled until the rest loaded.
+ * A stylesheet over MAX_INLINE_STYLESHEET_BYTES keeps its <link>: inlining a large one
+ * would delay the HTML more than the extra request costs.
+ * @module inlineStylesheetBuild
+ */
+
+/** Largest stylesheet (in bytes, before gzip) copied into the page. */
+export const MAX_INLINE_STYLESHEET_BYTES = 50_000;
+
+/** Matches one <link ...> tag of the built index.html. */
+const LINK_TAG = /<link\b[^>]*>/gi;
+
+/** Matches one name="value" attribute inside a tag. */
+const TAG_ATTRIBUTE = /([a-z-]+)\s*=\s*"([^"]*)"/gi;
+
+/** CSS containing this would end the <style> element early, so it is not inlined. */
+const STYLE_END_TAG = /<\/style/i;
+
+/**
+ * Read the name="value" attributes of one HTML tag.
+ * @param {string} tag - e.g. '<link rel="stylesheet" crossorigin href="/assets/a.css">'
+ * @returns {Record<string, string>} - lowercase attribute names → values
+ */
+export function readTagAttributes(tag) {
+  const attributes = {};
+  for (const [, name, value] of tag.matchAll(TAG_ATTRIBUTE))
+    attributes[name.toLowerCase()] = value;
+  return attributes;
+}
+
+/**
+ * The bundle file a stylesheet <link> points at, if it is one of this build's files.
+ * @param {string} tag - one <link> tag
+ * @param {string} base - Vite's public base path, e.g. "/"
+ * @returns {string|null} - the file name in the bundle, e.g. "assets/index-a1b2.css"
+ */
+export function linkedStylesheetFileName(tag, base) {
+  const { rel, href } = readTagAttributes(tag);
+  if (rel?.toLowerCase() !== "stylesheet" || !href?.startsWith(base))
+    return null;
+  return href.slice(base.length) || null;
+}
+
+/**
+ * Check that a stylesheet can safely be copied into a <style> element.
+ * @param {unknown} css - the stylesheet's text
+ * @returns {boolean} - true when it is text, small enough, and cannot end the element
+ */
+export function canInlineStylesheet(css) {
+  return (
+    typeof css === "string" &&
+    new TextEncoder().encode(css).length <= MAX_INLINE_STYLESHEET_BYTES &&
+    !STYLE_END_TAG.test(css)
+  );
+}
+
+/**
+ * The text of a CSS file of the bundle.
+ * @param {Record<string, any>} bundle - Rollup's output bundle
+ * @param {string} fileName - e.g. "assets/index-a1b2.css"
+ * @returns {string|null} - its CSS, or null when it is not a CSS asset of the bundle
+ */
+function bundledCss(bundle, fileName) {
+  const output = bundle?.[fileName];
+  if (output?.type !== "asset" || !fileName.endsWith(".css")) return null;
+  const { source } = output;
+  return typeof source === "string" ? source : new TextDecoder().decode(source);
+}
+
+/**
+ * Replace each of the build's stylesheet <link>s with a <style> holding its CSS.
+ * @param {string} html - the built index.html
+ * @param {Record<string, any>} bundle - Rollup's output bundle
+ * @param {string} base - Vite's public base path, e.g. "/"
+ * @returns {{html: string, inlinedFileNames: string[]}} - the new page, and the CSS
+ *   files now inside it
+ */
+export function inlineStylesheets(html, bundle, base) {
+  const inlinedFileNames = [];
+  const newHtml = html.replace(LINK_TAG, (tag) => {
+    const fileName = linkedStylesheetFileName(tag, base);
+    const css = fileName ? bundledCss(bundle, fileName) : null;
+    if (!canInlineStylesheet(css)) return tag;
+    inlinedFileNames.push(fileName);
+    return `<style>${css}</style>`;
+  });
+  return { html: newHtml, inlinedFileNames };
+}
+
+/**
+ * Check whether any other file of the bundle names a file (e.g. a script that loads it).
+ * @param {Record<string, any>} bundle - Rollup's output bundle
+ * @param {string} fileName - the file to look for
+ * @returns {boolean} - true when some chunk or text asset mentions its name
+ */
+export function isReferencedElsewhere(bundle, fileName) {
+  const baseName = fileName.split("/").pop();
+  return Object.entries(bundle).some(([otherName, output]) => {
+    if (otherName === fileName || otherName.endsWith(".html")) return false;
+    const text = output.type === "chunk" ? output.code : output.source;
+    return typeof text === "string" && text.includes(baseName);
+  });
+}
+
+/**
+ * Vite plugin that inlines the app's stylesheet into the built index.html.
+ * Only runs for `vite build`; the dev server keeps the <link>.
+ * @returns {import("vite").Plugin} - the plugin
+ */
+export function inlineStylesheetPlugin() {
+  let base = "/";
+  return {
+    name: "triton-inline-stylesheet",
+    apply: "build",
+    configResolved(config) {
+      base = config.base;
+    },
+    transformIndexHtml: {
+      // After Vite has added the hashed <link> tags.
+      order: "post",
+      handler(html, context) {
+        const { html: newHtml, inlinedFileNames } = inlineStylesheets(
+          html,
+          context.bundle,
+          base,
+        );
+        for (const fileName of inlinedFileNames)
+          if (!isReferencedElsewhere(context.bundle, fileName))
+            delete context.bundle[fileName];
+        return newHtml;
+      },
+    },
+  };
+}

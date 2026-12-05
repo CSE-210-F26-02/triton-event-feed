@@ -1,0 +1,406 @@
+{
+  "description": "How GET /api/events filters, as query string -> expected event ids, over a fixed set of events and a fixed current time. The backend (backend/api/events.py, backend/store/sqlite/event_filters.py) defines these rules and backend/tests/test_event_query_contract.py runs every case against it; the ?mock stand-in (frontend/src/stubs/eventQueryMatcher.js) must follow them, and frontend/tests/eventQueryMatcher.test.js runs every case against it. Ids are listed soonest first; the order is not part of what is checked. The backend's expiry grace period is 0 here, so the default cutoff is `now`.",
+  "now": "2026-06-01T12:00:00.000Z",
+  "authorDid": "did:plc:contracthost00000",
+  "events": [
+    {
+      "id": "ended-yoga",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Morning Yoga",
+        "description": "Stretch before class.",
+        "startsAt": "2026-06-01T06:00:00.000Z",
+        "endsAt": "2026-06-01T07:00:00.000Z",
+        "location": {
+          "lat": "32.8854",
+          "lng": "-117.2400",
+          "name": "RIMAC Field",
+          "address": "9730 Hopkins Dr, La Jolla, CA 92093"
+        },
+        "tags": [
+          "fitness"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z",
+        "group": {
+          "uri": "at://did:plc:contractgroups0000/app.communitymap.group/rec-club",
+          "cid": "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
+        }
+      }
+    },
+    {
+      "id": "ends-at-now",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Library Study Hall",
+        "description": "Quiet study session.",
+        "startsAt": "2026-06-01T10:00:00.000Z",
+        "endsAt": "2026-06-01T12:00:00.000Z",
+        "location": {
+          "lat": "32.8811",
+          "lng": "-117.2376",
+          "name": "Geisel Library",
+          "address": "9500 Gilman Dr, La Jolla, CA 92093"
+        },
+        "tags": [
+          "study"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z"
+      }
+    },
+    {
+      "id": "live-now",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Lawn Concert",
+        "description": "Live music on the lawn.",
+        "startsAt": "2026-06-01T11:00:00.000Z",
+        "endsAt": "2026-06-01T13:00:00.000Z",
+        "location": {
+          "lat": "32.8784",
+          "lng": "-117.2405",
+          "name": "Sun God Lawn"
+        },
+        "tags": [
+          "music"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z"
+      }
+    },
+    {
+      "id": "food-truck",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Food Truck Friday",
+        "description": "Tacos and burritos for everyone.",
+        "startsAt": "2026-06-01T14:00:00.000Z",
+        "endsAt": "2026-06-01T16:00:00.000Z",
+        "location": {
+          "lat": "32.8797",
+          "lng": "-117.2362",
+          "name": "Price Center Plaza",
+          "address": "9500 Gilman Dr, La Jolla, CA 92093"
+        },
+        "tags": [
+          "Food",
+          "free"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z",
+        "group": {
+          "uri": "at://did:plc:contractgroups0000/app.communitymap.group/triton-eats",
+          "cid": "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
+        }
+      }
+    },
+    {
+      "id": "hack-night",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "ACM Hack Night",
+        "description": "Build something in six hours. Pizza provided.",
+        "startsAt": "2026-06-02T18:00:00.000Z",
+        "endsAt": "2026-06-03T00:00:00.000Z",
+        "location": {
+          "lat": "32.8818",
+          "lng": "-117.2335",
+          "name": "CSE Building, Room 1202",
+          "address": "3235 Voigt Dr, La Jolla, CA 92093"
+        },
+        "tags": [
+          "tech",
+          "hackathon"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z",
+        "group": {
+          "uri": "at://did:plc:contractgroups0000/app.communitymap.group/acm-at-ucsd",
+          "cid": "bafyreihooyosut5ztb3xty23uwoyij5ovnqr5qldanntxmah33quatfwoy"
+        }
+      }
+    },
+    {
+      "id": "fiji-dive",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Reef Dive Trip",
+        "description": "Snorkelling off the coast.",
+        "startsAt": "2026-06-03T20:00:00.000Z",
+        "endsAt": "2026-06-03T22:00:00.000Z",
+        "location": {
+          "lat": "-17.7134",
+          "lng": "178.0650",
+          "name": "Nadi Bay"
+        },
+        "tags": [
+          "outdoors"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z"
+      }
+    },
+    {
+      "id": "tokyo-meetup",
+      "record": {
+        "$type": "app.communitymap.event",
+        "name": "Tokyo Alumni Meetup",
+        "description": "Catch up with alumni abroad.",
+        "startsAt": "2026-06-05T09:00:00.000Z",
+        "endsAt": "2026-06-05T11:00:00.000Z",
+        "location": {
+          "lat": "35.6595",
+          "lng": "139.7005",
+          "name": "Shibuya"
+        },
+        "tags": [
+          "social"
+        ],
+        "createdAt": "2026-05-25T12:00:00.000Z"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "description": "no filters: ended events are hidden, an event ending exactly now is not",
+      "query": "",
+      "expectedIds": [
+        "ends-at-now",
+        "live-now",
+        "food-truck",
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "an empty group, search text or tag filters nothing",
+      "query": "group=&q=&tag=%23",
+      "expectedIds": [
+        "ends-at-now",
+        "live-now",
+        "food-truck",
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "after brings back events that ended after it",
+      "query": "after=2026-06-01T00:00:00.000Z",
+      "expectedIds": [
+        "ended-yoga",
+        "ends-at-now",
+        "live-now",
+        "food-truck",
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "after keeps events ending at or after it (an event ending exactly then stays)",
+      "query": "after=2026-06-01T13:00:00.000Z",
+      "expectedIds": [
+        "live-now",
+        "food-truck",
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "after in another time zone means the same moment",
+      "query": "after=2026-06-01T06:00:00.000-07:00",
+      "expectedIds": [
+        "live-now",
+        "food-truck",
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "after narrows to events still going on a later day",
+      "query": "after=2026-06-02T00:00:00.000Z",
+      "expectedIds": [
+        "hack-night",
+        "fiji-dive",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "before keeps events starting before it, after the default cutoff",
+      "query": "before=2026-06-02T00:00:00.000Z",
+      "expectedIds": [
+        "ends-at-now",
+        "live-now",
+        "food-truck"
+      ]
+    },
+    {
+      "description": "before is strict: an event starting exactly then is left out",
+      "query": "after=2026-06-01T00:00:00.000Z&before=2026-06-01T10:00:00.000Z",
+      "expectedIds": [
+        "ended-yoga"
+      ]
+    },
+    {
+      "description": "after and before together select a day (including an event that ends as it starts)",
+      "query": "after=2026-06-03T00:00:00.000Z&before=2026-06-04T00:00:00.000Z",
+      "expectedIds": [
+        "hack-night",
+        "fiji-dive"
+      ]
+    },
+    {
+      "description": "a tag matches whatever its case or leading #",
+      "query": "tag=%23FOOD",
+      "expectedIds": [
+        "food-truck"
+      ]
+    },
+    {
+      "description": "a tag on an ended event is hidden by the default cutoff",
+      "query": "tag=fitness",
+      "expectedIds": []
+    },
+    {
+      "description": "a tag on an ended event shows with an early enough after",
+      "query": "tag=fitness&after=2026-06-01T00:00:00.000Z",
+      "expectedIds": [
+        "ended-yoga"
+      ]
+    },
+    {
+      "description": "repeated tag values match any of them",
+      "query": "tag=food&tag=hackathon",
+      "expectedIds": [
+        "food-truck",
+        "hack-night"
+      ]
+    },
+    {
+      "description": "tags takes comma-separated tags, spaces trimmed",
+      "query": "tags=tech,%20social",
+      "expectedIds": [
+        "hack-night",
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "tag and tags combine",
+      "query": "tag=food&tags=outdoors",
+      "expectedIds": [
+        "food-truck",
+        "fiji-dive"
+      ]
+    },
+    {
+      "description": "an unknown tag matches nothing",
+      "query": "tag=no-such-tag",
+      "expectedIds": []
+    },
+    {
+      "description": "group takes the group record's AT URI",
+      "query": "group=at%3A%2F%2Fdid%3Aplc%3Acontractgroups0000%2Fapp.communitymap.group%2Facm-at-ucsd",
+      "expectedIds": [
+        "hack-night"
+      ]
+    },
+    {
+      "description": "group does not take the group's label",
+      "query": "group=acm-at-ucsd",
+      "expectedIds": []
+    },
+    {
+      "description": "q searches the name, whatever the case",
+      "query": "q=HACK",
+      "expectedIds": [
+        "hack-night"
+      ]
+    },
+    {
+      "description": "q searches the description",
+      "query": "q=burrito",
+      "expectedIds": [
+        "food-truck"
+      ]
+    },
+    {
+      "description": "q searches the place name",
+      "query": "q=geisel",
+      "expectedIds": [
+        "ends-at-now"
+      ]
+    },
+    {
+      "description": "q searches the address",
+      "query": "q=voigt",
+      "expectedIds": [
+        "hack-night"
+      ]
+    },
+    {
+      "description": "q text on an ended event is hidden by the default cutoff",
+      "query": "q=yoga",
+      "expectedIds": []
+    },
+    {
+      "description": "bbox keeps events inside the map area",
+      "query": "bbox=-117.25,32.87,-117.22,32.89",
+      "expectedIds": [
+        "ends-at-now",
+        "live-now",
+        "food-truck",
+        "hack-night"
+      ]
+    },
+    {
+      "description": "bbox across the antimeridian wraps around",
+      "query": "bbox=170,-20,-170,-10",
+      "expectedIds": [
+        "fiji-dive"
+      ]
+    },
+    {
+      "description": "bbox edges may have spaces",
+      "query": "bbox=139,%2035,140,%2036",
+      "expectedIds": [
+        "tokyo-meetup"
+      ]
+    },
+    {
+      "description": "every filter at once",
+      "query": "tag=food&q=taco&group=at%3A%2F%2Fdid%3Aplc%3Acontractgroups0000%2Fapp.communitymap.group%2Ftriton-eats&bbox=-117.25,32.87,-117.22,32.89&before=2026-06-02T00:00:00.000Z",
+      "expectedIds": [
+        "food-truck"
+      ]
+    },
+    {
+      "description": "after that is not a timestamp is refused",
+      "query": "after=not-a-date",
+      "expectedStatus": 422
+    },
+    {
+      "description": "before that is not a timestamp is refused",
+      "query": "before=tomorrow",
+      "expectedStatus": 422
+    },
+    {
+      "description": "bbox with three numbers is refused",
+      "query": "bbox=1,2,3",
+      "expectedStatus": 422
+    },
+    {
+      "description": "bbox with a word is refused",
+      "query": "bbox=west,2,3,4",
+      "expectedStatus": 422
+    },
+    {
+      "description": "bbox with south above north is refused",
+      "query": "bbox=0,10,1,5",
+      "expectedStatus": 422
+    },
+    {
+      "description": "bbox with a longitude out of range is refused",
+      "query": "bbox=-181,0,0,1",
+      "expectedStatus": 422
+    }
+  ]
+}

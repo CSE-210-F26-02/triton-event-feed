@@ -1,4 +1,4 @@
-/* Community Map — mobile-first, light theme, accessible. */
+/* Triton Event Feed — mobile-first, light theme, accessible. */
 :root {
   --bg: #ffffff;
   --surface: #f3f7fc;
@@ -11,9 +11,45 @@
   --soon: #a35200;
   --danger: #b3261e;
   --focus: #ffcc00;
-  --radius: 12px;
   --gap: 1rem;
   --tap: 44px;
+  /*
+   * Rounded corners are concentric: a container's corner radius is the radius of the
+   * control in its corner plus the space between their outer edges (padding + border),
+   * so the band between the two curves is as wide as the straight padding beside it
+   * (outer radius - inner radius = padding + border). Containers that hold a control
+   * in a corner therefore use the same padding on all four sides.
+   */
+  --border-width: 1px;
+  /* Buttons, inputs, selects, menu items and the map's zoom buttons. */
+  --control-radius: 10px;
+  /* Sidebar, map, detail pane and date picker. */
+  --panel-padding: 1rem;
+  --panel-radius: calc(
+    var(--control-radius) + var(--panel-padding) + var(--border-width)
+  );
+  /* Event cards and the delete confirmation. */
+  --card-padding: 0.75rem;
+  --card-radius: calc(
+    var(--control-radius) + var(--card-padding) + var(--border-width)
+  );
+  /* The filter card: tighter on narrow phones. */
+  --filters-padding: clamp(0.5rem, 2vw, 1.25rem);
+  --filters-radius: calc(
+    var(--control-radius) + var(--filters-padding) + var(--border-width)
+  );
+  --dialog-padding: 1.25rem;
+  --dialog-radius: calc(
+    var(--control-radius) + var(--dialog-padding) + var(--border-width)
+  );
+  /* The "Get directions" / "Add to calendar" menus. */
+  --menu-padding: 0.25rem;
+  --menu-radius: calc(
+    var(--control-radius) + var(--menu-padding) + var(--border-width)
+  );
+  /* The date picker's two-way mode switch (no border). */
+  --toggle-padding: 4px;
+  --toggle-radius: calc(var(--control-radius) + var(--toggle-padding));
   color-scheme: light;
 }
 
@@ -37,16 +73,18 @@ body {
     Roboto,
     sans-serif;
 }
+/* No CSS filter here: a blur() on this full-screen layer cost seconds of painting on
+   phones without a fast GPU (Lighthouse: 2.4 s of main-thread work, LCP 6.2 s). The
+   photo is stretched to cover the screen, which already softens it. */
 body::before {
   content: "";
   position: fixed;
-  inset: -8px;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   background:
     linear-gradient(rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.66)),
-    url("./assets/page-background.jpg") center / cover no-repeat;
-  filter: blur(1px);
+    url("./assets/page-background.webp") center / cover no-repeat;
 }
 
 a {
@@ -74,7 +112,7 @@ a {
   padding: 0.75rem 1rem;
   background: var(--accent);
   color: var(--accent-text);
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   z-index: 100;
 }
 .skip-link:focus {
@@ -131,6 +169,8 @@ a {
 .account {
   grid-column: 3;
   justify-self: end;
+  /* One row of header buttons is reserved before they are drawn (no layout shift). */
+  min-height: var(--tap);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -169,7 +209,7 @@ textarea {
   color: inherit;
 }
 
-.btn,
+.button,
 .chip,
 [role="tab"],
 input,
@@ -177,42 +217,65 @@ select {
   min-height: var(--tap);
 }
 
-.btn {
+/*
+ * Buttons and chips are flex boxes: their content is centred, and long text wraps onto
+ * a second line inside the button instead of overflowing it. max-width keeps a button
+ * inside its container on narrow phones; overflow-wrap breaks a word (e.g. a long
+ * handle or #hashtag) when there is no space to wrap at.
+ */
+.button,
+.chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.button {
   min-width: var(--tap);
   padding: 0.5rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--control-radius);
   background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
-.btn--primary,
-.btn--on,
-.btn[aria-pressed="true"] {
+.button--primary,
+.button--on,
+.button[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
-.btn--danger {
+.button--danger {
   color: var(--danger);
   border-color: var(--danger);
 }
-.btn:disabled {
+.button:disabled {
   opacity: 0.6;
   cursor: progress;
 }
-.btn--gold,
-.btn--gold[aria-pressed="true"] {
+.button--gold,
+.button--gold[aria-pressed="true"] {
   background: #ffcc00;
   border-color: #ffcc00;
   color: #142b49;
   font-size: 1rem;
   font-weight: 600;
 }
-.btn--gold:hover {
+.button--gold:hover {
   background: #f2c200;
   border-color: #f2c200;
 }
-.btn--gold[aria-pressed="true"] {
+.button--gold[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2px #142b49;
 }
 
@@ -237,8 +300,8 @@ select,
 textarea {
   width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--control-radius);
   background: var(--bg);
 }
 
@@ -248,30 +311,75 @@ textarea {
   align-content: center;
   gap: 1rem;
   min-height: 7.5rem;
-  padding: 1.25rem clamp(0.5rem, 2vw, 1.5rem);
+  padding: var(--filters-padding);
   margin-bottom: 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--filters-radius);
   background: rgb(255 255 255 / 0.7);
 }
+/*
+ * group | search | near me on one line when there is room. It is a wrapping flex row,
+ * so on a narrow phone the search box (which grows most) takes its own line and
+ * nothing is squeezed out of the card. The sort control sits below, beside the tag
+ * chips (.filters__extras).
+ */
 .filters__row {
-  display: grid;
-  grid-template-columns: minmax(5.5rem, 1.5fr) minmax(0, 6.5fr) minmax(
-      4rem,
-      1fr
-    );
-  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: 12px;
 }
 .filters__row select,
+.filters__placeholder--select {
+  flex: 1.5 1 6rem;
+}
 .filters__row input,
-.filters__row .btn {
-  width: 100%;
+.filters__placeholder--search {
+  flex: 5 1 12rem;
+}
+.filters__row .button,
+.filters__placeholder--button {
+  flex: 1 1 5rem;
+}
+/* Tag chips on the left, the sort control pushed to the right edge. */
+.filters__extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.filters__extras select,
+.filters__extras .filters__placeholder--select {
+  width: auto;
+  min-width: 9rem;
+  margin-inline-start: auto;
+  background: rgb(255 255 255 / 0.7);
+}
+/* The real sort select is a regular control here, so its stand-in matches its height. */
+.filters__extras .filters__placeholder--select {
+  height: auto;
+  min-height: var(--tap);
+}
+/* Stand-ins for the filter controls until the script draws them (see index.html). */
+.filters__placeholder {
   height: 55px;
+  border-radius: var(--control-radius);
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid var(--border);
+}
+.filters__row select,
+.filters__row input,
+.filters__row .button {
+  width: 100%;
   min-height: 55px;
   padding: 0.75rem clamp(0.25rem, 1vw, 0.75rem);
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   font-size: clamp(0.6875rem, 1.5vw, 0.9375rem);
+}
+.filters__row select,
+.filters__row input {
+  height: 55px;
 }
 .filters__row select,
 .filters__row input {
@@ -282,18 +390,31 @@ textarea {
   padding: 0.375rem clamp(0.25rem, 1vw, 0.75rem);
   font-size: clamp(0.6875rem, 1.5vw, 0.875rem);
 }
+.filters > *,
 .filters__row > :not(.visually-hidden) {
   min-width: 0;
 }
-.filters__row .btn {
-  white-space: nowrap;
-}
-.filters__row .btn--gold {
+.filters__row .button--gold {
   font-size: 1rem;
   font-weight: 600;
 }
-.filters .chips:empty {
-  display: none;
+/* The tag row keeps its height while the tags load, so nothing below it jumps. */
+.filters .chips {
+  min-height: 36px;
+}
+@media (max-width: 47.99rem) {
+  /*
+   * On phones the tags are one row that scrolls sideways (inside the card; the page
+   * itself never scrolls sideways), so the row is always one chip tall.
+   */
+  .filters .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .filters .chips > * {
+    flex: 0 0 auto;
+  }
 }
 
 .chips {
@@ -328,8 +449,8 @@ textarea {
 .events-map {
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   background: var(--bg);
 }
 .events-sidebar {
@@ -341,9 +462,11 @@ textarea {
 .events-sidebar__header {
   display: flex;
   align-items: center;
+  /* Room for the date button before it is drawn. */
+  min-height: calc(var(--tap) + 2rem);
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 1rem;
+  padding: var(--panel-padding);
   border-bottom: 1px solid var(--border);
   background: rgb(255 227 113 / 0.7);
 }
@@ -354,10 +477,10 @@ textarea {
 .date-filter__trigger {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: var(--tap);
+  height: var(--tap);
   border: 1px solid #ead898;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   background: #ffec9f;
   color: var(--text);
   cursor: pointer;
@@ -399,10 +522,10 @@ textarea {
   width: min(22rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
   margin: 0;
-  padding: 1rem;
+  padding: var(--panel-padding);
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
   background: var(--bg);
   color: var(--text);
   box-shadow: 0 12px 40px #ffec9f;
@@ -425,7 +548,7 @@ textarea {
   width: 36px;
   height: 36px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--surface);
   cursor: pointer;
   font-size: 1.5rem;
@@ -434,15 +557,15 @@ textarea {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
-  padding: 4px;
+  padding: var(--toggle-padding);
   margin-top: 0.75rem;
   background: var(--surface);
-  border-radius: 10px;
+  border-radius: var(--toggle-radius);
 }
 .date-picker__modes button {
   min-height: 36px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--control-radius);
   background: transparent;
   cursor: pointer;
   font-size: 0.875rem;
@@ -517,13 +640,12 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 0.75rem 0.75rem;
+  padding: 0 var(--panel-padding) var(--panel-padding);
 }
 .events-sidebar .grid {
   grid-template-columns: minmax(0, 1fr);
 }
 .events-sidebar .card {
-  padding: 0.75rem;
   overflow-wrap: anywhere;
 }
 .events-sidebar .day__title {
@@ -539,17 +661,221 @@ textarea {
 .events-map #map {
   height: 100%;
 }
+/*
+ * Leaflet's zoom buttons (both maps) sit the panel's padding in from the map's corner
+ * and use the control radius, so the map's corner stays concentric with them. Leaflet
+ * draws the bar with a border on touch screens (2px, in its leaflet-touch rules), and
+ * the first and last buttons sit inside that border. Leaflet's stylesheet loads after
+ * this one, so these selectors are one class more specific than its own.
+ */
+.leaflet-container {
+  --leaflet-bar-border-width: 0px;
+}
+/*
+ * Keep each map's layers inside the map. Leaflet gives its panes and controls their own
+ * z-index (tiles 200, markers 600, popups 700, controls 800-1000) so they stack in the
+ * right order within a map. Without a stacking context of its own, a map's panes
+ * compete with the rest of the page instead: the "Get directions" menu (z-index 20)
+ * opened onto the detail pane's map and was painted underneath it, hiding Apple Maps,
+ * and toasts (z-index 50) slid under the events map. `overflow: hidden` on
+ * .events-map and .detail__map clips the panes but does not contain their z-index;
+ * `isolation: isolate` does, so a map stacks as one ordinary box in page order.
+ * e2e/tests/map-stacking.spec.js holds both cases.
+ */
+.leaflet-container {
+  isolation: isolate;
+}
+.leaflet-container.leaflet-touch {
+  --leaflet-bar-border-width: 2px;
+}
+.leaflet-container .leaflet-top .leaflet-control {
+  margin-top: var(--panel-padding);
+}
+.leaflet-container .leaflet-left .leaflet-control {
+  margin-left: var(--panel-padding);
+}
+.leaflet-container .leaflet-bar {
+  border-radius: var(--control-radius);
+}
+.leaflet-container .leaflet-control-container .leaflet-bar a:first-child {
+  border-top-left-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+  border-top-right-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+}
+.leaflet-container .leaflet-control-container .leaflet-bar a:last-child {
+  border-bottom-left-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+  border-bottom-right-radius: calc(
+    var(--control-radius) - var(--leaflet-bar-border-width)
+  );
+}
 .events-map #map > .notice,
 .events-map #map > [role="status"] {
   margin: 1rem;
 }
+/* Holds the map's place (same size) until it loads; see createMapView. */
+.events-map #map > .map-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+/* Event detail pane (#14): occupies the map's column while an event is open. */
+.events-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
+  background: rgb(255 255 255 / 0.92);
+}
+.events-detail[hidden],
+.events-map[hidden] {
+  display: none;
+}
+.detail {
+  display: grid;
+  gap: 0.75rem;
+  padding: var(--panel-padding);
+  overflow-wrap: anywhere;
+}
+.detail p {
+  margin: 0;
+}
+.detail__toolbar,
+.detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.detail__toolbar {
+  justify-content: space-between;
+}
+.detail__header {
+  display: grid;
+  gap: 0.375rem;
+}
+.detail__title {
+  margin: 0;
+  font-size: clamp(1.35rem, 4vw, 1.9rem);
+  line-height: 1.2;
+}
+.detail__title:focus {
+  outline: none;
+}
+.detail__ended {
+  font-weight: 600;
+}
+.detail__updated {
+  font-size: 0.875rem;
+}
+.detail__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.375rem 1rem;
+  margin: 0;
+}
+.detail__facts dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+.detail__facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.detail__address {
+  display: block;
+}
+.chip--static {
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+}
+.detail__map {
+  height: 14rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+.detail__map > p {
+  margin: 1rem;
+}
+.detail__section h3 {
+  margin: 0.5rem 0;
+  font-size: 1.05rem;
+}
+.detail--missing,
+.detail--error {
+  justify-items: start;
+}
+/* Subscriptions (#19): privacy help text and the My subscriptions page. */
+.detail__privacy {
+  font-size: 0.875rem;
+}
+.subscriptions__unavailable-list {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.subscriptions__unavailable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+/*
+ * Groups (#17): the group's name on a card or in the detail pane opens the group's page;
+ * on that page the header holds the group's name, description and creator.
+ */
+.group-link {
+  color: var(--accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.group-header__description {
+  white-space: pre-line;
+}
+
 @media (max-width: 47.99rem) {
   .events-layout {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
+  /* On phones the detail is a full-width page; "Back to map" returns to the list. */
+  .events-layout[data-view="detail"] .events-sidebar,
+  .events-layout[data-view="group"] .events-sidebar,
+  .events-layout[data-view="subscriptions"] .events-sidebar {
+    display: none;
+  }
+  .events-detail {
+    overflow-y: visible;
+  }
+  .detail__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detail__facts dd + dt {
+    margin-top: 0.25rem;
+  }
+  /*
+   * A fixed height (the list scrolls inside it), so the map below does not move down
+   * when the events arrive and replace "Loading events…".
+   */
   .events-sidebar {
-    max-height: 24rem;
+    height: 24rem;
   }
   .events-map {
     height: 28rem;
@@ -570,9 +896,9 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--card-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--card-radius);
   background: var(--surface);
 }
 .card p {
@@ -601,6 +927,13 @@ textarea {
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
+/* An action row whose buttons share its full width, so the last button always ends
+   flush in its container's rounded corner (concentric, see :root) whatever the
+   font's width. Without it, a row that is nearly full leaves its last button a few
+   pixels short of the corner. */
+.card__actions--fill > .button {
+  flex: 1 1 auto;
+}
 
 .badge {
   display: inline-block;
@@ -619,15 +952,21 @@ textarea {
 .badge--updated {
   color: var(--accent);
 }
+.badge--ended {
+  color: var(--muted);
+}
 
 .notice {
   padding: 0.75rem 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   background: var(--surface);
   border-left: 4px solid var(--soon);
 }
 .notice--error {
   border-left-color: var(--danger);
+}
+.notice.detail__ended {
+  border-left-color: var(--muted);
 }
 .empty,
 .loading {
@@ -651,9 +990,9 @@ textarea {
 .dialog {
   width: min(40rem, 100vw - 1rem);
   max-height: calc(100dvh - 1rem);
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--dialog-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--dialog-radius);
   background: var(--bg);
   color: var(--text);
 }
@@ -664,7 +1003,7 @@ textarea {
   float: right;
   font-size: 1.25rem;
 }
-.detail__desc {
+.detail__description {
   white-space: pre-wrap;
 }
 .updates {
@@ -679,6 +1018,7 @@ textarea {
   display: grid;
   gap: 0.75rem;
 }
+/* Let form fields shrink inside the dialog on narrow phones instead of overflowing. */
 .compose .field-row,
 .compose .field,
 .compose input,
@@ -689,6 +1029,7 @@ textarea {
 .compose input[type="datetime-local"] {
   max-width: 100%;
 }
+/* Keep the start and end fields top-aligned when only one shows an inline error. */
 .compose .field-row {
   align-items: start;
 }
@@ -728,6 +1069,18 @@ textarea {
 .form-status:empty {
   display: none;
 }
+/* In-page "Delete this event?" panel (src/views/deleteConfirmation.js). In the
+   detail view's wrapping action row it takes a line of its own. */
+.delete-confirm {
+  flex-basis: 100%;
+  margin-top: 0.75rem;
+  padding: var(--card-padding);
+  border: var(--border-width) solid var(--danger);
+  border-radius: var(--card-radius);
+}
+.delete-confirm p {
+  margin: 0;
+}
 
 /* Toasts */
 .toasts {
@@ -742,7 +1095,7 @@ textarea {
 }
 .toast {
   padding: 0.75rem 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--control-radius);
   background: var(--text);
   color: var(--bg);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
@@ -760,22 +1113,72 @@ textarea {
   }
 }
 
-/* Keep the main branch's sort control beside the tag filters. */
-.filters__extras {
+/* Login dialog tabs (#4): "Bluesky" (OAuth, default) and "App password". */
+.login-tabs [role="tablist"] {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.25rem;
+  margin-bottom: var(--gap);
+  border-bottom: 1px solid var(--border);
 }
-.filters__extras select {
-  width: auto;
-  margin-inline-start: auto;
-  background: rgb(255 255 255 / 0.7);
-}
-.badge--ended {
+.login-tabs [role="tab"] {
+  flex: 1;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--control-radius) var(--control-radius) 0 0;
+  background: none;
   color: var(--muted);
+  cursor: pointer;
 }
-.notice--ended {
-  border-left-color: var(--muted);
+.login-tabs [role="tab"][aria-selected="true"] {
+  margin-bottom: -1px;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.login-tabs [role="tab"]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Detail pane action menus: Get directions (#21), Add to calendar (#22)
+   (src/views/actionMenu.js). */
+.menu {
+  position: relative;
+}
+.menu__panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 20;
+  min-width: 12rem;
+  padding: var(--menu-padding);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--menu-radius);
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  display: grid;
+  gap: 0.125rem;
+}
+.menu__panel[hidden] {
+  display: none;
+}
+.menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: none;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--surface);
 }

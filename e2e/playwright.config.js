@@ -1,26 +1,40 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices } from "@playwright/test";
+import { APP_ORIGIN, E2E_PORT } from "./appOrigin.js";
 
-const PORT = 8100;
+/*
+ * APP_ORIGIN is 127.0.0.1, not localhost: Bluesky login (OAuth) only redirects a local
+ * site back to the IP address, so on "localhost" the login code moves the page to
+ * 127.0.0.1 once it loads (frontend/src/login/oauthClientAdapter.js). The page shows
+ * events before that code loads, so on localhost a story could catch the page mid-move.
+ *
+ * With E2E_PORT set (parallel runs in separate worktrees), a server already listening on
+ * that port is never reused: it could be another run's server, serving other code.
+ */
+const REUSE_RUNNING_SERVER = !process.env.CI && !process.env.E2E_PORT;
 
 export default defineConfig({
-  testDir: './tests',
+  testDir: "./tests",
   fullyParallel: false, // stories share one seeded backend
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
-    baseURL: `http://localhost:${PORT}`,
-    serviceWorkers: 'block', // the offline story opts back in
-    trace: 'retain-on-failure',
+    baseURL: APP_ORIGIN,
+    serviceWorkers: "block", // the offline story opts back in
+    trace: "retain-on-failure",
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /create-event|discover|mobile/ },
+    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "mobile",
+      use: { ...devices["Pixel 7"] },
+      testMatch: /create-event|discover|mobile/,
+    },
   ],
   webServer: {
-    command: './serve.sh',
-    url: `http://localhost:${PORT}/api/health`,
-    reuseExistingServer: !process.env.CI,
-    env: { PORT: String(PORT) },
+    command: "./serve.sh",
+    url: `${APP_ORIGIN}/api/health`,
+    reuseExistingServer: REUSE_RUNNING_SERVER,
+    env: { PORT: String(E2E_PORT) },
   },
 });

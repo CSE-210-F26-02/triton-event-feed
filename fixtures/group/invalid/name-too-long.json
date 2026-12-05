@@ -1,0 +1,10 @@
+{
+  "description": "A name of 101 characters is over maxGraphemes (100).",
+  "expectedErrorContains": "name",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

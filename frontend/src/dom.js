@@ -3,7 +3,11 @@
  * @module dom
  */
 
-const PROPS = new Set([
+/**
+ * Element properties createElementTree sets as properties (element[key] = value), not
+ * as attributes, because their attribute only gives the starting value.
+ */
+const DOM_PROPERTY_NAMES = new Set([
   "value",
   "checked",
   "selected",
@@ -14,49 +18,64 @@ const PROPS = new Set([
 
 /**
  * Create an element. Strings/numbers become text nodes (auto-escaped).
- * @param {string} tag
- * @param {Object<string, any>} [props] attributes; `class`, `dataset`, `onX` handlers supported
- * @param {...any} children nodes, strings, arrays, or null/false (skipped)
- * @returns {HTMLElement}
+ * @param {string} tag - the element name, e.g. "div"
+ * @param {Object<string, any>} [props] - attributes; `class`, `dataset`, `onX`
+ *   handlers supported
+ * @param {...any} children - nodes, strings, arrays, or null/false (skipped)
+ * @returns {HTMLElement} - the new element with its attributes and children
  */
-export function h(tag, props, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, val] of Object.entries(props || {})) setProp(el, key, val);
-  append(el, children);
-  return el;
+export function createElementTree(tag, props, ...children) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {}))
+    setProperty(element, key, value);
+  append(element, children);
+  return element;
 }
 
-function setProp(el, key, val) {
-  if (val == null || val === false) return;
-  if (key === "class") el.className = val;
-  else if (key === "dataset") Object.assign(el.dataset, val);
-  else if (key.startsWith("on") && typeof val === "function") {
-    el.addEventListener(key.slice(2).toLowerCase(), val);
-  } else if (PROPS.has(key)) el[key] = val;
-  else el.setAttribute(key, val === true ? "" : String(val));
+/**
+ * Apply one createElementTree prop to an element: a class, data attributes, an event
+ * handler, a DOM property or an attribute. null and false are skipped.
+ * @param {HTMLElement} element - the element being built
+ * @param {string} key - the prop name, e.g. "class", "dataset", "onClick", "href"
+ * @param {any} value - the prop value (true: an empty boolean attribute)
+ * @returns {void}
+ */
+function setProperty(element, key, value) {
+  if (value == null || value === false) return;
+  if (key === "class") element.className = value;
+  else if (key === "dataset") Object.assign(element.dataset, value);
+  else if (key.startsWith("on") && typeof value === "function") {
+    element.addEventListener(key.slice(2).toLowerCase(), value);
+  } else if (DOM_PROPERTY_NAMES.has(key)) element[key] = value;
+  else element.setAttribute(key, value === true ? "" : String(value));
 }
 
 /**
  * Append children (flattening arrays, skipping null/false).
- * @param {Node} el
- * @param {any[]} children
+ * @param {Node} parent - the node to append to
+ * @param {any[]} children - nodes, strings, nested arrays, or null/false (skipped)
+ * @returns {void}
  */
-export function append(el, children) {
-  for (const c of children.flat(Infinity)) {
-    if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+export function append(parent, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    parent.append(
+      child instanceof Node ? child : document.createTextNode(String(child)),
+    );
   }
 }
 
 /**
  * Return `url` only if it is an absolute http(s) URL, else null (blocks javascript: etc).
- * @param {string} url
- * @returns {string|null}
+ * @param {string} url - the URL to check (untrusted)
+ * @returns {string|null} - the normalised URL, or null when it is not http(s)
  */
 export function safeHttpUrl(url) {
   try {
-    const u = new URL(url);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+    const parsedUrl = new URL(url);
+    return parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:"
+      ? parsedUrl.href
+      : null;
   } catch {
     return null;
   }
@@ -64,7 +83,8 @@ export function safeHttpUrl(url) {
 
 /**
  * Open a <dialog> modally, with a fallback for environments lacking showModal.
- * @param {HTMLDialogElement} dialog
+ * @param {HTMLDialogElement} dialog - the dialog (appended to the page if detached)
+ * @returns {void}
  */
 export function openDialog(dialog) {
   if (!dialog.isConnected) document.body.append(dialog);
@@ -75,7 +95,8 @@ export function openDialog(dialog) {
 
 /**
  * Close a <dialog> (with fallback).
- * @param {HTMLDialogElement} dialog
+ * @param {HTMLDialogElement} dialog - the dialog to close
+ * @returns {void}
  */
 export function closeDialog(dialog) {
   if (typeof dialog.close === "function") dialog.close();
