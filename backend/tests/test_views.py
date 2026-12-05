@@ -10,9 +10,11 @@ from api import views
 from api.views import (
     EventDetailView,
     EventView,
+    GroupView,
     colliding_view_keys,
     ensure_view_keys_are_distinct,
     event_view,
+    group_view,
     json_field_names,
 )
 from models import EventRecord, IndexedEvent
@@ -27,6 +29,7 @@ def test_event_view_shape(make_event, now):
         "uri", "cid", "authorDid", "authorHandle", "source", "name",
         "description", "startsAt", "endsAt", "location", "tags", "group",
         "sourceUrl", "indexedAt", "updatedAt", "status", "createdAt",
+        "groupName",
     }  # fmt: skip
     assert view["group"]["uri"].endswith("/app.communitymap.group/ACM")
     assert view["authorHandle"] == "acm.bsky.social"
@@ -110,7 +113,7 @@ def test_the_event_view_model_declares_exactly_the_flattened_keys():
     flattened_keys = (
         json_field_names(IndexedEvent, exclude={"record"})
         | json_field_names(EventRecord, exclude=set())
-        | {"status"}
+        | {"status", "groupName"}
     )
     assert json_field_names(EventView, exclude=set()) == flattened_keys
     assert json_field_names(EventDetailView, exclude=set()) == (
@@ -130,3 +133,29 @@ def test_event_views_validate_against_the_event_view_model(make_event, now):
             model.model_dump(mode="json", by_alias=True, exclude_unset=True)
             == view
         )
+
+
+def test_event_view_carries_the_group_name_it_is_given(make_event, now):
+    event = make_event(group="ACM")
+    assert event_view(event, now)["groupName"] is None
+    assert event_view(event, now, "ACM at UCSD")["groupName"] == "ACM at UCSD"
+
+
+@pytest.mark.parametrize("added_key", ["status", "groupName"])
+def test_a_record_field_named_like_an_added_key_is_a_clash(added_key):
+    assert colliding_view_keys({"uri"}, {added_key}) == {added_key}
+
+
+def test_group_view_flattens_the_group_and_adds_its_event_count(
+    make_group,
+):
+    group = make_group(description="Computing club.", author_handle="acm.t")
+    view = group_view(group, 3)
+    assert set(view) == {
+        "uri", "cid", "authorDid", "authorHandle", "name", "description",
+        "createdAt", "indexedAt", "updatedAt", "eventCount",
+    }  # fmt: skip
+    assert view["name"] == "ACM at UCSD"
+    assert view["eventCount"] == 3
+    model = GroupView.model_validate(view)
+    assert model.model_dump(mode="json", by_alias=True) == view

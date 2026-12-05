@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { EVENT_NSID } from "../src/lexicon/eventSchema.js";
+import { GROUP_NSID } from "../src/lexicon/groupSchema.js";
 import { LISTENER_NSID } from "../src/lexicon/listenerSchema.js";
 import { SUBSCRIPTION_NSID } from "../src/lexicon/subscriptionSchema.js";
 import { NOT_LOGGED_IN_MESSAGE } from "../src/accountErrors.js";
@@ -76,6 +77,7 @@ describe("createRecordOperations", () => {
       "createEvent",
       "updateEvent",
       "deleteEvent",
+      "createGroup",
       "createListener",
       "createSubscription",
       "deleteSubscription",
@@ -137,6 +139,23 @@ describe("createRecordOperations", () => {
       ],
     ]);
     expect(deleted).toEqual({ uri: `at://did:plc:host/${EVENT_NSID}/3k` });
+  });
+
+  it("creates a group record in the group collection, stamped with its type", async () => {
+    const transport = fakeTransport();
+    const groupRecord = {
+      $type: "app.example.other",
+      name: "UCSD Hiking Club",
+      createdAt: "2026-11-26T18:00:00.000Z",
+    };
+    await createRecordOperations(transport).createGroup(groupRecord);
+    const [xrpcMethod, body] = transport.postXrpc.mock.calls[0];
+    expect(xrpcMethod).toBe("com.atproto.repo.createRecord");
+    expect(body).toEqual({
+      repo: "did:plc:host",
+      collection: GROUP_NSID,
+      record: { ...groupRecord, $type: GROUP_NSID },
+    });
   });
 
   it("creates a listener with a normalized hashtag", async () => {

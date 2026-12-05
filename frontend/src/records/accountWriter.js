@@ -1,8 +1,8 @@
 /**
  * The record writer for a logged-in account: saving, replacing, deleting and listing
- * this app's records (events, listeners, subscriptions) in the user's own AT Protocol
- * account. Its demo-mode twin, which needs no account, is devWriter.js; writers.js
- * picks between the two.
+ * this app's records (events, groups, listeners, subscriptions) in the user's own AT
+ * Protocol account. Its demo-mode twin, which needs no account, is devWriter.js;
+ * writers.js picks between the two.
  *
  * On the AT Protocol network each user's data lives in their own account (a "repo")
  * on a server they choose (their "PDS"). Every write is an XRPC request, an HTTP call to
@@ -19,6 +19,7 @@
  */
 import { NOT_LOGGED_IN_MESSAGE } from "../accountErrors.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
+import { GROUP_NSID } from "../lexicon/groupSchema.js";
 import { LISTENER_NSID } from "../lexicon/listenerSchema.js";
 import { SUBSCRIPTION_NSID } from "../lexicon/subscriptionSchema.js";
 import { buildListenerRecord } from "./listenerRecord.js";
@@ -76,6 +77,7 @@ const ACCOUNT_TRANSPORT_FUNCTION_NAMES = Object.freeze(["postXrpc", "getXrpc"]);
  * @property {(recordKey: string, record: object) => Promise<{uri: string, cid: string}>}
  *   updateEvent
  * @property {(recordKey: string) => Promise<{uri: string}>} deleteEvent
+ * @property {(record: object) => Promise<{uri: string, cid: string}>} createGroup
  * @property {(eventUri: string, hashtag: string) => Promise<{uri: string, cid: string}>}
  *   createListener
  * @property {(record: object) => Promise<{uri: string, cid: string}>} createSubscription
@@ -238,6 +240,20 @@ function eventRecordOperations(transport) {
 }
 
 /**
+ * The group operation (#17): a host creates a group (such as a campus club) that their
+ * events can then point at. Validate a record with validateGroup before saving it: the
+ * PDS does not know our lexicon.
+ * @param {XrpcTransport} transport - the writer's transport
+ * @returns {Pick<RecordOperations, "createGroup">} - the group operation
+ */
+function groupRecordOperations(transport) {
+  return {
+    createGroup: (record) =>
+      createRecord(transport, GROUP_NSID, withRecordType(record, GROUP_NSID)),
+  };
+}
+
+/**
  * The listener operation: "when I post on Bluesky with this hashtag, show the post as
  * an announcement on my event".
  * @param {XrpcTransport} transport - the writer's transport
@@ -294,6 +310,7 @@ export function createRecordOperations(transport) {
   const capturedTransport = Object.freeze({ getAccountDid, postXrpc, getXrpc });
   return {
     ...eventRecordOperations(capturedTransport),
+    ...groupRecordOperations(capturedTransport),
     ...listenerRecordOperations(capturedTransport),
     ...subscriptionRecordOperations(capturedTransport),
   };

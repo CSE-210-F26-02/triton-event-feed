@@ -1,0 +1,8 @@
+{
+  "description": "The description is optional.",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "UCSD Hiking Club",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

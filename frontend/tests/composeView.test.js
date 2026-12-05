@@ -10,9 +10,12 @@ import {
 } from "../src/events/eventTimeZones.js";
 import {
   COMPOSE_FIELD_AUTOCOMPLETE,
+  NO_GROUP_LABEL,
   buildForm,
   describeDescriptionLength,
+  fillGroupChoices,
   readForm,
+  readGroupReference,
 } from "../src/views/compose/composeForm.js";
 import {
   TIME_MESSAGES,
@@ -22,6 +25,7 @@ import { showErrors } from "../src/views/compose/composeLiveValidation.js";
 import {
   createComposeView,
   fillDeviceLocation,
+  loadGroupChoices,
 } from "../src/views/compose/composeView.js";
 import { COMPOSE_MESSAGES } from "../src/views/compose/composeStatus.js";
 import { sampleEvent } from "./helpers.js";
@@ -299,7 +303,13 @@ describe("compose validation", () => {
       lat: "32.8797",
       tags: "food, free",
     });
-    expect(form.elements.group).toBeUndefined(); // no group field until #17
+    // The group choice starts on the event's group, labelled with its record key
+    // while the AppView has given no name.
+    expect(form.elements.group.value).toBe(sampleEvent().group.uri);
+    expect(form.elements.group.selectedOptions[0].textContent).toBe(
+      "triton-eats",
+    );
+    expect(readGroupReference(form)).toEqual(sampleEvent().group);
   });
 
   it("puts the map-position hint under both coordinate boxes, so they line up", () => {
@@ -328,6 +338,100 @@ describe("compose validation", () => {
           COMPOSE_FIELD_AUTOCOMPLETE,
         );
     }
+  });
+});
+
+describe("compose group choice", () => {
+  const OWN_GROUP = Object.freeze({
+    uri: "at://did:plc:abc/app.communitymap.group/hikers",
+    cid: "bafyhikers",
+    name: "UCSD Hiking Club",
+  });
+  const optionLabels = (form) =>
+    [...form.elements.group.options].map((option) => option.textContent);
+
+  it("offers only None for a new event until the user's groups have loaded", () => {
+    const form = buildForm(null);
+    expect(optionLabels(form)).toEqual([NO_GROUP_LABEL]);
+    expect(readForm(form).group).toBe("");
+    expect(readGroupReference(form)).toBeNull();
+  });
+
+  it("labels the current group with the AppView's group name", () => {
+    const form = buildForm(sampleEvent({ groupName: "Triton Eats" }));
+    expect(form.elements.group.selectedOptions[0].textContent).toBe(
+      "Triton Eats",
+    );
+  });
+
+  it("leaves out a group link without a CID (it could not be saved)", () => {
+    const form = buildForm(
+      sampleEvent({ group: { uri: sampleEvent().group.uri } }),
+    );
+    expect(optionLabels(form)).toEqual([NO_GROUP_LABEL]);
+  });
+
+  it("fills in the user's groups and keeps a chosen group that is not one of them", () => {
+    const form = buildForm(sampleEvent({ groupName: "Triton Eats" }));
+    fillGroupChoices(form, [OWN_GROUP, null, { name: "no uri" }]);
+    expect(optionLabels(form)).toEqual([
+      NO_GROUP_LABEL,
+      "UCSD Hiking Club",
+      "Triton Eats",
+    ]);
+    expect(readGroupReference(form)).toEqual(sampleEvent().group);
+    form.elements.group.value = OWN_GROUP.uri;
+    expect(readGroupReference(form)).toEqual({
+      uri: OWN_GROUP.uri,
+      cid: OWN_GROUP.cid,
+    });
+  });
+
+  it("keeps None chosen and lists each own group once", () => {
+    const form = buildForm(null);
+    fillGroupChoices(form, [OWN_GROUP]);
+    fillGroupChoices(form, [OWN_GROUP]);
+    expect(optionLabels(form)).toEqual([NO_GROUP_LABEL, "UCSD Hiking Club"]);
+    expect(form.elements.group.value).toBe("");
+  });
+
+  it("does nothing for a form without a group choice", () => {
+    const form = document.createElement("form");
+    expect(() => fillGroupChoices(form, [OWN_GROUP])).not.toThrow();
+  });
+
+  it("loads the writer's groups, and keeps the form usable when that fails", async () => {
+    const form = buildForm(null);
+    const writer = { did: "did:plc:abc" };
+    await loadGroupChoices(
+      { getWriter: () => writer, listOwnGroups: async () => [OWN_GROUP] },
+      form,
+    );
+    expect(optionLabels(form)).toEqual([NO_GROUP_LABEL, "UCSD Hiking Club"]);
+    const failingForm = buildForm(null);
+    await loadGroupChoices(
+      {
+        getWriter: () => writer,
+        listOwnGroups: async () => {
+          throw new Error("offline");
+        },
+      },
+      failingForm,
+    );
+    expect(optionLabels(failingForm)).toEqual([NO_GROUP_LABEL]);
+  });
+
+  it("skips loading without a writer, a loader or a list", async () => {
+    const listOwnGroups = vi.fn(async () => "not a list");
+    const form = buildForm(null);
+    await loadGroupChoices({ getWriter: () => null, listOwnGroups }, form);
+    expect(listOwnGroups).not.toHaveBeenCalled();
+    await loadGroupChoices({ getWriter: () => ({ did: "did:plc:abc" }) }, form);
+    await loadGroupChoices(
+      { getWriter: () => ({ did: "did:plc:abc" }), listOwnGroups },
+      form,
+    );
+    expect(optionLabels(form)).toEqual([NO_GROUP_LABEL]);
   });
 });
 
@@ -483,6 +587,40 @@ describe("compose submit", () => {
     expect(record.createdAt).toBe("2026-11-01T00:00:00.000Z");
     expect(record.group).toEqual(event.group); // the group link survives the edit
     expect(writer.createListener).not.toHaveBeenCalled();
+  });
+
+  it("saves the group chosen from the user's own groups, and none for None", async () => {
+    const writer = {
+      did: AUTHOR_DID,
+      createEvent: vi.fn(async () => ({
+        uri: "at://d/app.communitymap.event/r1",
+      })),
+      createListener: vi.fn(),
+    };
+    const listOwnGroups = vi.fn(async () => [
+      { ...GROUP, name: "Triton Eats" },
+    ]);
+    const { view, form } = openFilled(writer, { listOwnGroups });
+    await flush();
+    expect(listOwnGroups).toHaveBeenCalledWith(AUTHOR_DID);
+    form.elements.group.value = GROUP.uri;
+    submitOpenForm(view);
+    await flush();
+    expect(writer.createEvent.mock.calls[0][0].group).toEqual(GROUP);
+  });
+
+  it("saves no group when None is chosen", async () => {
+    const writer = {
+      did: AUTHOR_DID,
+      createEvent: vi.fn(async () => ({
+        uri: "at://d/app.communitymap.event/r1",
+      })),
+      createListener: vi.fn(),
+    };
+    const { view } = openFilled(writer);
+    submitOpenForm(view);
+    await flush();
+    expect(writer.createEvent.mock.calls[0][0]).not.toHaveProperty("group");
   });
 
   it("does not edit an event after the logged-in account changed", async () => {

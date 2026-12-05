@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from api.deps import get_app_settings
-from atproto_ids import EVENT_NSID, LISTENER_NSID
+from atproto_ids import EVENT_NSID, GROUP_NSID, LISTENER_NSID
 from config import Settings
 from identity.service_auth import GET_NOTIFICATIONS_METHOD, service_audience
 
@@ -33,7 +33,8 @@ def config(
 
     :param settings: the validated backend settings.
     :returns: Whether demo mode and the live network feed (Jetstream) are
-        on, the names (NSIDs) of our event and listener record types, and
+        on, the names (NSIDs) of our event, group and listener record types,
+        and
         what a service auth token for notifications must say: its audience
         (this backend's DID and service) and its method.
     """
@@ -41,6 +42,7 @@ def config(
         "devMode": settings.dev_mode,
         "jetstreamEnabled": settings.jetstream_enabled,
         "eventNsid": EVENT_NSID,
+        "groupNsid": GROUP_NSID,
         "listenerNsid": LISTENER_NSID,
         "notificationsAudience": service_audience(settings.service_did),
         "notificationsMethod": GET_NOTIFICATIONS_METHOD,

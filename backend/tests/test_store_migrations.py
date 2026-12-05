@@ -261,7 +261,13 @@ def test_a_version_3_database_keeps_every_row_through_the_upgrade(
     upgraded = SqliteStore(version_3_database_path)
     try:
         upgraded_connection = upgraded.database.connection
-        assert table_row_counts(upgraded_connection) == counts_before
+        counts_after = table_row_counts(upgraded_connection)
+        assert {
+            table_name: counts_after[table_name]
+            for table_name in counts_before
+        } == counts_before
+        # Tables newer than version 3 are added by the current layout, empty.
+        assert counts_after["groups"] == 0
         assert stored_schema_version(upgraded_connection) == SCHEMA_VERSION
     finally:
         upgraded.close()

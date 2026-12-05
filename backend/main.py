@@ -30,6 +30,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from api import (
     dev,
     events,
+    groups,
     imports,
     meta,
     oauth,
@@ -94,6 +95,7 @@ NO_PUBLIC_SITE_URL_WARNING = (
 API_ROUTERS = (
     meta.router,
     events.router,
+    groups.router,
     subscriptions.router,
     imports.router,
     dev.router,

@@ -11,6 +11,9 @@ decides what it means for Triton Event Feed:
 
   * an event record (app.communitymap.event): add, update or remove the
     event in our searchable index and tell its subscribers what changed;
+  * a group record (app.communitymap.group): add, update or remove a named
+    collection of events, such as a campus club; an event may only join a
+    group its own author created;
   * a listener record (app.communitymap.listener): remember that a host wants
     their Bluesky posts with a hashtag shown on their event;
   * a subscription record (app.communitymap.subscription): remember that the
@@ -38,6 +41,7 @@ from typing import Any, Protocol
 
 from atproto_ids import (
     EVENT_NSID,
+    GROUP_NSID,
     LISTENER_NSID,
     POST_NSID,
     SUBSCRIPTION_NSID,
@@ -49,11 +53,19 @@ from ingest.indexing import cancel_event, index_event
 from lexicon import (
     InvalidRecord,
     parse_event,
+    parse_group,
     parse_listener,
     parse_subscription,
 )
 from lexicon.common import utf8_length
-from models import EventUpdate, IndexedEvent, Listener, NotificationKind
+from models import (
+    EventRecord,
+    EventUpdate,
+    IndexedEvent,
+    IndexedGroup,
+    Listener,
+    NotificationKind,
+)
 from notify.base import Notifier
 from store.base import EventStore
 from utils.clock import Clock, utcnow
@@ -113,10 +125,11 @@ class CommitProcessor:
     """
     Applies record changes from the network to our event index.
 
-    Handles four record types: events, listeners (a host's "show my posts
-    with this hashtag on my event"), subscriptions (a user's "notify me about
-    this event") and Bluesky posts from hosts with a listener. Every other
-    record type is ignored.
+    Handles five record types: events, groups (named collections of
+    events), listeners (a host's "show my posts with this hashtag on my
+    event"), subscriptions (a user's "notify me about this event") and
+    Bluesky posts from hosts with a listener. Every other record type is
+    ignored.
 
     Each record type has one handler method, found by its NSID in
     self.handlers; supporting a new record type means writing its handler
@@ -158,6 +171,7 @@ class CommitProcessor:
         """
         return {
             EVENT_NSID: self._handle_event_commit,
+            GROUP_NSID: self._handle_group_commit,
             LISTENER_NSID: self._handle_listener_commit,
             SUBSCRIPTION_NSID: self._handle_subscription_commit,
             POST_NSID: self._handle_post_commit,
@@ -203,7 +217,7 @@ class CommitProcessor:
             author_did=commit.did,
             author_handle=await self._author_handle(commit.did, existing),
             source="atproto",
-            record=record,
+            record=_without_foreign_group(record, commit),
             indexed_at=now,
             updated_at=now,
         )
@@ -231,13 +245,13 @@ class CommitProcessor:
         )
 
     async def _author_handle(
-        self, did: str, existing: IndexedEvent | None
+        self, did: str, existing: IndexedEvent | IndexedGroup | None
     ) -> str | None:
         """
         Return the author's username, reusing the stored one if known.
 
         :param did: the author's permanent account id.
-        :param existing: the stored version of the event, or None.
+        :param existing: the stored version of the event or group, or None.
         :returns: the handle, or None when it cannot be looked up.
         """
         if existing is not None and existing.author_handle:
@@ -245,6 +259,41 @@ class CommitProcessor:
         if self.handle_resolver is None:
             return None
         return await self.handle_resolver.resolve(did)
+
+    # groups
+
+    async def _handle_group_commit(self, commit: Commit) -> None:
+        """
+        Add, update or delete one group record in the index.
+
+        Deleting a group leaves its events in place: they keep pointing at
+        it and are shown under the group's record key from then on.
+
+        :param commit: a change to an app.communitymap.group record.
+        """
+        if commit.operation == CommitOperation.DELETE:
+            self.store.delete_group(commit.uri)
+            return
+        try:
+            record = parse_group(commit.record or {})
+        except InvalidRecord as error:
+            logger.info(
+                f"skipping invalid group {commit.uri}: "
+                f"{error.problems[:_MAX_LOGGED_ERRORS]}"
+            )
+            return
+        existing = self.store.get_group(commit.uri)
+        now = self.clock()
+        group = IndexedGroup(
+            uri=commit.uri,
+            cid=commit.cid,
+            author_did=commit.did,
+            author_handle=await self._author_handle(commit.did, existing),
+            record=record,
+            indexed_at=existing.indexed_at if existing is not None else now,
+            updated_at=now,
+        )
+        self.store.upsert_group(group)
 
     # listeners
 
@@ -380,6 +429,36 @@ class CommitProcessor:
                 if listener.record.hashtag in tags
             }
         )
+
+
+def _without_foreign_group(record: EventRecord, commit: Commit) -> EventRecord:
+    """
+    Drop an event's group when someone else owns the group record.
+
+    Only a group's creator may add events to it, so the group's AT URI must
+    start with at://<the event author's DID>/app.communitymap.group/; the
+    same ownership rule as a listener's subject (see _parse_listener).
+    The event itself is still indexed, just without a group.
+
+    :param record: the event record, already validated.
+    :param commit: the commit it came in (for the author's DID and a log).
+    :returns: the record, without its group when the group is not the
+        author's own.
+    """
+    if record.group is None:
+        return record
+    group_address = parse_at_uri(record.group.uri)
+    if (
+        group_address is not None
+        and group_address.did == commit.did
+        and group_address.collection == GROUP_NSID
+    ):
+        return record
+    logger.info(
+        f"dropping group {record.group.uri} from event {commit.uri}: "
+        "not owned by the event's author"
+    )
+    return record.model_copy(update={"group": None})
 
 
 def _announcement_text(commit: Commit) -> str | None:

@@ -322,8 +322,8 @@ export function createApi({
     health: () => get(client, "/api/health", undefined, { useCache: false }),
     /**
      * The backend's public settings (backend/api/meta.py).
-     * @returns {Promise<GetResult>} - `{devMode, jetstreamEnabled, eventNsid, listenerNsid,
-     *   notificationsAudience, notificationsMethod}`
+     * @returns {Promise<GetResult>} - `{devMode, jetstreamEnabled, eventNsid, groupNsid,
+     *   listenerNsid, notificationsAudience, notificationsMethod}`
      */
     config: () => get(client, "/api/config"),
     /**
@@ -349,6 +349,25 @@ export function createApi({
      * @returns {Promise<GetResult>} - `[{value,count}]`
      */
     groups: () => get(client, "/api/groups"),
+    /**
+     * The indexed group records (#17), optionally only one account's (the compose
+     * form offers the user's own groups: only those can hold their events).
+     * @param {string} [authorDid] - only groups created by this account (DID)
+     * @returns {Promise<GetResult>} - `[GroupView]`, ordered by name, each with
+     *   eventCount
+     */
+    listGroupRecords: (authorDid) =>
+      get(
+        client,
+        "/api/groups/records",
+        authorDid ? { author: authorDid } : undefined,
+      ),
+    /**
+     * One group record, for the group page.
+     * @param {string} uri - the group record's AT URI
+     * @returns {Promise<GetResult>} - the GroupView (404 when it is not indexed)
+     */
+    getGroup: (uri) => get(client, "/api/group", { uri }),
     // Subscriptions (#19) are app.communitymap.subscription records on the user's PDS
     // (see records/accountWriter.js and subscriptions/subscriptionStore.js), so there
     // are no subscription endpoints here.

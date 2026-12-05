@@ -14,6 +14,7 @@ from store.sqlite.announcements import SqliteAnnouncementLog
 from store.sqlite.cursors import SqliteCursorStore
 from store.sqlite.database import SqliteDatabase, SqliteRole
 from store.sqlite.events import SqliteEventIndex
+from store.sqlite.groups import SqliteGroupIndex
 from store.sqlite.listeners import SqliteListenerIndex
 from store.sqlite.metrics import SqlitePropagationMetrics
 from store.sqlite.migrations import run_migrations
@@ -46,6 +47,7 @@ def open_upgraded_database(path: str) -> SqliteDatabase:
 
 class SqliteStore(
     SqliteEventIndex,
+    SqliteGroupIndex,
     SqliteAnnouncementLog,
     SqliteListenerIndex,
     SqliteSubscriptionIndex,

@@ -823,6 +823,18 @@ textarea {
   justify-content: space-between;
   gap: 0.5rem;
 }
+/*
+ * Groups (#17): the group's name on a card or in the detail pane opens the group's page;
+ * on that page the header holds the group's name, description and creator.
+ */
+.group-link {
+  color: var(--accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.group-header__description {
+  white-space: pre-line;
+}
 
 @media (max-width: 47.99rem) {
   .events-layout {
@@ -831,6 +843,7 @@ textarea {
   }
   /* On phones the detail is a full-width page; "Back to map" returns to the list. */
   .events-layout[data-view="detail"] .events-sidebar,
+  .events-layout[data-view="group"] .events-sidebar,
   .events-layout[data-view="subscriptions"] .events-sidebar {
     display: none;
   }
