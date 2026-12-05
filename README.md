@@ -97,6 +97,7 @@ In CI the same tests run on every pull request; when one fails, the HTML report 
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
+| Log in with a Bluesky app password: handle in the header, password never stored, settings link, wrong password, unknown handle, server down, stays logged in after a reload, log out | `e2e/tests/app-password-login.spec.js` (fake account servers: `e2e/tests/mockPasswordPds.js`) |
 | Publish an event and subscribe to it before it is indexed | `e2e/tests/publish-and-subscribe.spec.js` |
 | Small phones (280px and 320px wide): every button fits, nothing scrolls sideways | `e2e/tests/mobile-layout.spec.js` |
 | Security: the page breaks no rule of its policy (feed, map, forms, demo, Bluesky login); a tampered map library is refused | `e2e/tests/security.spec.js` |
