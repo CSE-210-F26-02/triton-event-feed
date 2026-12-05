@@ -93,6 +93,61 @@ async function submit(dialog, methodId, values) {
   return form;
 }
 
+describe("loginView field hint links (#3)", () => {
+  /**
+   * A one-field method whose field has a hint link to `href`.
+   * @param {string} href - the link's address
+   * @returns {FakeLoginMethod} - the method
+   */
+  const methodWithLink = (href) =>
+    new FakeLoginMethod({
+      id: "linked",
+      form: {
+        tabLabel: "App password",
+        fields: [
+          {
+            name: "password",
+            label: "App password",
+            type: "password",
+            hint: "Never use your main password.",
+            hintLink: { href, text: "Open app password settings" },
+          },
+        ],
+        submitLabel: "Log in",
+        submittingMessage: "Logging in…",
+        failurePrefix: "Login failed",
+        leavesPage: false,
+      },
+    });
+
+  it("shows the link after the hint, opening in a new tab", () => {
+    const view = createLoginView({
+      methods: [methodWithLink("https://bsky.app/settings/app-passwords")],
+    });
+    view.open();
+    const hint = view.element.querySelector("#login-linked-password-hint");
+    const link = hint.querySelector("a");
+    expect(hint.textContent).toBe(
+      "Never use your main password. Open app password settings",
+    );
+    expect(link.getAttribute("href")).toBe(
+      "https://bsky.app/settings/app-passwords",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("drops a link that is not http(s)", () => {
+    const view = createLoginView({
+      methods: [methodWithLink("javascript:alert(1)")],
+    });
+    view.open();
+    const hint = view.element.querySelector("#login-linked-password-hint");
+    expect(hint.querySelector("a")).toBeNull();
+    expect(hint.textContent).toBe("Never use your main password.");
+  });
+});
+
 describe("loginView with one method (no tabs)", () => {
   it("needs at least one login method", () => {
     expect(() => createLoginView({ methods: [] })).toThrow(TypeError);
