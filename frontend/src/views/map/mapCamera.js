@@ -44,13 +44,25 @@ const prefersReducedMotion = () =>
   Boolean(globalThis.matchMedia?.(REDUCED_MOTION_QUERY).matches);
 
 /**
+ * Whether the map can move. A hidden map (0×0, e.g. while My subscriptions takes its
+ * place) cannot fly anywhere: Leaflet's flight maths divides by its size.
+ * followMapSize puts the camera right once it shows again.
+ * @param {any} map - the Leaflet map (its size as last measured)
+ * @returns {boolean} - true when the map has a size
+ */
+function canMove(map) {
+  const size = map.getSize();
+  return size.x > 0 && size.y > 0;
+}
+
+/**
  * Frame all the pins.
  * @param {MainMap} mainMap - the map view (its map is loaded)
  * @param {{animate?: boolean}} [options] - fly there (unless motion is reduced)
  * @returns {void}
  */
 export function fitPins(mainMap, { animate = false } = {}) {
-  if (!mainMap.pins.size) return;
+  if (!mainMap.pins.size || !canMove(mainMap.map)) return;
   const bounds = [...mainMap.pins.values()].map((pin) => pin.getLatLng());
   const options = {
     maxZoom: FIT_PINS_MAX_ZOOM,
@@ -70,7 +82,7 @@ export function fitPins(mainMap, { animate = false } = {}) {
 export function zoomToSelected(mainMap) {
   const { map, mapConfig, layer } = mainMap;
   const pin = mainMap.pins.get(mainMap.selectedUri);
-  if (!pin) return;
+  if (!pin || !canMove(map)) return;
   const zoom = Math.max(map.getZoom(), Math.min(FOCUS_ZOOM, mapConfig.maxZoom));
   if (typeof layer.getVisibleParent === "function")
     map.once("moveend", () => revealPin(mainMap, pin, zoom));
@@ -119,14 +131,22 @@ function revealPin(mainMap, pin, zoom) {
 
 /**
  * Keep the map's size right when its box changes size (the window, or the layout
- * around it), and keep all the pins framed while no event is open.
+ * around it), and keep all the pins framed while no event is open. When a hidden map
+ * shows again with an event open, it goes to that event's pin.
  * @param {MainMap} mainMap - the map view (its map is loaded)
  * @returns {void}
  */
 export function followMapSize(mainMap) {
   if (typeof globalThis.ResizeObserver !== "function") return;
+  let wasHidden = false;
   new globalThis.ResizeObserver(() => {
     mainMap.map.invalidateSize();
+    if (!canMove(mainMap.map)) {
+      wasHidden = true;
+      return;
+    }
     if (mainMap.showingOverview) fitPins(mainMap);
+    else if (wasHidden) zoomToSelected(mainMap);
+    wasHidden = false;
   }).observe(mainMap.root);
 }

@@ -85,15 +85,21 @@ export function createRouteLayout({
   onEventShown = () => {},
   pageDocument = globalThis.document,
 }) {
-  const shown = { view: null, uri: null, listScrollTop: 0 };
+  // openedUri: the last event opened since the list was last shown (it may have been
+  // left for My subscriptions or a group's page before coming back to the list).
+  const shown = { view: null, openedUri: null, listScrollTop: 0 };
   return {
     apply(route) {
       const view = LAYOUT_VIEW[route?.view] ? route.view : "list";
       if (shown.view === "list" && view !== "list")
         shown.listScrollTop =
           pageDocument.querySelector(LIST_SELECTOR).scrollTop;
-      const closedUri = shown.view === "event" ? shown.uri : null;
+      const closedUri = view === "list" ? shown.openedUri : null;
       const cameBack = shown.view !== null && shown.view !== "list";
+      // Recorded first, so a pane that fails to open cannot leave it out of date.
+      if (view === "event") shown.openedUri = route.uri;
+      else if (view === "list") shown.openedUri = null;
+      shown.view = view;
       showPanes(pageDocument, view);
       if (view === "event") {
         runInBackground(detail.open(route.uri), "Opening the event");
@@ -109,7 +115,6 @@ export function createRouteLayout({
         onListShown(closedUri);
         if (cameBack) restoreList(pageDocument, shown.listScrollTop, closedUri);
       }
-      Object.assign(shown, { view, uri: route?.uri ?? null });
     },
   };
 }

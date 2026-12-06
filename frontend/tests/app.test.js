@@ -79,6 +79,7 @@ describe("app (smoke)", () => {
         return this;
       },
       invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds: vi.fn(),
     };
     const layer = {
@@ -456,6 +457,9 @@ async function bootApp(
     clearLayers() {},
     addLayer() {},
     invalidateSize() {},
+    getSize() {
+      return { x: 800, y: 600 };
+    },
     fitBounds() {},
     remove() {},
   });

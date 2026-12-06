@@ -173,6 +173,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
         return this;
       },
       invalidateSize,
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds() {},
     }));
     const view = createMapView(document.createElement("div"), {
@@ -208,6 +209,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     const map = {
       setView: vi.fn(() => map),
       invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds: vi.fn(),
       flyTo: vi.fn(),
       flyToBounds: vi.fn(),
@@ -257,6 +259,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     const map = {
       setView: vi.fn(() => map),
       invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds: vi.fn(),
       flyTo: vi.fn(),
       once: vi.fn((_name, handler) => moveEnds.push(handler)),
@@ -303,6 +306,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     const map = {
       setView: vi.fn(() => map),
       invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds: vi.fn(),
       flyTo: vi.fn(),
       flyToBounds: vi.fn(),
@@ -326,6 +330,46 @@ describe("mapView marker clustering (no overlapping pins)", () => {
       [[0, 0]],
       expect.objectContaining({ animate: false }),
     );
+    vi.unstubAllGlobals();
+  });
+
+  it("waits while the map is hidden, then goes to the open event's pin", async () => {
+    let onResize = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback) {
+          onResize = callback;
+        }
+
+        observe() {}
+      },
+    );
+    const leaflet = fakeLeaflet();
+    let size = { x: 800, y: 600 };
+    const map = {
+      setView: vi.fn(() => map),
+      invalidateSize: vi.fn(),
+      getSize: () => size,
+      fitBounds: vi.fn(),
+      flyTo: vi.fn(),
+      flyToBounds: vi.fn(),
+      getZoom: () => 15,
+    };
+    leaflet.map = vi.fn(() => map);
+    const view = createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering: vi.fn().mockResolvedValue(),
+    });
+    await view.show([sampleEvent()]);
+    size = { x: 0, y: 0 }; // My subscriptions took the map's place
+    onResize();
+    view.focusEvent(sampleEvent().uri); // Leaflet would throw flying a 0×0 map
+    expect(map.flyTo).not.toHaveBeenCalled();
+    size = { x: 800, y: 600 }; // the map shows again
+    onResize();
+    expect(map.flyTo).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 
@@ -378,6 +422,9 @@ describe("mapView config (from frontend/.env)", () => {
     leaflet.map = vi.fn(() => ({
       setView,
       invalidateSize() {},
+      getSize() {
+        return { x: 800, y: 600 };
+      },
       fitBounds() {},
     }));
     const root = document.createElement("div");
@@ -466,6 +513,9 @@ function fakeLeaflet() {
     clearLayers() {},
     addLayer() {},
     invalidateSize() {},
+    getSize() {
+      return { x: 800, y: 600 };
+    },
     fitBounds() {},
   });
   return {

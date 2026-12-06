@@ -606,6 +606,32 @@ describe("eventsController picked search suggestions (#13)", () => {
     await controller.changeFilters({ searchChoice: null });
     await vi.waitFor(() => expect(api.listEvents).toHaveBeenCalledTimes(2));
   });
+
+  it("drops a picked club when another group is chosen in the Group menu", async () => {
+    const api = fakeApi([
+      { events: [], cursor: null },
+      { events: [], cursor: null },
+    ]);
+    const { controller, store } = setup(api);
+    await controller.loadEvents();
+    store.set({
+      filters: {
+        ...store.get().filters,
+        searchText: "Chess",
+        searchChoice: {
+          type: "club",
+          value: "at://club/chess",
+          label: "Chess",
+        },
+      },
+    });
+    await controller.changeFilters({ group: "at://club/robotics" });
+    expect(store.get().filters).toMatchObject({
+      group: "at://club/robotics",
+      searchChoice: null,
+      searchText: "",
+    });
+  });
 });
 
 describe("eventsController.loadMonthEvents (#13)", () => {

@@ -126,4 +126,18 @@ describe("routeLayout", () => {
     expect(panes.onListShown).toHaveBeenLastCalledWith(null);
     expect(document.activeElement).toBe(document.body);
   });
+
+  it("reports the event opened before My subscriptions when the list comes back", () => {
+    // The map is still on that event's pin, so it must go back to all the pins.
+    const panes = fakePanes();
+    const layout = createRouteLayout(panes);
+    layout.apply({ view: "list" });
+    layout.apply({ view: "event", uri: EVENT_URI });
+    layout.apply({ view: "subscriptions" });
+    layout.apply({ view: "list" });
+    expect(panes.onListShown).toHaveBeenLastCalledWith(EVENT_URI);
+    layout.apply({ view: "subscriptions" });
+    layout.apply({ view: "list" });
+    expect(panes.onListShown).toHaveBeenLastCalledWith(null);
+  });
 });

@@ -306,6 +306,10 @@ async function loadFacets({ api, store }) {
 async function changeFilters(context, patch) {
   const { store, geo, toast } = context;
   const filters = { ...store.get().filters, ...patch };
+  // A picked club suggestion and the Group menu both choose a club: a new choice in
+  // the menu replaces the picked one (else the list would need both, and be empty).
+  if ("group" in patch && filters.searchChoice?.type === "club")
+    Object.assign(filters, { searchChoice: null, searchText: "" });
   if (patch.nearMe && !geo.position) {
     store.set({ locating: true });
     try {
