@@ -58,6 +58,7 @@ from pydantic_settings import (
 )
 
 from atproto_ids import is_valid_did
+from models import BoundingBox
 
 # backend/config.py -> backend/.env, wherever Python is started from.
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -86,6 +87,8 @@ EXPIRY_INTERVAL_SECONDS = "EXPIRY_INTERVAL_SECONDS"
 EXPIRY_GRACE_SECONDS = "EXPIRY_GRACE_SECONDS"
 EXPIRY_PURGE_DAYS = "EXPIRY_PURGE_DAYS"
 SERVICE_DID = "SERVICE_DID"
+PLACE_SEARCH_URL = "PLACE_SEARCH_URL"
+PLACE_SEARCH_BOUNDS = "PLACE_SEARCH_BOUNDS"
 
 # Defaults for the optional variables. Jetstream is the public live feed of
 # AT Protocol record changes (see ingest/jetstream.py); this is one of
@@ -96,6 +99,10 @@ DEFAULT_EXPIRY_INTERVAL_SECONDS = 60
 # 0 hides an event the moment it ends; raise it to keep ended events visible.
 DEFAULT_EXPIRY_GRACE_SECONDS = 0
 DEFAULT_EXPIRY_PURGE_DAYS = 7
+# Photon's public instance: a place search over OpenStreetMap data, built for
+# search-as-you-type (see places/place_search.py). Its fair-use policy allows
+# an app's own searches; run your own instance for heavy use.
+DEFAULT_PLACE_SEARCH_URL = "https://photon.komoot.io/api/"
 # This backend's own DID when SERVICE_DID is unset and there is no public
 # site (local development): service auth tokens are addressed to it.
 DEFAULT_DEVELOPMENT_SERVICE_DID = "did:web:localhost"
@@ -124,6 +131,9 @@ _WEBSOCKET_SCHEMES = {"ws", "wss"}
 
 # Separator for list-valued variables such as DEV_CORS_ORIGINS.
 _LIST_SEPARATOR = ","
+
+# PLACE_SEARCH_BOUNDS names its four edges in this order (Photon's bbox order).
+_BOUNDS_EDGE_NAMES = ("west", "south", "east", "north")
 
 # A site address never ends in this, so "https://a.edu/" becomes "https://a.edu".
 _TRAILING_SLASH = "/"
@@ -197,6 +207,10 @@ class Settings(BaseModel):
     :ivar expiry_interval_seconds: seconds between expiry sweeps.
     :ivar expiry_grace_seconds: seconds an event stays visible after it ends.
     :ivar expiry_purge_days: days an expired event is kept before deletion.
+    :ivar place_search_url: the Photon place search endpoint the compose
+        form's place suggestions come from (GET /api/places).
+    :ivar place_search_bounds: the area place suggestions are limited to,
+        e.g. the campus; None turns place search off.
     """
 
     # frozen: settings never change after startup; forbid: a misspelt field
@@ -220,6 +234,8 @@ class Settings(BaseModel):
     expiry_interval_seconds: int
     expiry_grace_seconds: int
     expiry_purge_days: int
+    place_search_url: str
+    place_search_bounds: BoundingBox | None
 
 
 def load_env_file(path: Path = ENV_PATH) -> bool:
@@ -384,6 +400,61 @@ def _parse_http_url_list(value: object) -> list[str]:
     return urls
 
 
+def _parse_http_url(value: object) -> str:
+    """
+    Parse one http(s) URL, such as the place search endpoint.
+
+    :param value: the raw value.
+    :returns: the URL.
+    :raises ValueError: when it is not an http(s) URL with a host.
+    """
+    text = _require_text(value)
+    if not _has_scheme_and_host(text, _HTTP_SCHEMES):
+        raise ValueError(f"must be an http(s) URL, got {text!r}")
+    return text
+
+
+def _bounds_from_edges(edges: list[str]) -> BoundingBox | None:
+    """
+    Build an area from its four edges, as text in west,south,east,north order.
+
+    :param edges: the edges, e.g. ["-117.25", "32.86", "-117.215", "32.895"].
+    :returns: the area, or None when there are not four finite, in-range
+        numbers.
+    """
+    try:
+        edge_degrees = [float(edge) for edge in edges]
+        return BoundingBox(
+            **dict(zip(_BOUNDS_EDGE_NAMES, edge_degrees, strict=True))
+        )
+    except ValueError:
+        return None
+
+
+def _parse_bounding_box(value: object) -> BoundingBox:
+    """
+    Parse an area given as "west,south,east,north" in degrees, e.g.
+    "-117.25,32.86,-117.215,32.895" (longitudes, then latitudes).
+
+    :param value: the raw value.
+    :returns: the area.
+    :raises ValueError: when it is not four numbers that make an area with
+        west < east and south < north.
+    """
+    text = _require_text(value)
+    bounds = _bounds_from_edges(text.split(_LIST_SEPARATOR))
+    if (
+        bounds is None
+        or bounds.west >= bounds.east
+        or bounds.south >= bounds.north
+    ):
+        raise ValueError(
+            "must be west,south,east,north in degrees (west < east, "
+            f"south < north), got {text!r}"
+        )
+    return bounds
+
+
 def _parse_origin_list(value: object) -> list[str]:
     """
     Parse a comma-separated list of http(s) origins, or "*".
@@ -438,6 +509,8 @@ NonNegativeWholeNumber = Annotated[
 WebSocketUrl = Annotated[str, PlainValidator(_parse_websocket_url)]
 HttpUrlList = Annotated[list[str], PlainValidator(_parse_http_url_list)]
 Did = Annotated[str, PlainValidator(_parse_did)]
+HttpUrl = Annotated[str, PlainValidator(_parse_http_url)]
+Bounds = Annotated[BoundingBox, PlainValidator(_parse_bounding_box)]
 
 
 class EnvironmentVariables(BaseSettings):
@@ -503,6 +576,12 @@ class EnvironmentVariables(BaseSettings):
     )
     expiry_purge_days: NonNegativeWholeNumber = Field(
         default=DEFAULT_EXPIRY_PURGE_DAYS, validation_alias=EXPIRY_PURGE_DAYS
+    )
+    place_search_url: HttpUrl = Field(
+        default=DEFAULT_PLACE_SEARCH_URL, validation_alias=PLACE_SEARCH_URL
+    )
+    place_search_bounds: Bounds | None = Field(
+        default=None, validation_alias=PLACE_SEARCH_BOUNDS
     )
 
     @classmethod
@@ -695,13 +774,16 @@ def _settings_from(environment_variables: EnvironmentVariables) -> Settings:
         environment_variables.production_site_origins
     )
     # Fields with the same name in both models are copied as they are.
+    # The place search area is passed as it is: model_dump would turn it
+    # into a dict (and pydantic warns about the parsed BoundingBox type).
     shared_values: dict[str, Any] = environment_variables.model_dump(
-        include=set(Settings.model_fields)
+        include=set(Settings.model_fields) - {"place_search_bounds"}
     )
     return Settings(
         **shared_values,
         cors_allowed_origins=list(chosen_origins or SAME_ORIGIN_ONLY),
         public_site_url=public_site_url,
+        place_search_bounds=environment_variables.place_search_bounds,
         service_did=_service_did(
             environment_variables.configured_service_did, public_site_url
         ),

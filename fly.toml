@@ -21,6 +21,10 @@ primary_region = 'lax'
   # Not a secret, so it lives here rather than in `fly secrets`. Change it if the site
   # moves to a custom domain.
   PRODUCTION_SITE_URL = 'https://triton-event-feed.fly.dev'
+  # The area the "Location name" box suggests places from (GET /api/places), as
+  # west,south,east,north in degrees: the UC San Diego campus. Remove it to turn
+  # place suggestions off.
+  PLACE_SEARCH_BOUNDS = '-117.2500,32.8600,-117.2150,32.8950'
 
 # The SQLite event index (DATABASE_PATH=/data/communitymap.db), kept across deploys.
 [[mounts]]

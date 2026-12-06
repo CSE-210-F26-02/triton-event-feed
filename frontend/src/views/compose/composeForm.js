@@ -15,6 +15,10 @@ import { EVENT_LIMITS, countGraphemes } from "../../lexicon/eventSchema.js";
 import { describeGroup } from "../../lexicon/eventView.js";
 import { LISTENER_LIMITS } from "../../lexicon/listenerSchema.js";
 import { buildDeleteConfirmation } from "../deleteConfirmation.js";
+import {
+  PLACE_SUGGESTIONS_LIST_ID,
+  buildPlaceSuggestionList,
+} from "./placeSuggestions.js";
 
 /** The form's field names, in display order (also the order errors are focused in). */
 export const COMPOSE_FIELDS = Object.freeze([
@@ -61,7 +65,12 @@ const HASHTAG_INPUT_MAX_LENGTH = LISTENER_LIMITS.hashtagMaxBytes;
 const DESCRIPTION_ROWS = 4;
 
 /** Help shown under the latitude / longitude pair, and the id linking it to both. */
-const COORDINATES_HINT = "Needed for the map. “Use my location” fills it in.";
+const COORDINATES_HINT =
+  "Needed for the map. Picking a suggested place or “Use my location” fills it in.";
+
+/** Help shown under the location name: it suggests places (placeSuggestions.js). */
+const LOCATION_NAME_HINT =
+  "Start typing a campus place to pick it from the suggestions.";
 export const COORDINATES_HINT_ID = `${COMPOSE_ID_PREFIX}coordinates-hint`;
 
 /** Id of the delete confirmation's question (labels its alertdialog). */
@@ -230,7 +239,8 @@ const buildTimeFieldsRow = (event) =>
   );
 
 /**
- * The place name, address and map position fields, and "Use my location".
+ * The place name (with its place suggestions), address and map position fields, and
+ * "Use my location".
  * @param {object|null} event - the event being edited, or null
  * @returns {HTMLElement[]} - the fields, in order
  */
@@ -245,8 +255,11 @@ function buildLocationFields(event) {
         maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
         value: eventLocation.name ?? "",
         placeholder: "Price Center East",
+        list: PLACE_SUGGESTIONS_LIST_ID,
       }),
+      LOCATION_NAME_HINT,
     ),
+    buildPlaceSuggestionList(),
     field(
       "address",
       "Address (optional)",

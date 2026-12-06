@@ -41,8 +41,8 @@ export function matchesSearchChoice(event, choice) {
 }
 
 /**
- * The name shown for a group: the label /api/groups gives, else the last part of the
- * group record's address (its record key, the label until group records exist, #17).
+ * The name shown for a group: the label /api/groups gives (the group's name, #17), else
+ * the last part of the group record's address (its record key).
  * @param {{value: string, label?: string}} groupFacet - one /api/groups entry
  * @returns {string} - the name to show
  */

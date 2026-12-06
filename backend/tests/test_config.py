@@ -20,6 +20,7 @@ from config import (
     DEFAULT_EXPIRY_PURGE_DAYS,
     DEFAULT_ICAL_INTERVAL_SECONDS,
     DEFAULT_JETSTREAM_URL,
+    DEFAULT_PLACE_SEARCH_URL,
     SAME_ORIGIN_ONLY,
     ConfigError,
     EnvironmentVariables,
@@ -98,6 +99,7 @@ def test_example_file_is_a_valid_configuration():
     assert settings.cors_allowed_origins == [ANY_ORIGIN]
     assert settings.dev_mode is False
     assert settings.jetstream_enabled is False
+    assert settings.place_search_bounds is not None
 
 
 def test_development_settings():
@@ -249,6 +251,8 @@ def test_optional_values_default_when_unset():
     assert settings.expiry_interval_seconds == DEFAULT_EXPIRY_INTERVAL_SECONDS
     assert settings.expiry_grace_seconds == DEFAULT_EXPIRY_GRACE_SECONDS
     assert settings.expiry_purge_days == DEFAULT_EXPIRY_PURGE_DAYS
+    assert settings.place_search_url == DEFAULT_PLACE_SEARCH_URL
+    assert settings.place_search_bounds is None
 
 
 @pytest.mark.parametrize("value", ["", "   "])
@@ -306,6 +310,54 @@ def test_rejects_non_websocket_jetstream_url(value):
 def test_rejects_non_http_feed_urls(value):
     problems = problems_for(env_with(ICAL_FEED_URLS=value))
     assert problems[0].startswith("ICAL_FEED_URLS must be comma-separated")
+
+
+def test_place_search_can_be_configured():
+    settings = load_settings(
+        env_with(
+            PLACE_SEARCH_URL="http://localhost:2322/api",
+            PLACE_SEARCH_BOUNDS=" -117.25, 32.86 ,-117.215,32.895 ",
+        )
+    )
+    assert settings.place_search_url == "http://localhost:2322/api"
+    bounds = settings.place_search_bounds
+    assert bounds is not None
+    assert (bounds.west, bounds.south, bounds.east, bounds.north) == (
+        -117.25,
+        32.86,
+        -117.215,
+        32.895,
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "-117.25,32.86,-117.215",
+        "-117.25,32.86,-117.215,32.895,1",
+        "west,south,east,north",
+        "nan,32.86,-117.215,32.895",
+        "-117.215,32.86,-117.25,32.895",
+        "-117.25,32.895,-117.215,32.86",
+        "-117.25,32.86,-117.25,32.895",
+        "-190,32.86,-117.215,32.895",
+        "-117.25,-95,-117.215,32.895",
+    ],
+)
+def test_rejects_place_search_bounds_that_are_not_an_area(value):
+    problems = problems_for(env_with(PLACE_SEARCH_BOUNDS=value))
+    assert problems == [
+        "PLACE_SEARCH_BOUNDS must be west,south,east,north in degrees "
+        f"(west < east, south < north), got {value!r}"
+    ]
+
+
+@pytest.mark.parametrize("value", ["photon.example/api", "ftp://x.example"])
+def test_rejects_a_place_search_url_that_is_not_http(value):
+    problems = problems_for(env_with(PLACE_SEARCH_URL=value))
+    assert problems == [
+        f"PLACE_SEARCH_URL must be an http(s) URL, got {value!r}"
+    ]
 
 
 def test_feed_url_list_ignores_empty_entries():
@@ -469,6 +521,8 @@ def test_every_variable_name_constant_is_a_field_alias():
         "EXPIRY_GRACE_SECONDS",
         "EXPIRY_PURGE_DAYS",
         "SERVICE_DID",
+        "PLACE_SEARCH_URL",
+        "PLACE_SEARCH_BOUNDS",
     }
 
 

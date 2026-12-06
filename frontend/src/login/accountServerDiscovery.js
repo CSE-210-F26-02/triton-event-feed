@@ -51,6 +51,15 @@ export const NO_PDS_IN_DID_DOCUMENT_MESSAGE = "No PDS found in DID document";
 /** A handle may be typed with a leading "@" (as Bluesky shows it); it is not part of it. */
 const HANDLE_MENTION_PREFIX = /^@/;
 
+/**
+ * The path segment before the account in a profile link, as Bluesky (and other AT
+ * Protocol apps) write it: https://bsky.app/profile/<handle or DID>.
+ */
+const PROFILE_PATH_SEGMENT = "profile";
+
+/** The web schemes a pasted profile link can use. */
+const PROFILE_LINK_PROTOCOLS = new Set(["https:", "http:"]);
+
 /** Trailing "/" of a service endpoint, dropped so paths can be appended. */
 const TRAILING_SLASH = /\/$/;
 
@@ -64,15 +73,34 @@ const TRAILING_SLASH = /\/$/;
  */
 
 /**
+ * The handle or DID in a pasted profile link, e.g. "alice.bsky.social" from
+ * "https://bsky.app/profile/alice.bsky.social". People often paste the link to their
+ * profile instead of typing their handle; the login libraries would otherwise take the
+ * link for the address of an account server, and fail.
+ * @param {string} text - what the user typed, already trimmed
+ * @returns {string|null} - the account named by the link, or null when the text is not
+ *   a profile link (any other URL, such as an account server's, is left to the login)
+ */
+export function accountFromProfileLink(text) {
+  if (!URL.canParse(text)) return null;
+  const { protocol, pathname } = new URL(text);
+  if (!PROFILE_LINK_PROTOCOLS.has(protocol)) return null;
+  const [firstSegment, account] = pathname.split("/").filter(Boolean);
+  if (firstSegment !== PROFILE_PATH_SEGMENT || !account) return null;
+  return decodeURIComponent(account);
+}
+
+/**
  * Clean up what the user typed as their login name: surrounding spaces and a leading
- * "@" are dropped.
- * @param {unknown} identifier - a handle (e.g. " @alice.bsky.social ") or a DID
+ * "@" are dropped, and a pasted profile link is replaced by the handle or DID in it.
+ * @param {unknown} identifier - a handle (e.g. " @alice.bsky.social "), a DID, or a
+ *   profile link (e.g. "https://bsky.app/profile/alice.bsky.social")
  * @returns {string} - the cleaned name, "" when nothing usable was typed
  */
 export function normalizeLoginIdentifier(identifier) {
-  return String(identifier ?? "")
-    .trim()
-    .replace(HANDLE_MENTION_PREFIX, "");
+  const typedText = String(identifier ?? "").trim();
+  const loginName = accountFromProfileLink(typedText) ?? typedText;
+  return loginName.replace(HANDLE_MENTION_PREFIX, "");
 }
 
 /**
