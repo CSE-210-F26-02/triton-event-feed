@@ -53,7 +53,8 @@ async function createGroup(page, name) {
  * Create an event in one of the user's groups with the "Create event" form.
  * @param {import('@playwright/test').Page} page - the open app
  * @param {{name: string, groupName: string}} event - the event's and group's names
- * @returns {Promise<void>} - resolves once the event's card is in the feed
+ * @returns {Promise<void>} - resolves once the saved event's details are open (they
+ *   show in the list's place, #13)
  */
 async function createEventInGroup(page, { name, groupName }) {
   await page.getByRole("button", { name: "Create event", exact: true }).click();
@@ -72,7 +73,7 @@ async function createEventInGroup(page, { name, groupName }) {
   await dialog
     .getByRole("button", { name: "Create event", exact: true })
     .click();
-  await card(page, name).waitFor();
+  await detailPane(page).getByRole("heading", { name }).waitFor();
 }
 
 test.describe("groups", () => {

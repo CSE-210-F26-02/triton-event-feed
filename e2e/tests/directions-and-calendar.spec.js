@@ -135,13 +135,11 @@ test.describe("Get directions (#21)", () => {
     const { name } = await indexEvent(request, "Map Pin");
     await openFeed(page);
     await page.getByPlaceholder("Search events").fill(name);
-    const marker = page.locator(`.leaflet-marker-icon[title="${name}"]`);
+    const marker = page.locator(`#map .leaflet-marker-icon[title="${name}"]`);
     await expect(marker).toBeVisible({ timeout: MAP_TIMEOUT_MS });
+    // Pressing a pin opens its event beside the map, and marks the pin (#13).
     await marker.click();
-    await page
-      .locator(".leaflet-popup-content")
-      .getByRole("button", { name: "Details" })
-      .click();
+    await expect(marker).toHaveClass(/event-map-pin--selected/);
 
     const detail = detailPane(page);
     await expect(detail.getByRole("heading", { name })).toBeVisible();

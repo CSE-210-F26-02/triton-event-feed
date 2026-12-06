@@ -22,7 +22,9 @@ export const DEFAULT_EVENT_PAGE_SIZE = 20;
 
 /**
  * @typedef {{tags: string[], group: string, searchText: string, nearMe: boolean,
- *   sort: string}} FilterState
+ *   sort: string, searchChoice?: import('./searchChoice.js').SearchChoice|null}}
+ *   FilterState `searchChoice` is a search suggestion the user picked (#13): the search
+ *   then matches that event, club or place exactly.
  */
 
 /**
@@ -42,6 +44,7 @@ export const EMPTY_FILTERS = Object.freeze({
   tags: [],
   group: "",
   searchText: "",
+  searchChoice: null,
   nearMe: false,
   sort: DEFAULT_SORT_ORDER,
 });
@@ -65,10 +68,7 @@ export function buildEventQuery(
 ) {
   const params = { limit };
   if (filters.tags?.length) params.tag = [...filters.tags];
-  if (filters.group) params.group = filters.group;
-  const searchText = (filters.searchText || "").trim();
-  // "q" is the AppView's name for the search query parameter (GET /api/events?q=).
-  if (searchText) params.q = searchText;
+  Object.assign(params, searchParameters(filters));
   const sortOrder = normalizeSortOrder(filters.sort);
   if (sortOrder !== DEFAULT_SORT_ORDER) params.sort = sortOrder;
   const boundingBox = formatBoundingBox(bbox);
@@ -76,6 +76,23 @@ export function buildEventQuery(
   Object.assign(params, dateRangeParameters(dateRange));
   if (cursor) params.cursor = cursor;
   return params;
+}
+
+/**
+ * The group and search parameters. A picked club (#13) is a group filter; any other
+ * search is text the AppView matches.
+ * @param {FilterState} filters - the filter bar's state
+ * @returns {{group?: string, q?: string}} - the parameters to send ("q" is the
+ *   AppView's name for the search query parameter, GET /api/events?q=)
+ */
+function searchParameters(filters) {
+  const parameters = {};
+  if (filters.group) parameters.group = filters.group;
+  const searchText = (filters.searchText || "").trim();
+  if (filters.searchChoice?.type === "club")
+    parameters.group ||= filters.searchChoice.value;
+  else if (searchText) parameters.q = searchText;
+  return parameters;
 }
 
 /**

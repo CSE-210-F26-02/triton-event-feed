@@ -30,7 +30,7 @@ export default defineConfig({
     {
       name: "mobile",
       use: { ...devices["Pixel 7"] },
-      testMatch: /smoke|create-event|discover|mobile/,
+      testMatch: /smoke|create-event|discover|map-experience|mobile/,
     },
   ],
   webServer: {

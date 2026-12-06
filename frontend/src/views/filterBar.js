@@ -1,5 +1,6 @@
 /**
- * Filter bar: debounced text search, group select, sort order, tag chips, "Near me" toggle.
+ * Filter bar: search box with suggestions (views/searchField.js), group select, sort
+ * order, tag chips, "Near me" toggle.
  * Stateless UI: it renders a FilterState and reports changes via onChange(patch).
  * @module views/filterBar
  */
@@ -10,7 +11,8 @@ import {
   normalizeSortOrder,
   toggleTag,
 } from "../events/eventQuery.js";
-import { debounce } from "../util.js";
+import { groupLabel } from "../events/searchChoice.js";
+import { SEARCH_PLACEHOLDER, createSearchField } from "./searchField.js";
 
 /** Sort select options, in display order. */
 export const SORT_OPTIONS = Object.freeze([
@@ -32,26 +34,15 @@ const DEFAULT_SEARCH_DEBOUNCE_MS = 300;
 const NEAR_ME_LABEL = "Near me";
 const NEAR_ME_BUSY_LABEL = "Locating…";
 
-/** Separator before an AT URI's last part, its record key. */
-const URI_PATH_SEPARATOR = "/";
-
 /**
  * @typedef {object} FilterBarControls
- * @property {HTMLInputElement} search - the search box
+ * @property {ReturnType<typeof createSearchField>} search - the search box, its ✕
+ *   button and its suggestions
  * @property {HTMLSelectElement} group - the group select
  * @property {HTMLSelectElement} sort - the sort order select
  * @property {HTMLButtonElement} nearMe - the "Near me" toggle
  * @property {HTMLUListElement} chips - the tag chip list
  */
-
-/**
- * The name shown for a group: the label /api/groups gives (the group's name, #17), else
- * the last part of the group record's address (its record key).
- * @param {{value: string, label?: string}} groupFacet - one /api/groups entry
- * @returns {string} - the name to show
- */
-const groupLabel = (groupFacet) =>
-  groupFacet.label || groupFacet.value.split(URI_PATH_SEPARATOR).pop();
 
 /**
  * A label that only screen readers see.
@@ -91,27 +82,6 @@ function createSortSelect(onChange) {
 }
 
 /**
- * The search box; reports what was typed (debounced) as onChange({searchText}).
- * @param {(patch: {searchText: string}) => void} onChange - receives the search text
- * @param {number} debounceMs - how long to wait after the last keystroke
- * @returns {HTMLInputElement} - the search box
- */
-function createSearchInput(onChange, debounceMs) {
-  const reportSearchText = debounce(
-    (searchText) => onChange({ searchText }),
-    debounceMs,
-  );
-  return createElementTree("input", {
-    type: "search",
-    id: FILTER_CONTROL_IDS.search,
-    name: "q",
-    autocomplete: "off",
-    placeholder: "Search events",
-    oninput: (inputEvent) => reportSearchText(inputEvent.target.value),
-  });
-}
-
-/**
  * Create every control of the bar, wired to report changes.
  * @param {(patch: object) => void} onChange - receives each change
  * @param {{debounceMs: number, geoSupported: boolean, isNearMeOn: () => boolean}}
@@ -120,7 +90,11 @@ function createSearchInput(onChange, debounceMs) {
  */
 function createControls(onChange, { debounceMs, geoSupported, isNearMeOn }) {
   return {
-    search: createSearchInput(onChange, debounceMs),
+    search: createSearchField({
+      inputId: FILTER_CONTROL_IDS.search,
+      onChange,
+      debounceMs,
+    }),
     group: createElementTree("select", {
       id: FILTER_CONTROL_IDS.group,
       name: "group",
@@ -146,8 +120,9 @@ function createControls(onChange, { debounceMs, geoSupported, isNearMeOn }) {
 }
 
 /**
- * Lay the controls out in the bar: group, search and "Near me" on the first row; tag
- * chips and sort order below.
+ * Lay the controls out in the bar: group, search and "Near me" on the first row (on
+ * phones the search box takes a full-width row of its own, see styles.css); tag chips
+ * and sort order below.
  * @param {HTMLElement} root - the bar's element (its children are replaced)
  * @param {FilterBarControls} controls - from createControls
  * @returns {void}
@@ -157,10 +132,10 @@ function layOutControls(root, { search, group, sort, nearMe, chips }) {
     createElementTree(
       "div",
       { class: "filters__row" },
+      hiddenLabel(FILTER_CONTROL_IDS.search, SEARCH_PLACEHOLDER),
+      search.element,
       hiddenLabel(FILTER_CONTROL_IDS.group, "Group"),
       group,
-      hiddenLabel(FILTER_CONTROL_IDS.search, "Search events"),
-      search,
       nearMe,
     ),
     createElementTree(
@@ -260,20 +235,14 @@ export function renderTagChips(chipList, { tags, active, onToggleTag }) {
 }
 
 /**
- * Show a filter state in the controls. The search box is left alone while the user
- * types in it.
+ * Show a filter state in the sort and "Near me" controls.
  * @param {FilterBarControls} controls - the bar's controls
  * @param {import('../events/eventQuery.js').FilterState} filterState - the filters
  * @param {boolean} nearMeBusy - whether the location is being looked up
  * @returns {void}
  */
 function showFilterState(controls, filterState, nearMeBusy) {
-  const { search, sort, nearMe } = controls;
-  if (
-    document.activeElement !== search &&
-    search.value !== filterState.searchText
-  )
-    search.value = filterState.searchText;
+  const { sort, nearMe } = controls;
   sort.value = normalizeSortOrder(filterState.sort);
   nearMe.setAttribute("aria-pressed", String(filterState.nearMe));
   nearMe.textContent = nearMeBusy ? NEAR_ME_BUSY_LABEL : NEAR_ME_LABEL;
@@ -284,6 +253,7 @@ const INITIAL_FILTER_STATE = Object.freeze({
   tags: Object.freeze([]),
   group: "",
   searchText: "",
+  searchChoice: null,
   nearMe: false,
   sort: DEFAULT_SORT_ORDER,
 });
@@ -303,17 +273,18 @@ const INITIAL_FILTER_STATE = Object.freeze({
  * @param {FilterBarContext} filterBarContext - the bar
  * @param {import('../events/eventQuery.js').FilterState} filterState - the filters
  * @param {{tags?: {value: string, count: number}[],
- *   groups?: {value: string, count: number, label?: string}[],
- *   nearMeBusy?: boolean}} [choices] - the available tags and groups, and whether the
- *   location is being looked up
+ *   groups?: {value: string, count: number, label?: string}[], events?: object[],
+ *   nearMeBusy?: boolean}} [choices] - the available tags and groups, the listed
+ *   events (for search suggestions), and whether the location is being looked up
  * @returns {void} - nothing; the bar is updated in place
  */
 function renderFilterBar(
   { controls, onChange, shown },
   filterState,
-  { tags = [], groups = [], nearMeBusy = false } = {},
+  { tags = [], groups = [], events = [], nearMeBusy = false } = {},
 ) {
   shown.filterState = filterState;
+  controls.search.render({ filterState, events, groups });
   showFilterState(controls, filterState, nearMeBusy);
   renderGroupOptions(controls.group, groups, filterState.group);
   renderTagChips(controls.chips, {
@@ -332,9 +303,9 @@ function renderFilterBar(
  *   change; debounceMs is the search box's typing delay; geoSupported shows "Near me"
  * @returns {{render(state: import('../events/eventQuery.js').FilterState,
  *   choices?: {tags?: {value: string, count: number}[],
- *   groups?: {value: string, count: number, label?: string}[],
- *   nearMeBusy?: boolean}): void}} - the bar; render draws a filter state and the
- *   available tags and groups
+ *   groups?: {value: string, count: number, label?: string}[], events?: object[],
+ *   nearMeBusy?: boolean}): void}} - the bar; render draws a filter state, the
+ *   available tags and groups, and search suggestions from the listed events
  */
 export function createFilterBar(
   root,

@@ -66,19 +66,31 @@ describe("calendar date matching", () => {
 
 describe("date picker", () => {
   afterEach(() => document.body.replaceChildren());
-  const setup = () => {
+  /**
+   * Open the calendar (its code loads on the first press) and wait until it shows.
+   * @param {HTMLElement} root - the date filter's element
+   * @returns {Promise<void>} - resolves once the pop-over is open
+   */
+  const openCalendar = async (root) => {
+    root.querySelector(".date-filter__trigger").click();
+    await vi.waitFor(() =>
+      expect(root.querySelector("#event-date-picker").hidden).toBe(false),
+    );
+  };
+  const setup = async (options = {}) => {
     const root = document.createElement("div");
     document.body.append(root);
     const onChange = vi.fn();
     const view = createDateFilter(root, {
       onChange,
       now: new Date("2026-11-21T12:00:00-08:00"),
+      ...options,
     });
-    root.querySelector(".date-filter__trigger").click();
+    await openCalendar(root);
     return { root, onChange, view };
   };
 
-  it("marks today, and opens on its month, by the Pacific calendar", () => {
+  it("marks today, and opens on its month, by the Pacific calendar", async () => {
     const root = document.createElement("div");
     document.body.append(root);
     // 5 AM UTC on December 1 is still 9 PM on November 30 in San Diego.
@@ -86,7 +98,7 @@ describe("date picker", () => {
       onChange: vi.fn(),
       now: new Date("2026-12-01T05:00:00Z"),
     });
-    root.querySelector(".date-filter__trigger").click();
+    await openCalendar(root);
     const today = root.querySelector('[aria-current="date"]');
     expect(today.dataset.date).toBe("2026-11-30");
     expect(root.querySelector("[data-date='2026-12-01']")).toBeNull();
@@ -98,8 +110,8 @@ describe("date picker", () => {
       .find((button) => button.textContent === "Apply")
       .click();
 
-  it("keeps a cross-month multi-selection as a draft until Apply", () => {
-    const { root, onChange } = setup();
+  it("keeps a cross-month multi-selection as a draft until Apply", async () => {
+    const { root, onChange } = await setup();
     clickDay(root, "2026-11-21");
     clickDay(root, "2026-11-22");
     clickDay(root, "2026-11-22");
@@ -116,8 +128,8 @@ describe("date picker", () => {
     expect(root.querySelector("#event-date-picker").hidden).toBe(true);
   });
 
-  it("supports reverse-order range clicks and requires a completed range", () => {
-    const { root, onChange } = setup();
+  it("supports reverse-order range clicks and requires a completed range", async () => {
+    const { root, onChange } = await setup();
     root.querySelector('[data-mode="range"]').click();
     clickDay(root, "2026-11-25");
     expect(
@@ -136,8 +148,8 @@ describe("date picker", () => {
     );
   });
 
-  it("gives each range input an id and a name (browsers flag unnamed fields)", () => {
-    const { root } = setup();
+  it("gives each range input an id and a name (browsers flag unnamed fields)", async () => {
+    const { root } = await setup();
     root.querySelector('[data-mode="range"]').click();
     const inputs = [...root.querySelectorAll("input[type=date]")];
     expect(inputs.map((input) => [input.id, input.name])).toEqual([
@@ -147,8 +159,8 @@ describe("date picker", () => {
     expect(inputs.every((input) => input.labels.length === 1)).toBe(true);
   });
 
-  it("rejects an inverted typed range, and Clear removes the filter", () => {
-    const { root, onChange } = setup();
+  it("rejects an inverted typed range, and Clear removes the filter", async () => {
+    const { root, onChange } = await setup();
     root.querySelector('[data-mode="range"]').click();
     const setDate = (index, value) => {
       const input = root.querySelectorAll("input")[index];
@@ -169,10 +181,64 @@ describe("date picker", () => {
       .find((button) => button.textContent === "Clear")
       .click();
     expect(onChange).toHaveBeenCalledWith(null);
+    // The calendar stays open, in the same mode, to pick other days.
+    expect(root.querySelector("#event-date-picker").hidden).toBe(false);
+    expect(
+      root.querySelector('[data-mode="range"]').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      [...root.querySelectorAll("input")].map((input) => input.value),
+    ).toEqual(["", ""]);
+    expect(root.querySelector('[data-date="2026-11-21"]')).not.toBeNull();
   });
 
-  it("Escape closes without applying draft changes", () => {
-    const { root, onChange } = setup();
+  it("marks days with events and ignores results from a previous month", async () => {
+    let resolveNovember;
+    const november = new Promise((resolve) => (resolveNovember = resolve));
+    const loadMonthEvents = vi
+      .fn()
+      .mockReturnValueOnce(november)
+      .mockResolvedValueOnce([
+        event("2026-12-02T23:00:00-08:00", "2026-12-03T01:00:00-08:00"),
+      ]);
+    const { root } = await setup({ loadMonthEvents });
+    root.querySelector('[aria-label="Next month"]').click();
+    await vi.waitFor(() => expect(loadMonthEvents).toHaveBeenCalledTimes(2));
+    resolveNovember([
+      event("2026-11-30T21:00:00-08:00", "2026-12-01T01:00:00-08:00"),
+    ]);
+    await vi.waitFor(() =>
+      expect(
+        root.querySelectorAll(".date-picker__day--has-events"),
+      ).toHaveLength(2),
+    );
+    expect(loadMonthEvents.mock.calls).toEqual([
+      ["2026-11-01", "2026-12-01"],
+      ["2026-12-01", "2027-01-01"],
+    ]);
+    const marked = [...root.querySelectorAll(".date-picker__day--has-events")];
+    expect(marked.map((button) => button.dataset.date)).toEqual([
+      "2026-12-02",
+      "2026-12-03",
+    ]);
+    expect(marked[0].getAttribute("aria-description")).toBe("Events scheduled");
+    clickDay(root, "2026-12-02");
+    expect(
+      root
+        .querySelector('[data-date="2026-12-02"]')
+        .classList.contains("date-picker__day--has-events"),
+    ).toBe(true);
+  });
+
+  it("strips a quick pick's preset from a selection applied in the calendar", async () => {
+    const { root, onChange } = await setup();
+    clickDay(root, "2026-11-21");
+    clickApplyButton(root);
+    expect(onChange.mock.lastCall[0]).not.toHaveProperty("preset");
+  });
+
+  it("Escape closes without applying draft changes", async () => {
+    const { root, onChange } = await setup();
     clickDay(root, "2026-11-21");
     root
       .querySelector("#event-date-picker")

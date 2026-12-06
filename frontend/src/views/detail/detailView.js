@@ -243,9 +243,13 @@ async function openEvent(pane, uri) {
   await showOutcome(pane, await load.outcome, uri);
 }
 
+/** An action menu's button while its list is open (Get directions, Add to calendar). */
+const OPEN_MENU_SELECTOR = '[aria-expanded="true"][data-slot]';
+
 /**
  * Re-render only the action buttons (subscription / edit rights changed), keeping
- * focus on the action that had it.
+ * focus on the action that had it and an open menu open. (Every list refresh calls
+ * this, so a menu the user just opened would otherwise close under them.)
  * @param {DetailPane} pane - the detail pane
  * @returns {void}
  */
@@ -254,12 +258,17 @@ function refreshActions(pane) {
   const shownEvent = pane.displayed?.event;
   if (!slot || !shownEvent) return;
   const focusedAction = document.activeElement?.dataset?.action;
+  const openMenus = [...slot.querySelectorAll(OPEN_MENU_SELECTOR)].map(
+    (trigger) => trigger.dataset.slot,
+  );
   slot.replaceChildren(
     ...renderActions(
       shownEvent,
       actionOptionsFor(pane.dependencies, shownEvent),
     ),
   );
+  for (const menuSlot of openMenus)
+    slot.querySelector(`button[data-slot="${menuSlot}"]`)?.click();
   if (focusedAction)
     slot.querySelector(`[data-action="${focusedAction}"]`)?.focus();
 }

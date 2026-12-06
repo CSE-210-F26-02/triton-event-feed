@@ -102,10 +102,15 @@ describe("mapView.buildMarkers", () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(leaflet.map).toHaveBeenCalledTimes(1);
     expect(leaflet.marker).toHaveBeenCalledTimes(1);
-    expect(leaflet.marker).toHaveBeenCalledWith([32.88, -117.23], {
-      title: "Updated event",
-      alt: "Map pin: Updated event", // screen readers hear the event, not "Marker"
-    });
+    expect(leaflet.marker).toHaveBeenCalledWith(
+      [32.88, -117.23],
+      expect.objectContaining({
+        title: "Updated event",
+        // Screen readers hear the event, not "Marker".
+        alt: expect.stringMatching(/^Map pin: Updated event, /),
+        icon: expect.objectContaining({ className: "event-map-pin" }),
+      }),
+    );
   });
 });
 
@@ -168,6 +173,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
         return this;
       },
       invalidateSize,
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds() {},
     }));
     const view = createMapView(document.createElement("div"), {
@@ -183,6 +189,188 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     await view.show([sampleEvent({ name: "Renamed" })]);
     expect(clusterLayer.clearLayers).toHaveBeenCalledTimes(2);
     expect(clusterLayer.addLayers).toHaveBeenCalledTimes(2);
+  });
+
+  it("flies to an open event's red pin, and back to all the pins, keeping it red (#13)", async () => {
+    const leaflet = fakeLeaflet();
+    const icons = new Map();
+    leaflet.marker = vi.fn((position, options) => {
+      const pin = {
+        on: () => pin,
+        getLatLng: () => position,
+        getElement: () => null,
+        setIcon: (icon) => icons.set(pin, icon.className),
+        setZIndexOffset: vi.fn(),
+        options,
+      };
+      icons.set(pin, options.icon.className);
+      return pin;
+    });
+    const map = {
+      setView: vi.fn(() => map),
+      invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
+      fitBounds: vi.fn(),
+      flyTo: vi.fn(),
+      flyToBounds: vi.fn(),
+      getZoom: () => 15,
+    };
+    leaflet.map = vi.fn(() => map);
+    const view = createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering: vi.fn().mockResolvedValue(),
+    });
+    const event = sampleEvent();
+    // Opened before the map loaded (a shared link): it flies there once loaded.
+    view.focusEvent(event.uri);
+    await view.show([event]);
+    expect([...icons.values()]).toEqual([
+      "event-map-pin event-map-pin--selected",
+    ]);
+    expect(map.fitBounds).not.toHaveBeenCalled();
+    expect(map.flyTo).toHaveBeenCalledWith(
+      [32.8797, -117.2362],
+      Math.min(18, TEST_MAP_CONFIG.maxZoom),
+      expect.any(Object),
+    );
+    view.restoreOverview();
+    // The pin stays red after Back, marking the event just looked at.
+    expect([...icons.values()]).toEqual([
+      "event-map-pin event-map-pin--selected",
+    ]);
+    expect(map.flyToBounds).toHaveBeenCalledWith(
+      [[32.8797, -117.2362]],
+      expect.objectContaining({
+        paddingTopLeft: [37, 54],
+        paddingBottomRight: [37, 26],
+      }),
+    );
+  });
+
+  it("zooms in, then fans out the cluster, to show the open event's pin once the flight lands", async () => {
+    const leaflet = leafletWithClustering();
+    const clusterLayer = leaflet.markerClusterGroup();
+    clusterLayer.addLayers = vi.fn();
+    const cluster = { spiderfy: vi.fn() };
+    clusterLayer.getVisibleParent = vi.fn(() => cluster);
+    let moveEnds = [];
+    let zoom = 15;
+    const map = {
+      setView: vi.fn(() => map),
+      invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
+      fitBounds: vi.fn(),
+      flyTo: vi.fn(),
+      once: vi.fn((_name, handler) => moveEnds.push(handler)),
+      getZoom: () => zoom,
+      getMaxZoom: () => 19,
+    };
+    const endMove = () => {
+      const handlers = moveEnds;
+      moveEnds = [];
+      for (const handler of handlers) handler();
+    };
+    leaflet.map = vi.fn(() => map);
+    const view = createMapView(document.createElement("div"), {
+      config: { ...TEST_MAP_CONFIG, maxZoom: 19 },
+      load: async () => leaflet,
+      loadClustering: vi.fn(),
+    });
+    const first = sampleEvent();
+    const second = sampleEvent({ uri: `${first.uri}2`, name: "Second" });
+    await view.show([first, second]);
+    view.focusEvent(first.uri);
+    view.focusEvent(second.uri); // another event opened during the first flight
+    endMove(); // a move that ended before the flights landed
+    expect(clusterLayer.getVisibleParent).not.toHaveBeenCalled();
+    zoom = map.flyTo.mock.lastCall[1];
+    expect(zoom).toBe(18);
+    endMove(); // the flight landed, but the pin is still in a cluster
+    const secondPin = leaflet.marker.mock.results[1].value;
+    expect(clusterLayer.getVisibleParent).toHaveBeenCalledWith(secondPin);
+    expect(map.flyTo).toHaveBeenLastCalledWith(
+      secondPin.getLatLng(),
+      19,
+      expect.any(Object),
+    );
+    expect(cluster.spiderfy).not.toHaveBeenCalled();
+    zoom = 19;
+    endMove(); // at the closest zoom: the cluster fans out
+    expect(cluster.spiderfy).toHaveBeenCalledOnce();
+  });
+
+  it("jumps instead of flying when the user asks for less motion", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const leaflet = fakeLeaflet();
+    const map = {
+      setView: vi.fn(() => map),
+      invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
+      fitBounds: vi.fn(),
+      flyTo: vi.fn(),
+      flyToBounds: vi.fn(),
+      getZoom: () => 15,
+    };
+    leaflet.map = vi.fn(() => map);
+    const view = createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering: vi.fn().mockResolvedValue(),
+    });
+    await view.show([sampleEvent()]);
+    view.focusEvent(sampleEvent().uri);
+    view.restoreOverview();
+    expect(map.flyTo).not.toHaveBeenCalled();
+    expect(map.flyToBounds).not.toHaveBeenCalled();
+    expect(map.setView).toHaveBeenLastCalledWith([0, 0], expect.any(Number), {
+      animate: false,
+    });
+    expect(map.fitBounds).toHaveBeenLastCalledWith(
+      [[0, 0]],
+      expect.objectContaining({ animate: false }),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("waits while the map is hidden, then goes to the open event's pin", async () => {
+    let onResize = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback) {
+          onResize = callback;
+        }
+
+        observe() {}
+      },
+    );
+    const leaflet = fakeLeaflet();
+    let size = { x: 800, y: 600 };
+    const map = {
+      setView: vi.fn(() => map),
+      invalidateSize: vi.fn(),
+      getSize: () => size,
+      fitBounds: vi.fn(),
+      flyTo: vi.fn(),
+      flyToBounds: vi.fn(),
+      getZoom: () => 15,
+    };
+    leaflet.map = vi.fn(() => map);
+    const view = createMapView(document.createElement("div"), {
+      config: TEST_MAP_CONFIG,
+      load: async () => leaflet,
+      loadClustering: vi.fn().mockResolvedValue(),
+    });
+    await view.show([sampleEvent()]);
+    size = { x: 0, y: 0 }; // My subscriptions took the map's place
+    onResize();
+    view.focusEvent(sampleEvent().uri); // Leaflet would throw flying a 0×0 map
+    expect(map.flyTo).not.toHaveBeenCalled();
+    size = { x: 800, y: 600 }; // the map shows again
+    onResize();
+    expect(map.flyTo).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
   });
 
   it("uses a plain layer without the plugin", () => {
@@ -234,6 +422,9 @@ describe("mapView config (from frontend/.env)", () => {
     leaflet.map = vi.fn(() => ({
       setView,
       invalidateSize() {},
+      getSize() {
+        return { x: 800, y: 600 };
+      },
       fitBounds() {},
     }));
     const root = document.createElement("div");
@@ -302,15 +493,29 @@ function fakeLeaflet() {
     addTo() {
       return this;
     },
-    bindPopup() {
+    on() {
       return this;
     },
+    getLatLng() {
+      return [0, 0];
+    },
+    getZoom() {
+      return 15;
+    },
+    setIcon() {},
+    setZIndexOffset() {},
+    getElement() {},
+    flyTo() {},
+    flyToBounds() {},
     setView() {
       return this;
     },
     clearLayers() {},
     addLayer() {},
     invalidateSize() {},
+    getSize() {
+      return { x: 800, y: 600 };
+    },
     fitBounds() {},
   });
   return {
@@ -318,6 +523,7 @@ function fakeLeaflet() {
     tileLayer: vi.fn(fakeLayer),
     layerGroup: vi.fn(fakeLayer),
     marker: vi.fn(fakeLayer),
+    divIcon: vi.fn((options) => options),
   };
 }
 

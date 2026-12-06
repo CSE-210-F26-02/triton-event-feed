@@ -56,15 +56,29 @@ function fakeLeaflet() {
     addTo() {
       return this;
     },
-    bindPopup() {
+    on() {
       return this;
     },
+    getLatLng() {
+      return [0, 0];
+    },
+    getZoom() {
+      return 15;
+    },
+    setIcon() {},
+    setZIndexOffset() {},
+    getElement() {},
+    flyTo() {},
+    flyToBounds() {},
     setView() {
       return this;
     },
     clearLayers() {},
     addLayer() {},
     invalidateSize() {},
+    getSize() {
+      return { x: 800, y: 600 };
+    },
     fitBounds() {},
     remove() {},
   });
@@ -73,6 +87,7 @@ function fakeLeaflet() {
     tileLayer: vi.fn(fakeLayer),
     layerGroup: vi.fn(fakeLayer),
     marker: vi.fn(fakeLayer),
+    divIcon: vi.fn((options) => options),
   };
 }
 

@@ -104,11 +104,9 @@ test("posts from someone else using Henry's hashtag are ignored", async ({
     },
   );
 
-  // createEvent leaves Henry on his new event's detail pane (#8); reopen it from the
-  // feed so the pane reloads with the latest announcements.
+  // createEvent leaves Henry on his new event's detail pane (#8); reloading reopens
+  // it (its #/event/... route) with the latest announcements.
   await page.reload();
-  await page.getByPlaceholder("Search events").fill(name);
-  await card(page, name).getByRole("button", { name }).click();
   await expect(
     detailPane(page).getByText("No announcements yet."),
   ).toBeVisible();

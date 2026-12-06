@@ -221,6 +221,23 @@ export const renderCardActions = (
     }),
   );
 
+/** What a click on a card does itself, instead of opening the event. */
+const CARD_CONTROLS_SELECTOR = "a, button";
+
+/**
+ * A click anywhere on a card opens its event (#13), except on its own links and
+ * buttons, and except when it ends selecting text.
+ * @param {MouseEvent} clickEvent - the click
+ * @param {string} uri - the card's event
+ * @param {((uri: string) => void)|undefined} onOpen - opens the event's detail pane
+ * @returns {void}
+ */
+function openFromCard(clickEvent, uri, onOpen) {
+  if (clickEvent.target.closest?.(CARD_CONTROLS_SELECTOR)) return;
+  if (globalThis.getSelection?.()?.toString()) return;
+  onOpen?.(uri);
+}
+
 /**
  * Render one event card.
  * @param {object} event - an EventView
@@ -233,7 +250,13 @@ export function renderCard(event, options = {}) {
   const ended = isEnded(event, options.now);
   return createElementTree(
     "article",
-    { class: "card", "aria-labelledby": titleId, dataset: { uri: event.uri } },
+    {
+      class: "card",
+      "aria-labelledby": titleId,
+      dataset: { uri: event.uri },
+      onclick: (clickEvent) =>
+        openFromCard(clickEvent, event.uri, options.onOpen),
+    },
     renderCardBadges(event, ended),
     renderCardTitle(event, titleId, options.onOpen),
     renderCardTime(event, options),

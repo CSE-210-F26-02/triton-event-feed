@@ -72,7 +72,7 @@ Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstre
 
 Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test` (CI also runs `ruff check`, `ruff format --check`, `pyright -p ..`, `npm run lint` and `npm run format-check`)
 
-Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 33,000 bytes) or the service worker (`dist/sw.js`, 4,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
+Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 35,000 bytes) or the service worker (`dist/sw.js`, 4,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
 
 User-story tests (Playwright). `serve.sh` builds the frontend and starts its own seeded backend on :8100 (`backend/seed.py`); the stories that log in answer the AT Protocol servers (handle resolvers, PLC directory, PDS, OAuth server) with route-intercepted fakes (`e2e/tests/mockPasswordPds.js`, `e2e/tests/mockOAuthServer.js`), so tests never touch a real Bluesky account:
 ```bash
