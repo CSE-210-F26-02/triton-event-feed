@@ -1,9 +1,10 @@
 /**
- * Place suggestions for the compose form's "Location name" box. As the host types, the
- * names of matching places in the deployment's area (the campus) are offered in a
- * dropdown (the browser's own, from a <datalist>). Picking one fills in its map
- * position, and its street address when the Address box is empty, so the host need
- * not look up coordinates.
+ * Place suggestions for the compose form's "Location name" box. Once the host has typed
+ * more than three characters, matching places in the deployment's area (the campus)
+ * are offered in a list under the box (views/compose/placeSuggestionList.js), drawn in
+ * the site's own style. Picking one fills in its map position, and its street address
+ * when the Address box is empty, so the host need not look up coordinates. Searches
+ * wait for a pause in typing, so each keystroke does not send a request.
  *
  * The places come from the backend's GET /api/places (backend/api/places.py), which
  * searches OpenStreetMap data with Photon. When the search is off or fails, the box
@@ -11,9 +12,15 @@
  * @module views/compose/placeSuggestions
  */
 import { isLatitude, isLongitude } from "../../coordinates.js";
-import { createElementTree } from "../../dom.js";
 import { debounce, runInBackground } from "../../util.js";
 import { fillFormPosition } from "./formPosition.js";
+import {
+  PLACE_SUGGESTIONS_LIST_ID,
+  createPlaceListState,
+  handlePlaceListKey,
+  setPlaceListOpen,
+  showPlaceOptions,
+} from "./placeSuggestionList.js";
 
 /**
  * The backend's place search (backend/api/places.py). It is asked through the API
@@ -22,12 +29,10 @@ import { fillFormPosition } from "./formPosition.js";
  */
 export const PLACE_SEARCH_PATH = "/api/places";
 
-/** Id of the suggestion list; the Location name input names it in its `list`. */
-export const PLACE_SUGGESTIONS_LIST_ID = "compose-place-suggestions";
-
-/** Fewest typed characters (besides spaces) before places are searched; the backend's
- * MIN_PLACE_QUERY_LENGTH. */
-export const MIN_PLACE_QUERY_LENGTH = 2;
+/** Fewest typed characters (besides outer spaces) before places are searched and the
+ * list opens: more than three, so a search has enough to match on. The backend accepts
+ * shorter queries (its MIN_PLACE_QUERY_LENGTH); this asks for more. */
+export const MIN_PLACE_QUERY_LENGTH = 4;
 
 /** How long typing must pause before a search is sent, so one word is one search. */
 export const PLACE_SEARCH_DELAY_MS = 250;
@@ -43,6 +48,16 @@ const PLACE_SEARCH_TASK_NAME = "Suggesting places";
  * @property {number} lat - latitude in degrees
  * @property {number} lng - longitude in degrees
  */
+
+/**
+ * Whether the typed text is long enough to search for places (and open the list).
+ * @param {unknown} typedText - the Location name box's value
+ * @returns {boolean} - true when it has MIN_PLACE_QUERY_LENGTH characters or more,
+ *   not counting outer spaces
+ */
+export const isLongEnoughToSearch = (typedText) =>
+  typeof typedText === "string" &&
+  typedText.trim().length >= MIN_PLACE_QUERY_LENGTH;
 
 /**
  * The places of an answer that can fill the form, each named once. The answer comes
@@ -67,30 +82,6 @@ export function usablePlaces(answer) {
 }
 
 /**
- * The suggestion list, empty until the host types. The Location name input points at
- * it with `list` (composeForm.js).
- * @returns {HTMLDataListElement} - the list
- */
-export const buildPlaceSuggestionList = () =>
-  /** @type {HTMLDataListElement} */ (
-    createElementTree("datalist", { id: PLACE_SUGGESTIONS_LIST_ID })
-  );
-
-/**
- * Offer these places in the suggestion list, replacing what it offered.
- * @param {HTMLDataListElement} suggestionList - the list
- * @param {PlaceSuggestion[]} places - the places to offer
- * @returns {void}
- */
-export function showPlaceSuggestions(suggestionList, places) {
-  suggestionList.replaceChildren(
-    ...places.map((place) =>
-      createElementTree("option", { value: place.name }),
-    ),
-  );
-}
-
-/**
  * Fill the form's position from a picked place, and its address unless the host typed
  * one: an empty Address box, or one still holding an earlier pick's address, gets the
  * place's address (or is emptied when the place has none).
@@ -111,15 +102,6 @@ export function fillPlace(form, place, addressFilledEarlier = null) {
 }
 
 /**
- * The offered place with exactly this name: the one the host picked from the list.
- * @param {PlaceSuggestion[]} places - the places on offer
- * @param {string} typedName - the Location name box's value
- * @returns {PlaceSuggestion|undefined} - the place, or undefined when none is named so
- */
-export const findPickedPlace = (places, typedName) =>
-  places.find((place) => place.name === typedName.trim());
-
-/**
  * Create the request for places matching what was typed (GET /api/places?q=).
  * @param {{getJson?: (path: string, params?: object) => Promise<{data: unknown}>}}
  *   [api] - the AppView client (api.js)
@@ -136,40 +118,64 @@ export function createPlaceSearchRequest(api) {
 /**
  * Create the search that keeps the suggestion list in step with what is typed. Only
  * the newest search may fill the list: an older one that answers late is ignored.
- * @param {{suggestionList: HTMLDataListElement,
- *   searchPlaces: (query: string) => Promise<unknown>,
- *   onPlacesShown: (places: PlaceSuggestion[]) => void}} dependencies - the list, the
- *   place search (GET /api/places) and who learns which places are on offer
+ * Text too short to search empties the list without asking the backend.
+ * @param {{searchPlaces: (query: string) => Promise<unknown>,
+ *   onPlacesFound: (places: PlaceSuggestion[]) => void}} dependencies - the place
+ *   search (GET /api/places) and who receives the places to offer
  * @returns {(typedText: string) => Promise<void>} - searches for what was typed
  */
-export function createPlaceSearch({
-  suggestionList,
-  searchPlaces,
-  onPlacesShown,
-}) {
+export function createPlaceSearch({ searchPlaces, onPlacesFound }) {
   let newestSearchNumber = 0;
-  const showPlaces = (places) => {
-    showPlaceSuggestions(suggestionList, places);
-    onPlacesShown(places);
-  };
   return async (typedText) => {
     newestSearchNumber += 1;
     const searchNumber = newestSearchNumber;
-    const query = typedText.trim();
-    if (query.length < MIN_PLACE_QUERY_LENGTH) return showPlaces([]);
+    if (!isLongEnoughToSearch(typedText)) return onPlacesFound([]);
     let places = [];
     try {
-      places = usablePlaces(await searchPlaces(query));
+      places = usablePlaces(await searchPlaces(typedText.trim()));
     } catch {
       // Suggestions are a help: when the search is off or fails, none are offered.
     }
-    if (searchNumber === newestSearchNumber) showPlaces(places);
+    if (searchNumber === newestSearchNumber) onPlacesFound(places);
   };
 }
 
 /**
- * Offer places as the host types a location name, and fill the position when they
- * pick one.
+ * Open the list and search as the host types or comes back to the box, and close it
+ * when they leave. Typing waits for a pause (searchLater) before searching; text too
+ * short to search closes the list and drops what it offered at once.
+ * @param {import("./placeSuggestionList.js").PlaceListState} listState - the list
+ * @param {{searchNow: (typedText: string) => Promise<void>,
+ *   searchLater: {cancel(): void} & ((typedText: string) => void)}} searches - the
+ *   search, sent now or after the typing pause
+ * @returns {void}
+ */
+function wireLocationNameBox(listState, { searchNow, searchLater }) {
+  const { input } = listState;
+  let searchedText = null;
+  const searchForBox = () => {
+    const typedEnough = isLongEnoughToSearch(input.value);
+    setPlaceListOpen(listState, typedEnough);
+    if (!typedEnough) {
+      searchedText = null;
+      searchLater.cancel();
+      runInBackground(searchNow(input.value), PLACE_SEARCH_TASK_NAME);
+    } else if (input.value.trim() !== searchedText) {
+      searchedText = input.value.trim();
+      searchLater(input.value);
+    }
+  };
+  input.addEventListener("input", searchForBox);
+  input.addEventListener("focus", searchForBox);
+  input.addEventListener("blur", () => setPlaceListOpen(listState, false));
+  input.addEventListener("keydown", (keyEvent) =>
+    handlePlaceListKey(listState, keyEvent),
+  );
+}
+
+/**
+ * Offer places while the host types a location name in the box, and fill the
+ * position when they pick one.
  * @param {{form: HTMLFormElement,
  *   searchPlaces?: (query: string) => Promise<unknown>,
  *   onPlacePicked?: (place: PlaceSuggestion) => void,
@@ -184,34 +190,29 @@ export function wirePlaceSuggestions({
   onPlacePicked = () => {},
   delayMs = PLACE_SEARCH_DELAY_MS,
 }) {
-  const suggestionList = form.querySelector(`#${PLACE_SUGGESTIONS_LIST_ID}`);
-  const locationNameInput = form.elements.locationName;
-  if (
-    typeof searchPlaces !== "function" ||
-    !suggestionList ||
-    !locationNameInput
-  )
+  const list = form.querySelector(`#${PLACE_SUGGESTIONS_LIST_ID}`);
+  const input = form.elements.locationName;
+  if (typeof searchPlaces !== "function" || !list || !input)
     return { cancel: () => {} };
-  let placesOnOffer = [];
   let addressFilledEarlier = null;
-  const searchForTypedText = createPlaceSearch({
-    suggestionList,
-    searchPlaces,
-    onPlacesShown: (places) => {
-      placesOnOffer = places;
+  const listState = createPlaceListState({
+    input,
+    list,
+    onPick: (place) => {
+      searchLater.cancel();
+      addressFilledEarlier = fillPlace(form, place, addressFilledEarlier);
+      onPlacePicked(place);
     },
+  });
+  const searchNow = createPlaceSearch({
+    searchPlaces,
+    onPlacesFound: (places) => showPlaceOptions(listState, places),
   });
   const searchLater = debounce(
     (typedText) =>
-      runInBackground(searchForTypedText(typedText), PLACE_SEARCH_TASK_NAME),
+      runInBackground(searchNow(typedText), PLACE_SEARCH_TASK_NAME),
     delayMs,
   );
-  locationNameInput.addEventListener("input", () => {
-    const pickedPlace = findPickedPlace(placesOnOffer, locationNameInput.value);
-    if (!pickedPlace) return searchLater(locationNameInput.value);
-    searchLater.cancel();
-    addressFilledEarlier = fillPlace(form, pickedPlace, addressFilledEarlier);
-    onPlacePicked(pickedPlace);
-  });
+  wireLocationNameBox(listState, { searchNow, searchLater });
   return { cancel: searchLater.cancel };
 }

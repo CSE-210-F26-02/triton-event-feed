@@ -16,9 +16,10 @@ import { describeGroup } from "../../lexicon/eventView.js";
 import { LISTENER_LIMITS } from "../../lexicon/listenerSchema.js";
 import { buildDeleteConfirmation } from "../deleteConfirmation.js";
 import {
-  PLACE_SUGGESTIONS_LIST_ID,
-  buildPlaceSuggestionList,
-} from "./placeSuggestions.js";
+  PLACE_COMBOBOX_ATTRIBUTES,
+  buildPlaceField,
+} from "./placeSuggestionList.js";
+import { MIN_PLACE_QUERY_LENGTH } from "./placeSuggestions.js";
 
 /** The form's field names, in display order (also the order errors are focused in). */
 export const COMPOSE_FIELDS = Object.freeze([
@@ -69,8 +70,7 @@ const COORDINATES_HINT =
   "Needed for the map. Picking a suggested place or “Use my location” fills it in.";
 
 /** Help shown under the location name: it suggests places (placeSuggestions.js). */
-const LOCATION_NAME_HINT =
-  "Start typing a campus place to pick it from the suggestions.";
+const LOCATION_NAME_HINT = `Type ${MIN_PLACE_QUERY_LENGTH} or more characters of a campus place, then pick it from the suggestions.`;
 export const COORDINATES_HINT_ID = `${COMPOSE_ID_PREFIX}coordinates-hint`;
 
 /** Id of the delete confirmation's question (labels its alertdialog). */
@@ -136,9 +136,11 @@ export function describeDescriptionLength(description) {
  * @param {HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement} input - the input to
  *   wrap; its id, name, autocomplete and aria-describedby are set here
  * @param {string} [hint] - help text shown under the label, if any
+ * @param {HTMLElement} [control] - what is placed in the field, when it is more than
+ *   the input (the Location name box with its suggestion list); the input by default
  * @returns {HTMLDivElement} - the field's wrapper element
  */
-function field(name, label, input, hint) {
+function field(name, label, input, hint, control = input) {
   input.id = composeFieldId(name);
   input.name = name;
   input.setAttribute("autocomplete", COMPOSE_FIELD_AUTOCOMPLETE);
@@ -154,7 +156,7 @@ function field(name, label, input, hint) {
     createElementTree("label", { for: input.id }, label),
     hint &&
       createElementTree("p", { class: "hint", id: composeHintId(name) }, hint),
-    input,
+    control,
     createElementTree("p", { class: "field__error", id: composeErrorId(name) }),
   );
 }
@@ -246,20 +248,21 @@ const buildTimeFieldsRow = (event) =>
  */
 function buildLocationFields(event) {
   const eventLocation = event?.location || {};
+  const locationNameInput = createElementTree("input", {
+    required: true,
+    maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
+    value: eventLocation.name ?? "",
+    placeholder: "Price Center East",
+    ...PLACE_COMBOBOX_ATTRIBUTES,
+  });
   return [
     field(
       "locationName",
       "Location name",
-      createElementTree("input", {
-        required: true,
-        maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
-        value: eventLocation.name ?? "",
-        placeholder: "Price Center East",
-        list: PLACE_SUGGESTIONS_LIST_ID,
-      }),
+      locationNameInput,
       LOCATION_NAME_HINT,
+      buildPlaceField(locationNameInput),
     ),
-    buildPlaceSuggestionList(),
     field(
       "address",
       "Address (optional)",
