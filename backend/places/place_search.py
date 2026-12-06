@@ -3,33 +3,26 @@ Place search for the compose form's "Location name" box: turn what a host
 types ("price center") into named places in the deployment's area (the
 campus), each with its map position, so they need not look up coordinates.
 
-The places come from Photon (https://github.com/komoot/photon), a search
-service over OpenStreetMap data built for search-as-you-type. No place list
-is kept here: OpenStreetMap already maps the campus, and anyone can correct
-it there. The area is PLACE_SEARCH_BOUNDS and the endpoint PLACE_SEARCH_URL
-(config.py).
-
-Photon answers with GeoJSON: a FeatureCollection whose features each have a
-Point geometry ([longitude, latitude]) and OpenStreetMap properties (name,
-street, housenumber, osm_value such as "university" or "library"). Its
-answer is untrusted: a feature that is not a named point inside the area is
-skipped.
+The places come from Photon (places/photon.py), a search over OpenStreetMap
+data. No place list is kept here: OpenStreetMap already maps the campus,
+and anyone can correct it there. The area is PLACE_SEARCH_BOUNDS and the
+endpoint PLACE_SEARCH_URL (config.py). A feature that is not a named point
+inside the area is skipped.
 """
 
 from __future__ import annotations
 
-import math
-from typing import Any
-
 import httpx
 from pydantic import BaseModel
 
-from models import (
-    MAX_LATITUDE,
-    MAX_LONGITUDE,
-    MIN_LATITUDE,
-    MIN_LONGITUDE,
-    BoundingBox,
+from models import BoundingBox
+from places.photon import (
+    PHOTON_LANGUAGE,
+    FeatureProperties,
+    feature_parts,
+    features_of,
+    fetch_photon_answer,
+    text_property,
 )
 
 # Most suggestions one search returns (Photon's "limit"). Photon is asked
@@ -37,66 +30,18 @@ from models import (
 # dropped.
 MAX_PLACE_SUGGESTIONS = 8
 PHOTON_REQUESTED_RESULTS = 12
-# Language of the place names Photon answers with.
-PHOTON_LANGUAGE = "en"
 # OpenStreetMap keys left out: roads and bus stops share names with the
 # buildings they serve ("Geisel Library" is also a road), but are not
 # where an event takes place. Photon's osm_tag=!key excludes a key.
 EXCLUDED_OSM_KEYS = ("highway",)
 PHOTON_EXCLUDE_PREFIX = "!"
-# Seconds to wait for Photon before the search counts as failed.
-PHOTON_TIMEOUT_SECONDS = 5.0
-# How this app names itself to Photon. Photon's public instance, like other
-# OpenStreetMap services, refuses requests that do not say which app sends
-# them: httpx's default User-Agent ("python-httpx/...") gets 403 Forbidden.
-PLACE_SEARCH_APP_NAME = "TritonEventFeed"
-USER_AGENT_HEADER = "User-Agent"
 
-# The parts of Photon's GeoJSON answer that are read.
-FEATURES_KEY = "features"
-GEOMETRY_KEY = "geometry"
-PROPERTIES_KEY = "properties"
-COORDINATES_KEY = "coordinates"
-POINT_GEOMETRY_TYPE = "Point"
-GEOMETRY_TYPE_KEY = "type"
+# The properties of a Photon feature that a place is read from.
 NAME_PROPERTY = "name"
 HOUSE_NUMBER_PROPERTY = "housenumber"
 STREET_PROPERTY = "street"
 KIND_PROPERTY = "osm_value"
-# A Point's coordinates are [longitude, latitude].
-POINT_COORDINATE_COUNT = 2
 ADDRESS_PART_SEPARATOR = " "
-
-
-def place_search_user_agent(public_site_url: str | None) -> str:
-    """
-    The User-Agent sent to Photon: the app's name, and the site's address
-    when it has one, so Photon's operators know who sends the searches and
-    where to reach them (OpenStreetMap's usage policies ask for both).
-
-    :param public_site_url: the site's public address (PRODUCTION_SITE_URL),
-        or None (local development).
-    :returns: e.g. "TritonEventFeed (+https://events.example.edu)".
-    """
-    if not public_site_url:
-        return PLACE_SEARCH_APP_NAME
-    return f"{PLACE_SEARCH_APP_NAME} (+{public_site_url})"
-
-
-def place_search_headers(public_site_url: str | None) -> dict[str, str]:
-    """
-    The headers of every request to Photon.
-
-    :param public_site_url: the site's public address, or None.
-    :returns: the headers by name (the User-Agent).
-    """
-    return {USER_AGENT_HEADER: place_search_user_agent(public_site_url)}
-
-
-class PlaceSearchError(Exception):
-    """
-    Photon answered with something that is not a GeoJSON FeatureCollection.
-    """
 
 
 class PlaceSuggestion(BaseModel):
@@ -143,21 +88,7 @@ def photon_query_parameters(
     }
 
 
-def _text_property(properties: dict[str, Any], key: str) -> str | None:
-    """
-    One text property of a feature, trimmed.
-
-    :param properties: the feature's properties.
-    :param key: the property's name, e.g. "street".
-    :returns: the text, or None when it is missing, not text or blank.
-    """
-    value = properties.get(key)
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip()
-
-
-def _street_address(properties: dict[str, Any]) -> str | None:
+def _street_address(properties: FeatureProperties) -> str | None:
     """
     A feature's street address: its house number and street, or the street
     alone.
@@ -165,44 +96,12 @@ def _street_address(properties: dict[str, Any]) -> str | None:
     :param properties: the feature's properties.
     :returns: e.g. "9500 Gilman Drive", or None without a street.
     """
-    street = _text_property(properties, STREET_PROPERTY)
+    street = text_property(properties, STREET_PROPERTY)
     if street is None:
         return None
-    house_number = _text_property(properties, HOUSE_NUMBER_PROPERTY)
+    house_number = text_property(properties, HOUSE_NUMBER_PROPERTY)
     address_parts = [part for part in (house_number, street) if part]
     return ADDRESS_PART_SEPARATOR.join(address_parts)
-
-
-def _point_position(geometry: object) -> tuple[float, float] | None:
-    """
-    The latitude and longitude of a GeoJSON Point.
-
-    :param geometry: the feature's geometry (untrusted).
-    :returns: (latitude, longitude), or None when it is not a Point with two
-        finite, in-range numbers.
-    """
-    if not isinstance(geometry, dict):
-        return None
-    coordinates = geometry.get(COORDINATES_KEY)
-    if (
-        geometry.get(GEOMETRY_TYPE_KEY) != POINT_GEOMETRY_TYPE
-        or not isinstance(coordinates, list)
-        or len(coordinates) != POINT_COORDINATE_COUNT
-    ):
-        return None
-    longitude, latitude = coordinates
-    numbers = (longitude, latitude)
-    if not all(
-        isinstance(number, int | float) and not isinstance(number, bool)
-        for number in numbers
-    ) or not all(math.isfinite(number) for number in numbers):
-        return None
-    if not (
-        MIN_LATITUDE <= latitude <= MAX_LATITUDE
-        and MIN_LONGITUDE <= longitude <= MAX_LONGITUDE
-    ):
-        return None
-    return float(latitude), float(longitude)
 
 
 def place_from_feature(feature: object) -> PlaceSuggestion | None:
@@ -213,14 +112,12 @@ def place_from_feature(feature: object) -> PlaceSuggestion | None:
     :returns: the place, or None when the feature has no name or is not a
         valid point.
     """
-    if not isinstance(feature, dict):
+    parts = feature_parts(feature)
+    if parts is None:
         return None
-    properties = feature.get(PROPERTIES_KEY)
-    if not isinstance(properties, dict):
-        return None
-    name = _text_property(properties, NAME_PROPERTY)
-    position = _point_position(feature.get(GEOMETRY_KEY))
-    if name is None or position is None:
+    properties, position = parts
+    name = text_property(properties, NAME_PROPERTY)
+    if name is None:
         return None
     latitude, longitude = position
     return PlaceSuggestion(
@@ -228,7 +125,7 @@ def place_from_feature(feature: object) -> PlaceSuggestion | None:
         address=_street_address(properties),
         lat=latitude,
         lng=longitude,
-        kind=_text_property(properties, KIND_PROPERTY),
+        kind=text_property(properties, KIND_PROPERTY),
     )
 
 
@@ -261,9 +158,7 @@ def suggestions_from_answer(
     :returns: the suggestions.
     :raises PlaceSearchError: when the answer has no list of features.
     """
-    features = answer.get(FEATURES_KEY) if isinstance(answer, dict) else None
-    if not isinstance(features, list):
-        raise PlaceSearchError("place search answered without features")
+    features = features_of(answer)
     suggestions_by_name: dict[str, PlaceSuggestion] = {}
     for feature in features:
         place = place_from_feature(feature)
@@ -291,14 +186,7 @@ async def search_places(
         an error status.
     :raises PlaceSearchError: when Photon's answer is not GeoJSON.
     """
-    response = await client.get(
-        search_url,
-        params=photon_query_parameters(query, bounds),
-        timeout=PHOTON_TIMEOUT_SECONDS,
+    answer = await fetch_photon_answer(
+        client, search_url, photon_query_parameters(query, bounds)
     )
-    response.raise_for_status()
-    try:
-        answer = response.json()
-    except ValueError as error:
-        raise PlaceSearchError("place search answered with no JSON") from error
     return suggestions_from_answer(answer, bounds)

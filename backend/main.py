@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from api import (
+    addresses,
     dev,
     events,
     groups,
@@ -101,6 +102,7 @@ API_ROUTERS = (
     subscriptions.router,
     imports.router,
     places.router,
+    addresses.router,
     dev.router,
     # Before the frontend mount, which would otherwise serve every path.
     oauth.router,

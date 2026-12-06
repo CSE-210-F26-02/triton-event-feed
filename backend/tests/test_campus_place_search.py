@@ -16,11 +16,8 @@ from places.campus_place_search import (
     suggest_campus_places,
     with_room,
 )
-from places.place_search import (
-    MAX_PLACE_SUGGESTIONS,
-    PlaceSearchError,
-    PlaceSuggestion,
-)
+from places.photon import PlaceSearchError
+from places.place_search import MAX_PLACE_SUGGESTIONS, PlaceSuggestion
 from store.sqlite import SqliteStore
 
 UCSD_BOUNDS = BoundingBox(

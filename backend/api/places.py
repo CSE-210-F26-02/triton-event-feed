@@ -18,12 +18,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from api.deps import get_app_settings, get_campus_building_directory
 from config import Settings
 from places.campus_place_search import suggest_campus_places
-from places.place_search import (
-    PlaceSearchError,
-    PlaceSuggestion,
-    place_search_headers,
-    search_places,
-)
+from places.photon import PlaceSearchError, place_search_headers
+from places.place_search import PlaceSuggestion, search_places
 from store.base import CampusBuildingDirectory
 
 router = APIRouter(prefix="/api")

@@ -18,11 +18,8 @@ from collections.abc import Awaitable, Callable
 import httpx
 
 from models import BoundingBox, CampusBuilding
-from places.place_search import (
-    MAX_PLACE_SUGGESTIONS,
-    PlaceSearchError,
-    PlaceSuggestion,
-)
+from places.photon import PlaceSearchError
+from places.place_search import MAX_PLACE_SUGGESTIONS, PlaceSuggestion
 from places.room_query import RoomQuery, name_with_room, parse_room_query
 from store.base import CampusBuildingDirectory
 
