@@ -1,0 +1,9 @@
+{
+  "description": "A name of exactly 100 characters (maxGraphemes) is allowed.",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

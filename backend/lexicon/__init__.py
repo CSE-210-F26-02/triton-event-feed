@@ -13,13 +13,14 @@ or raises a subclass of InvalidRecord listing them.
 
 Layout: schema_checker.py applies a lexicon file's rules by walking its
 JSON; extra_rules.py holds the rules a lexicon cannot express;
-record_validator.py runs both for one record type; event.py, listener.py
-and subscription.py only pick the lexicon and extra rules. common.py says
-why no library is used.
+record_validator.py runs both for one record type; event.py, group.py,
+listener.py and subscription.py only pick the lexicon and extra rules.
+common.py says why no library is used.
 """
 
 from .common import InvalidRecord
 from .event import InvalidEventRecord, parse_event, validate_event
+from .group import InvalidGroupRecord, parse_group, validate_group
 from .listener import InvalidListenerRecord, parse_listener, validate_listener
 from .subscription import (
     InvalidSubscriptionRecord,
@@ -29,13 +30,16 @@ from .subscription import (
 
 __all__ = [
     "InvalidEventRecord",
+    "InvalidGroupRecord",
     "InvalidListenerRecord",
     "InvalidRecord",
     "InvalidSubscriptionRecord",
     "parse_event",
+    "parse_group",
     "parse_listener",
     "parse_subscription",
     "validate_event",
+    "validate_group",
     "validate_listener",
     "validate_subscription",
 ]

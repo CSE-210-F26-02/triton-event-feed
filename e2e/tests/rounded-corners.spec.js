@@ -11,13 +11,21 @@ import {
   unevenCorners,
   unevenCornersOn,
 } from "./cornerGeometry.js";
-import { detailPane } from "./helpers.js";
+import { card, detailPane } from "./helpers.js";
 
 /** A laptop and a common phone. */
 const SCREEN_SIZES = [
   { width: 1280, height: 900 },
   { width: 390, height: 844 },
 ];
+
+/**
+ * The mock event the demo account hosts (frontend/src/stubs/mockEventDefinitions.js
+ * TACO_TUESDAY): it has coordinates (so "Get directions" and a map) and, being the
+ * demo account's own, a Delete button. Opened by name because the feed's order
+ * changes with the time of day.
+ */
+const DEMO_HOSTED_EVENT = "Taco Tuesday at Price Center";
 
 /** A radius no frontend/styles.css container uses, to bend the filter card's corners. */
 const BENT_RADIUS = "3px";
@@ -36,19 +44,14 @@ async function openMockFeed(page) {
 }
 
 /**
- * Open the first event's detail pane, then its "Get directions" menu and its delete
- * confirmation, measuring each.
+ * Open the demo account's event's detail pane, then its "Get directions" menu and its
+ * delete confirmation, measuring each.
  * @param {import('@playwright/test').Page} page - the app page
  * @param {(screen: string) => Promise<void>} check - measures the page as it is now
  * @returns {Promise<void>} - resolves once every detail screen is measured
  */
 async function checkDetailScreens(page, check) {
-  await page
-    .locator("article.card")
-    .first()
-    .getByRole("button")
-    .first()
-    .click();
+  await card(page, DEMO_HOSTED_EVENT).getByRole("button").first().click();
   const detail = detailPane(page);
   await detail.getByRole("heading").first().waitFor();
   await check("event detail pane");

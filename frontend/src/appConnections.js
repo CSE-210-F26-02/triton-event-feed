@@ -10,12 +10,15 @@
  *     when it shows that event;
  *   - eventSaved: the event is shown at once (showSavedEvent), before it is indexed;
  *   - eventDeleted: the event is removed, and the detail pane closed when it showed it;
+ *   - groupCreated: the new group's page opens at once (showCreatedGroup), before it is
+ *     indexed;
  *   - the browser coming back online: the events reload when they were a saved copy or
  *     failed, and the live notifications reconnect.
  * @module appConnections
  */
 import { pendingEventView, upsertEvent } from "./events/eventList.js";
 import { runInBackground } from "./util.js";
+import { createdGroupView } from "./views/group/deferredGroupPageView.js";
 
 /**
  * Wait before re-fetching after a write, so Jetstream has had time to deliver the new
@@ -27,6 +30,14 @@ export const INDEXER_RECONCILE_DELAY_MS = 1500;
 export const EVENT_POSTED_MESSAGE = "Event posted.";
 export const EVENT_SAVED_MESSAGE = "Event saved.";
 export const EVENT_DELETED_MESSAGE = "Event deleted.";
+
+/**
+ * Toast after the group form created a group (#17).
+ * @param {string} groupName - the new group's name
+ * @returns {string} - e.g. "Created group “UCSD Hiking Club”."
+ */
+export const groupCreatedMessage = (groupName) =>
+  `Created group “${groupName}”.`;
 
 /** The window event fired when the browser regains its network connection. */
 const ONLINE_EVENT_NAME = "online";
@@ -66,6 +77,29 @@ export function showSavedEvent(savedEvent, app) {
   toast(savedEvent.isNew ? EVENT_POSTED_MESSAGE : EVENT_SAVED_MESSAGE);
   router.openEvent(pendingEvent.uri);
   setTimeout(() => reconcileWithIndexer(app), INDEXER_RECONCILE_DELAY_MS);
+}
+
+/**
+ * Show a just-created group right away (#17): open its page from what was written, then,
+ * after INDEXER_RECONCILE_DELAY_MS, reload the group choices of the filter bar and the
+ * group's page from the AppView, which has indexed it by then.
+ * @param {{uri: string, cid?: string, record: object}} createdGroup - what the group
+ *   form wrote
+ * @param {import('./app.js').BuiltApp} app - the services and the group page
+ * @returns {void}
+ */
+export function showCreatedGroup(createdGroup, { services, groupPage }) {
+  const { toast, router, writers, events } = services;
+  const writer = writers.current();
+  if (writer)
+    groupPage.rememberCreatedGroup(createdGroupView(createdGroup, writer));
+  toast(groupCreatedMessage(createdGroup.record.name));
+  router.openGroup(createdGroup.uri);
+  setTimeout(() => {
+    runInBackground(events.loadFacets(), "Reloading tags and groups");
+    if (groupPage.currentUri === createdGroup.uri)
+      runInBackground(groupPage.open(createdGroup.uri), "Refreshing the group");
+  }, INDEXER_RECONCILE_DELAY_MS);
 }
 
 /**
@@ -143,6 +177,9 @@ export function connectSignals(app, { eventTarget = globalThis.window } = {}) {
   signals.eventSaved.subscribe((savedEvent) => showSavedEvent(savedEvent, app));
   signals.eventDeleted.subscribe((deletedUri) =>
     handleEventDeleted(app, deletedUri),
+  );
+  signals.groupCreated.subscribe((createdGroup) =>
+    showCreatedGroup(createdGroup, app),
   );
   store.subscribe(() => app.render());
   eventTarget.addEventListener(ONLINE_EVENT_NAME, () => handleBackOnline(app));

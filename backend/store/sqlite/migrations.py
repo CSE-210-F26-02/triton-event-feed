@@ -20,7 +20,9 @@ import json
 import sqlite3
 from collections.abc import Callable
 
+from atproto_ids import is_own_group
 from models import EventRecord
+from store.sqlite.event_rows import record_json
 from store.sqlite.search_text import build_search_text
 
 type MigrationStep = Callable[[sqlite3.Connection], None]
@@ -134,11 +136,43 @@ def rename_columns_to_descriptive_names(
             )
 
 
+def drop_foreign_group_links(connection: sqlite3.Connection) -> None:
+    """
+    Version 5: events keep only groups their own author created (#17).
+
+    Before groups were indexed, an event's group could name any record. The
+    ingest now drops a group the event's author does not own; this step
+    applies the same rule (atproto_ids.is_own_group) to the events already
+    indexed, removing the group from both the group_uri column and the stored
+    record. The events themselves stay indexed.
+
+    :param connection: the database, inside this step's transaction.
+    """
+    if not table_exists(connection, "events"):
+        return
+    rows = connection.execute(
+        "SELECT uri, author_did, group_uri, record FROM events"
+        " WHERE group_uri IS NOT NULL"
+    ).fetchall()
+    for row in rows:
+        if is_own_group(row["group_uri"], row["author_did"]):
+            continue
+        record = EventRecord.model_validate(json.loads(row["record"]))
+        connection.execute(
+            "UPDATE events SET group_uri = NULL, record = ? WHERE uri = ?",
+            (
+                record_json(record.model_copy(update={"group": None})),
+                row["uri"],
+            ),
+        )
+
+
 # Upgrade steps by the layout version they produce, applied in order.
 MIGRATIONS: dict[int, MigrationStep] = {
     2: upgrade_to_nested_lexicon,
     3: add_address_to_search_text,
     4: rename_columns_to_descriptive_names,
+    5: drop_foreign_group_links,
 }
 # The layout version a database has once it is open.
 SCHEMA_VERSION = max(MIGRATIONS)

@@ -8,6 +8,7 @@ The interface is split by role, so a consumer can ask for only what it uses
 (and a test fake only has to implement that):
 
   * EventIndex: events, their announcements, and tag/group counts.
+  * GroupIndex: group records (named collections of events).
   * ListenerIndex: hosts' listener records.
   * SubscriptionIndex: who follows which event.
   * NotificationLog: saved notifications.
@@ -34,6 +35,7 @@ from models import (
     EventQuery,
     EventUpdate,
     IndexedEvent,
+    IndexedGroup,
     Listener,
     Notification,
     Page,
@@ -166,6 +168,70 @@ class EventIndex(Protocol):
 
         :param event_uri: the event's id (its AT URI).
         :returns: the announcements.
+        """
+        pass
+
+
+class GroupIndex(Protocol):
+    """
+    Group records: named collections of events, such as a campus club.
+    """
+
+    @abstractmethod
+    def upsert_group(self, group: IndexedGroup) -> UpsertResult:
+        """
+        Insert or replace a group; report whether anything changed. The
+        stored indexed_at is kept when the group already exists.
+
+        :param group: the group to store.
+        :returns: "created" for a new group, "updated" for a changed one, or
+            "unchanged" when the stored copy is identical.
+        """
+        pass
+
+    @abstractmethod
+    def get_group(self, uri: str) -> IndexedGroup | None:
+        """
+        Look up one group.
+
+        :param uri: the group record's AT URI.
+        :returns: the group, or None when it is not in the index.
+        """
+        pass
+
+    @abstractmethod
+    def delete_group(self, uri: str) -> bool:
+        """
+        Delete a group. Its events keep pointing at it and are shown under
+        the group's record key (models.group_label) from then on.
+
+        :param uri: the group record's AT URI.
+        :returns: True when the group existed.
+        """
+        pass
+
+    @abstractmethod
+    def list_group_records(
+        self, author_did: str | None = None, limit: int | None = None
+    ) -> list[IndexedGroup]:
+        """
+        Return the indexed groups, optionally only one account's.
+
+        :param author_did: only groups created by this account, or None for
+            every group.
+        :param limit: return at most this many (None: no limit).
+        :returns: the groups, ordered by name, then AT URI.
+        """
+        pass
+
+    @abstractmethod
+    def group_names(self, group_uris: list[str]) -> dict[str, str]:
+        """
+        Look up the names of several groups at once (e.g. for one page of
+        events).
+
+        :param group_uris: the groups' AT URIs.
+        :returns: name by AT URI, for the groups that are in the index.
         """
         pass
 
@@ -396,6 +462,7 @@ class JetstreamStore(CursorStore, ListenerIndex, Protocol):
 
 class EventStore(
     EventIndex,
+    GroupIndex,
     ListenerIndex,
     SubscriptionIndex,
     NotificationLog,

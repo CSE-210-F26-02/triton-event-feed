@@ -1,15 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   EVENT_ROUTE_PREFIX,
+  GROUP_ROUTE_PREFIX,
   SUBSCRIPTIONS_ROUTE,
   createRouter,
   eventHash,
+  groupHash,
   parseHash,
   shareUrl,
 } from "../src/router.js";
 import { sampleEvent } from "./helpers.js";
 
 const EVENT_URI = sampleEvent().uri; // at://did:plc:abc/app.communitymap.event/3kabc
+const GROUP_URI = sampleEvent().group.uri; // at://did:plc:abc/app.communitymap.group/triton-eats
 
 describe("router.eventHash / parseHash", () => {
   it("builds a readable hash from the record's DID and rkey", () => {
@@ -53,6 +56,34 @@ describe("router.eventHash / parseHash", () => {
     expect(shareUrl(EVENT_URI, location)).toBe(
       "https://map.example/app/?x=1#/event/did:plc:abc/3kabc",
     );
+  });
+});
+
+describe("router.groupHash / parseHash (group pages, #17)", () => {
+  it("builds a readable hash from the group record's DID and rkey, and round-trips", () => {
+    expect(groupHash(GROUP_URI)).toBe(
+      `${GROUP_ROUTE_PREFIX}did:plc:abc/triton-eats`,
+    );
+    expect(parseHash(groupHash(GROUP_URI))).toEqual({
+      view: "group",
+      uri: GROUP_URI,
+    });
+  });
+
+  it("rejects URIs that are not groups, and events are not groups", () => {
+    expect(groupHash(EVENT_URI)).toBeNull();
+    expect(groupHash("not a uri")).toBeNull();
+    expect(eventHash(GROUP_URI)).toBeNull();
+  });
+
+  it("treats malformed group routes as not found (uri: null)", () => {
+    for (const hash of [
+      `${GROUP_ROUTE_PREFIX}did:plc:abc`,
+      `${GROUP_ROUTE_PREFIX}did:plc:abc/a/b`,
+      `${GROUP_ROUTE_PREFIX}not-a-did/key`,
+      `${GROUP_ROUTE_PREFIX}did:plc:abc/%E0%A4%A`,
+    ])
+      expect(parseHash(hash)).toEqual({ view: "group", uri: null });
   });
 });
 
@@ -125,6 +156,22 @@ describe("router.createRouter", () => {
     expect(router.current()).toEqual({ view: "subscriptions" });
     const calls = onChange.mock.calls.length;
     router.openSubscriptions(); // already there: re-syncs instead of a no-op
+    expect(onChange).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("navigates to a group's page, and ignores URIs that are not groups", () => {
+    const onChange = vi.fn();
+    const browserWindow = fakeWindow();
+    const router = createRouter({ win: browserWindow });
+    router.start(onChange);
+    router.openGroup(GROUP_URI);
+    expect(browserWindow.location.hash).toBe(groupHash(GROUP_URI));
+    expect(router.current()).toEqual({ view: "group", uri: GROUP_URI });
+    const calls = onChange.mock.calls.length;
+    router.openGroup(GROUP_URI); // already there: re-syncs, so the page reloads
+    expect(onChange).toHaveBeenCalledTimes(calls + 1);
+    router.openGroup(EVENT_URI);
+    expect(browserWindow.location.hash).toBe(groupHash(GROUP_URI));
     expect(onChange).toHaveBeenCalledTimes(calls + 1);
   });
 

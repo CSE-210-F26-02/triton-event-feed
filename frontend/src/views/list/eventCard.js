@@ -11,14 +11,17 @@ import { displayStatus, isEnded, isUpdated } from "../../events/eventStatus.js";
 import { describeGroup } from "../../lexicon/eventView.js";
 import {
   openEventFocusKey,
+  openGroupFocusKey,
   subscribeFocusKey,
   tagFilterFocusKey,
 } from "../focusKeys.js";
+import { renderGroupLabel } from "../group/groupLink.js";
 import { renderStatusBadges } from "../statusBadges.js";
 import { renderSubscribeButton } from "../subscribeButton.js";
 
 /**
  * @typedef {{onOpen?: (uri: string) => void, onTagClick?: (tag: string) => void,
+ *   onOpenGroup?: (groupUri: string) => void,
  *   onToggleSubscribe?: (event: object) => void, activeTags?: string[],
  *   subscribed?: Set<string>, locale?: string, timeZone?: string, now?: Date,
  *   idPrefix?: string}} CardOptions
@@ -134,21 +137,23 @@ export function renderCardLocation(event) {
 }
 
 /**
- * Group line on a card. Lexicon strongRef groups keep their record URI on the element
- * (data-group-uri) so #17 can replace the placeholder label with the group's name.
- * @param {unknown} groupReference - the event's group (a strongRef, or nothing)
+ * Group line on a card: the group's name (#17), which opens the group's page when the
+ * card has an onOpenGroup handler. The group record's URI is kept on the element
+ * (data-group-uri).
+ * @param {object} event - an EventView (its `group` strongRef and `groupName`)
+ * @param {CardOptions} [options] - the group link's handler
  * @returns {HTMLElement|null} - the group line, or null when there is no group
  */
-export function renderCardGroup(groupReference) {
-  const group = describeGroup(groupReference);
+export function renderCardGroup(event, { onOpenGroup } = {}) {
+  const group = describeGroup(event?.group, event?.groupName);
   if (!group) return null;
   return createElementTree(
     "p",
-    {
-      class: "card__group",
-      dataset: group.uri ? { groupUri: group.uri } : null,
-    },
-    group.label,
+    { class: "card__group", dataset: { groupUri: group.uri } },
+    renderGroupLabel(group, {
+      onOpenGroup,
+      focusKey: openGroupFocusKey(event.uri),
+    }),
   );
 }
 
@@ -233,7 +238,7 @@ export function renderCard(event, options = {}) {
     renderCardTitle(event, titleId, options.onOpen),
     renderCardTime(event, options),
     renderCardLocation(event),
-    renderCardGroup(event.group),
+    renderCardGroup(event, options),
     renderCardTags(event, options),
     renderCardActions(event, ended, options),
   );

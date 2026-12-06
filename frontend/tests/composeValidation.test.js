@@ -23,6 +23,7 @@ const VALID_VALUES = Object.freeze({
   address: "",
   lat: "32.8812",
   lng: "-117.2375",
+  group: "",
   tags: "",
   hashtag: "",
 });
@@ -77,11 +78,11 @@ describe("editBaseFor", () => {
     expect(editBaseFor(undefined)).toEqual({});
   });
 
-  it("keeps the edited event's creation time (or index time), group and times", () => {
+  it("keeps the edited event's creation time (or index time) and times, not its group", () => {
+    // The group comes from the form's group choice, which starts on the event's group.
     const event = sampleEvent();
     expect(editBaseFor(event)).toEqual({
       createdAt: event.createdAt ?? event.indexedAt,
-      group: event.group,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
     });

@@ -13,6 +13,7 @@ import { runInBackground } from "./util.js";
  * @property {{render(options: object): void}} listView - the event list
  * @property {{show(events: object[]): Promise<void>}} map - the map markers
  * @property {{refreshActions(): void}} detail - the open event's buttons
+ * @property {{refresh(): void}} groupPage - the open group's page (#17)
  * @property {{refresh(): Promise<void>}} subscriptionsPage - My subscriptions
  */
 
@@ -21,8 +22,10 @@ import { runInBackground } from "./util.js";
  * @param {{store: import('./store.js').Store<object>,
  *   events: ReturnType<typeof import('./events/eventsController.js').createEventsController>,
  *   views: RenderedViews, openEvent: (uri: string) => void,
+ *   openGroup: (groupUri: string) => void,
  *   toggleSubscribe: (event: object) => void}} dependencies - the state, the events
- *   controller, the views to draw, and what clicking an event or Subscribe does
+ *   controller, the views to draw, and what clicking an event, a group or Subscribe
+ *   does
  * @returns {() => void} - redraws everything for the current state
  */
 export function createAppRenderer({
@@ -30,6 +33,7 @@ export function createAppRenderer({
   events,
   views,
   openEvent,
+  openGroup,
   toggleSubscribe,
 }) {
   const changeTag = (tag) =>
@@ -54,12 +58,14 @@ export function createAppRenderer({
       activeTags: state.filters.tags,
       subscribed: state.subscribed,
       onOpen: openEvent,
+      onOpenGroup: openGroup,
       onTagClick: changeTag,
       onToggleSubscribe: toggleSubscribe,
       sort: state.filters.sort,
     });
     runInBackground(views.map.show(shownEvents), "Showing events on the map");
     views.detail.refreshActions();
+    views.groupPage.refresh();
     runInBackground(
       views.subscriptionsPage.refresh(),
       "Refreshing My subscriptions",

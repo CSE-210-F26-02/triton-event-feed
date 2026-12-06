@@ -34,7 +34,7 @@ Every login method implements one interface, `LoginMethod` (`frontend/src/login/
 
 Both methods are offered everywhere: on the live site, in `?mock` preview mode (where "Log in with Bluesky" uses an in-browser stand-in, `frontend/src/stubs/mockOAuth.js`, and both methods log in to the same fake account server), and on the `frontend/auth/demo/login.html` page (a bare page that drives the same `LoginMethods`; open it on the Vite dev server at `http://127.0.0.1:<port>`). The rest of the app only talks to the interface, and the login dialog builds one tab per method from its `form` description. **To add a login method:** write a class that `extends LoginMethod`, add it to `createLoginMethods()` in `frontend/src/login/loginMethodsFactory.js`, and add it to `IMPLEMENTATIONS` in `frontend/tests/loginMethod.test.js` so the shared contract tests check it.
 
-The app asks only for the scopes it needs: `atproto` plus writing its own three record types (`app.communitymap.event`, `.listener`, `.subscription`). They are defined once, in `shared/oauth-client-metadata.json`, which both the frontend and the backend read.
+The app asks only for the scopes it needs: `atproto` plus writing its own four record types (`app.communitymap.event`, `.group`, `.listener`, `.subscription`). They are defined once, in `shared/oauth-client-metadata.json`, which both the frontend and the backend read.
 
 **Local development.** Open the site at **`http://127.0.0.1:<port>`**, not `localhost`: the OAuth spec only lets a PDS redirect back to the IP address, and the login cannot finish on a different origin (the app says so if you try). Locally the app uses a "loopback" client id that carries its scope and redirect URI itself, so nothing needs hosting.
 

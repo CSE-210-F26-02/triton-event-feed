@@ -19,6 +19,7 @@
  */
 import { BROWSER_STORAGE_KEY_PREFIX } from "../browserStorageKeyPrefix.js";
 import { EVENT_NSID } from "../lexicon/eventSchema.js";
+import { GROUP_NSID } from "../lexicon/groupSchema.js";
 import { LISTENER_NSID } from "../lexicon/listenerSchema.js";
 import {
   createLazyLoader,
@@ -149,6 +150,7 @@ function createCommitSender(api, demoDid) {
  *   createEvent(record: object): Promise<{uri: string, cid: string}>,
  *   updateEvent(recordKey: string, record: object): Promise<{uri: string, cid: string}>,
  *   deleteEvent(recordKey: string): Promise<{uri: string}>,
+ *   createGroup(record: object): Promise<{uri: string, cid: string}>,
  *   createListener(eventUri: string, hashtag: string):
  *     Promise<{uri: string, cid: string}>}} - the writer
  * @throws {TypeError} when api has no postDevRecord function
@@ -180,6 +182,13 @@ export function createDevWriter({ api, storage = getStorage("localStorage") }) {
       ),
     deleteEvent: (recordKey) =>
       sendCommit(COMMIT_OPERATIONS.delete, EVENT_NSID, recordKey),
+    createGroup: (record) =>
+      sendCommit(
+        COMMIT_OPERATIONS.create,
+        GROUP_NSID,
+        generateTimestampRecordKey(),
+        { ...record, $type: GROUP_NSID },
+      ),
     createListener: (eventUri, hashtag) =>
       sendCommit(
         COMMIT_OPERATIONS.create,

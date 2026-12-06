@@ -1,0 +1,10 @@
+{
+  "description": "Fields the lexicon does not list are ignored, so later versions can add optional ones.",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "UCSD Hiking Club",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z",
+    "website": "https://example.com"
+  }
+}

@@ -10,6 +10,7 @@ from lexicon.common import InvalidRecord
 from lexicon.extra_rules import (
     check_event_coordinates,
     check_event_ends_after_it_starts,
+    check_group_name_is_not_blank,
     check_listener_hashtag_is_not_blank,
     check_listener_subject_is_an_event,
     check_subscription_subject_is_an_event,
@@ -211,3 +212,16 @@ def test_record_validator_parse_wraps_model_errors():
     with pytest.raises(InvalidNoteRecord) as refusal:
         NOTE_VALIDATOR.parse(note, ListenerRecord, InvalidNoteRecord)
     assert len(refusal.value.problems) == 1
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+def test_a_blank_group_name_is_refused(name):
+    assert check_group_name_is_not_blank({"name": name}) == [
+        "name must contain more than spaces"
+    ]
+
+
+@pytest.mark.parametrize("name", ["ACM", "  ACM  ", None, 42])
+def test_a_named_group_or_a_name_the_lexicon_already_refused_passes(name):
+    # None and 42 are reported by the lexicon check, not by this rule.
+    assert check_group_name_is_not_blank({"name": name}) == []

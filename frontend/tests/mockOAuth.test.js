@@ -106,6 +106,25 @@ describe("stubs/mockOAuth", () => {
     expect(await recordWriterFor(method).listSubscriptions()).toHaveLength(1);
   });
 
+  it("signs in with a fresh, non-empty throwaway password each time", async () => {
+    const recordingPdsFetch = vi.fn(
+      createMockPdsFetch({ tokens: TOKENS, storage: memoryStorage() }),
+    );
+    const { create } = setup({ pdsFetch: recordingPdsFetch });
+    const numberOfSignIns = 2;
+    for (let signInCount = 0; signInCount < numberOfSignIns; signInCount += 1) {
+      await create().startOAuthLogin(HANDLE);
+      expect((await create().oAuthRestore()).loggedIn).toBe(true);
+    }
+    const sentPasswords = recordingPdsFetch.mock.calls
+      .map(([, requestInit]) => JSON.parse(requestInit?.body ?? "{}"))
+      .filter((requestBody) => "password" in requestBody)
+      .map((requestBody) => requestBody.password);
+    expect(sentPasswords).toHaveLength(numberOfSignIns);
+    expect(sentPasswords.every((password) => password.length > 0)).toBe(true);
+    expect(sentPasswords[0]).not.toBe(sentPasswords[1]);
+  });
+
   it("needs the fake PDS", () => {
     expect(() => createMockOAuthProvider({})).toThrow(TypeError);
   });

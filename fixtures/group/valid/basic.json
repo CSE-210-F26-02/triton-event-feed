@@ -1,0 +1,9 @@
+{
+  "description": "A campus club with a name and a description.",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "UCSD Hiking Club",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}
