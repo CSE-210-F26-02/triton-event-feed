@@ -72,7 +72,7 @@ Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstre
 
 Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test` (CI also runs `ruff check`, `ruff format --check`, `pyright -p ..`, `npm run lint` and `npm run format-check`)
 
-Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 35,000 bytes) or the service worker (`dist/sw.js`, 4,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
+Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 35,000 bytes) or the service worker (`dist/sw.js`, 6,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
 
 User-story tests (Playwright). `serve.sh` builds the frontend and starts its own seeded backend on :8100 (`backend/seed.py`); the stories that log in answer the AT Protocol servers (handle resolvers, PLC directory, PDS, OAuth server) with route-intercepted fakes (`e2e/tests/mockPasswordPds.js`, `e2e/tests/mockOAuthServer.js`), so tests never touch a real Bluesky account:
 ```bash
@@ -95,12 +95,24 @@ In CI the same tests run on every pull request; when one fails, CI goes red and 
 | Event indexing create/update/delete lifecycle (simulated PDS commits) | `e2e/tests/indexer.spec.js` |
 | Tourist Timmy gets directions (Google Maps, Apple Maps, OpenStreetMap, copy coordinates), also from a map pin; a student adds an event to their calendar (.ics or Google Calendar), never for an expired event | `e2e/tests/directions-and-calendar.spec.js` |
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
-| Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
+| Poor WiFi / offline (#30): the app shell, the feed, an event viewed earlier and map tiles still show offline with the offline banner; Create event and Subscribe explain they need a connection; back online, the banner goes and fresh events load; the app is installable; the date filter works from the cached list | `e2e/tests/offline.spec.js` |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
 | Log in with a Bluesky app password: handle and avatar in the header, password never stored, "Dev login" notice, settings link, wrong password, unknown handle, server down, stays logged in after a reload, log out, then Create event and Subscribe ask to log in | `e2e/tests/app-password-login.spec.js` (fake account servers: `e2e/tests/mockPasswordPds.js`) |
 | Publish an event and subscribe to it before it is indexed | `e2e/tests/publish-and-subscribe.spec.js` |
 | Small phones (280px and 320px wide): every button fits, nothing scrolls sideways | `e2e/tests/mobile-layout.spec.js` |
 | Security: the page breaks no rule of its policy (feed, map, forms, demo, Bluesky login); a tampered map library is refused | `e2e/tests/security.spec.js` |
+
+## Load times
+
+How long until the feed is usable (the first event card is on screen), PRD 3.1.2. Each profile is the median of 5 visits; *stable* and *slow 3G* are first visits with nothing cached, *offline* is a repeat visit with no network, answered by the service worker.
+
+| Profile | Feed usable (median) | Fastest – slowest | DOMContentLoaded (median) |
+|---|---|---|---|
+| Stable | 74 ms | 67 – 173 ms | 36 ms |
+| Slow 3G | 8170 ms | 8136 – 8203 ms | 5974 ms |
+| Offline (repeat visit) | 62 ms | 55 – 66 ms | 15 ms |
+
+Measured 2026-12-06 on an Apple M1 (macOS 26.6), Chromium from Playwright 1.65, against the e2e server (`e2e/serve.sh`: the production build and a seeded backend on 127.0.0.1). *Stable* is therefore the app's own cost with no network delay; *slow 3G* uses Chrome DevTools' Slow 3G numbers (2 s round trip, 400 kbit/s, `e2e/tests/network.js`), where most of the time is round trips. To measure again: `cd e2e && npm run measure:load-time` (prints this table; also attached to the HTML report as `load-times.json`).
 
 ## What it does
 
@@ -114,7 +126,7 @@ In CI the same tests run on every pull request; when one fails, CI goes red and 
 | Only you can read your notifications | Every notification request carries an AT Protocol service auth token from the user's own PDS (`frontend/src/serviceAuth.js`); the backend checks its signature against the account's DID document (`backend/identity/`). The live stream opens with a one-time ticket, because `EventSource` cannot send headers |
 | Listeners: sync event updates from Bluesky posts (Host Henry) | An `app.communitymap.listener` record. A post with `#hashtag` becomes an announcement on the event |
 | Import from other sources | iCal feeds (`backend/ingest/ical.py`, `POST /api/import/ical`) |
-| Poor campus WiFi | A service worker caches the app shell and API responses, the app shows a stale-data banner, and responses are gzipped |
+| Poor campus WiFi, offline (#30) | An installable Progressive Web App (`frontend/public/manifest.webmanifest`). The service worker (`frontend/sw.js`) caches the app shell, the API answers (feed pages, event details) and the map tiles viewed (capped, used only when the network fails). Offline, a banner says the events are saved copies, and posting, editing and subscribing explain that they need a connection (`frontend/src/connectionGuard.js`). Responses are gzipped. Load times: see below |
 | No location stored | The user's position stays in the browser. The server never sees it |
 
 ## Docs

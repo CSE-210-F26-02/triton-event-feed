@@ -7,6 +7,7 @@ import {
   parseHttpUrl,
   tileServerOrigin,
 } from "../build/mapResourceHintsBuild.js";
+import { TILE_CROSS_ORIGIN_MODE } from "../src/views/map/leafletLoader.js";
 
 const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
 const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
@@ -77,7 +78,8 @@ describe("mapResourceHintTags", () => {
     const media = WIDE_LAYOUT_MEDIA_QUERY; // phones load the map only when scrolled to
     expect(tags.map((tag) => tag.attrs)).toEqual([
       // Same integrity and CORS mode as the map view's tags, so the preload is reused;
-      // tiles are plain images (no CORS), so their preconnect has no crossorigin.
+      // tiles are anonymous CORS images (so the service worker can keep them offline),
+      // so their preconnect is anonymous too.
       {
         rel: "preload",
         as: "script",
@@ -94,7 +96,12 @@ describe("mapResourceHintTags", () => {
         crossorigin: "anonymous",
         media,
       },
-      { rel: "preconnect", href: TILE_ORIGIN, media },
+      {
+        rel: "preconnect",
+        href: TILE_ORIGIN,
+        crossorigin: TILE_CROSS_ORIGIN_MODE,
+        media,
+      },
     ]);
     for (const tag of tags) {
       expect(tag.tag).toBe("link");

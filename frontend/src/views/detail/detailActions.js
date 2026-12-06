@@ -26,6 +26,7 @@ import {
   SUBSCRIBE_LABEL,
   renderSubscribeButton,
 } from "../subscribeButton.js";
+import { REQUIRES_CONNECTION_DATASET } from "../connectionRequired.js";
 
 /**
  * @typedef {{canEdit?: boolean, subscribed?: boolean, ended?: boolean,
@@ -172,7 +173,7 @@ function renderHostActions(event, options) {
     {
       type: "button",
       class: "button",
-      dataset: { action: "edit" },
+      dataset: { action: "edit", ...REQUIRES_CONNECTION_DATASET },
       onclick: () => options.onEdit?.(event),
     },
     "Edit",
@@ -182,7 +183,7 @@ function renderHostActions(event, options) {
     {
       type: "button",
       class: "button button--danger",
-      dataset: { action: "delete" },
+      dataset: { action: "delete", ...REQUIRES_CONNECTION_DATASET },
     },
     "Delete",
   );

@@ -27,6 +27,10 @@
  * restores a saved login, but only if the browser holds a trace of one
  * (login/savedLoginHints.js); a logged-out visitor loads the login code only on
  * opening the login dialog.
+ *
+ * Offline (#30), the saved events stay readable, while every action that writes over
+ * the network (Create event, New group, Edit, Delete, Subscribe) is wrapped here by the
+ * connection guard (connectionGuard.js), which explains instead of starting it.
  * @module app
  */
 import { connectSignals } from "./appConnections.js";
@@ -34,6 +38,7 @@ import { createAppRenderer } from "./appRenderer.js";
 import { createServices } from "./appServices.js";
 import { runStartup } from "./appStartup.js";
 import { loadConfig, loadMockConfig } from "./config.js";
+import { CONNECTION_REQUIRED_ACTIONS } from "./connectionGuard.js";
 import {
   VIEW_UNAVAILABLE_MESSAGE,
   createDeferredView,
@@ -66,6 +71,7 @@ import {
 } from "./views/group/deferredGroupPageView.js";
 import { createListView } from "./views/list/listView.js";
 import { createMapView } from "./views/map/mapView.js";
+import { createOfflineBanner } from "./views/offlineBanner.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
@@ -91,6 +97,7 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
   map: "#map",
   account: "#account",
   themeToggle: "#theme-toggle",
+  offlineBanner: "#offline-banner",
 });
 
 /**
@@ -200,6 +207,22 @@ function createLiveNotifications({ api, toast, store, signals, loginMethods }) {
 }
 
 /**
+ * The Subscribe button logic, holding back subscribing and unsubscribing while offline
+ * (#30): every Subscribe and Unsubscribe button goes through these two methods.
+ * @param {ReturnType<typeof createSubscriptionController>} subscribing - the logic
+ * @param {AppServices["connectionGuard"]} connectionGuard - holds actions back offline
+ * @returns {ReturnType<typeof createSubscriptionController>} - the same logic, guarded
+ */
+const subscribingWhenOnline = (subscribing, { guard }) => ({
+  ...subscribing,
+  toggle: guard(CONNECTION_REQUIRED_ACTIONS.subscribe, subscribing.toggle),
+  unsubscribe: guard(
+    CONNECTION_REQUIRED_ACTIONS.subscribe,
+    subscribing.unsubscribe,
+  ),
+});
+
+/**
  * Build the subscription services (#19): the user's subscriptions are records in their
  * own account (on their PDS), and live notifications arrive from our backend.
  * @param {AppServices} services - from createServices
@@ -225,7 +248,11 @@ function createSubscriptionServices(services, login) {
     requestLogin: (request) => login.open(request),
     openEvent: (uri) => router.openEvent(uri),
   });
-  return { notifications, subscriptions, subscribing };
+  return {
+    notifications,
+    subscriptions,
+    subscribing: subscribingWhenOnline(subscribing, services.connectionGuard),
+  };
 }
 
 /**
@@ -381,8 +408,14 @@ const detailDependencies = (services, subscribing, compose) => ({
   canEdit: services.writers.canEdit,
   isSubscribed: (uri) => services.store.get().subscribed.has(uri),
   onToggleSubscribe: (event) => subscribing.toggle(event),
-  onEdit: (event) => compose.open(event),
-  onDelete: (event) => compose.remove(event),
+  onEdit: services.connectionGuard.guard(
+    CONNECTION_REQUIRED_ACTIONS.editEvent,
+    (event) => compose.open(event),
+  ),
+  onDelete: services.connectionGuard.guard(
+    CONNECTION_REQUIRED_ACTIONS.deleteEvent,
+    (event) => compose.remove(event),
+  ),
   onClose: () => services.router.home(),
   onOpenGroup: (groupUri) => services.router.openGroup(groupUri),
   onCopyLink: (uri) => copyEventLink(uri, { toast: services.toast }),
@@ -577,6 +610,7 @@ function composeOrLogIn({ writers }, login, compose) {
  */
 function createHeader(services, login, { compose, groupForm }) {
   const { loginMethods, writers, router, signals, atproto } = services;
+  const { guard } = services.connectionGuard;
   let header = null;
   const avatars = createHeaderAvatars(atproto, () => header?.render());
   header = createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
@@ -596,8 +630,12 @@ function createHeader(services, login, { compose, groupForm }) {
       await loginMethods.active?.logout();
       await signals.session.emit({ loggedIn: false });
     },
-    onCompose: () => composeOrLogIn(services, login, compose),
-    onCreateGroup: () => groupForm.open(),
+    onCompose: guard(CONNECTION_REQUIRED_ACTIONS.postEvent, () =>
+      composeOrLogIn(services, login, compose),
+    ),
+    onCreateGroup: guard(CONNECTION_REQUIRED_ACTIONS.createGroup, () =>
+      groupForm.open(),
+    ),
     onOpenSubscriptions: () => router.openSubscriptions(),
   });
   return header;
@@ -614,10 +652,13 @@ function buildApp(services) {
   const panes = createPanes(services, subscriptionServices, login);
   const listViews = createListViews(services);
   const header = createHeader(services, login, panes);
+  const offlineBanner = createOfflineBanner(
+    findElement(VIEW_ROOT_SELECTORS.offlineBanner),
+  );
   const render = createAppRenderer({
     store: services.store,
     events: services.events,
-    views: { ...listViews, ...panes },
+    views: { ...listViews, ...panes, offlineBanner },
     openEvent: (uri) => services.router.openEvent(uri),
     openGroup: (groupUri) => services.router.openGroup(groupUri),
     toggleSubscribe: (event) => subscriptionServices.subscribing.toggle(event),

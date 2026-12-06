@@ -41,13 +41,18 @@ import { EMPTY_FILTERS } from "./events/eventQuery.js";
  * @property {import('./events/dateSelection.js').DateSelection|null} dateFilter - the
  *   applied date filter, or null for every date; written by app.js (the date filter's
  *   onChange)
+ * @property {boolean} online - false while the browser reports being offline (#30: the
+ *   offline banner, and the actions that need a connection are held back); written by
+ *   appServices.js (at start) and appConnections.js (when it changes)
  */
 
 /**
  * The store's starting state: nothing loaded yet, every filter at its default.
+ * @param {{online?: boolean}} [startingConditions] - online: whether the browser has a
+ *   connection as the app starts (default true)
  * @returns {AppState} - a new state object (each call returns fresh arrays and sets)
  */
-export const createInitialAppState = () => ({
+export const createInitialAppState = ({ online = true } = {}) => ({
   config: null,
   filters: { ...EMPTY_FILTERS },
   events: [],
@@ -62,4 +67,5 @@ export const createInitialAppState = () => ({
   subscribed: new Set(),
   locating: false,
   dateFilter: null,
+  online: online !== false,
 });

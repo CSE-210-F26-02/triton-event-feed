@@ -32,16 +32,29 @@ export const SAVED_LIST_INCOMPLETE_NOTE =
 /** How far below the screen "Load more" starts loading the next page. */
 const LOAD_MORE_ROOT_MARGIN = "400px";
 
+/**
+ * The offline notice's first sentence while the browser is online but requests failed
+ * (a poor connection), or while it is offline. Offline, the page's offline banner
+ * (views/offlineBanner.js) already says so, so the notice only says how old the list is.
+ */
+export const STALE_NOTICE_LEADS = Object.freeze({
+  poorConnection:
+    "You're offline or the connection is poor — showing saved events",
+  offline: "Saved events",
+});
+
 /** How the offline notice shows the time the saved copy was made. */
 const SAVED_TIME_FORMAT = Object.freeze({ hour: "numeric", minute: "2-digit" });
 
 /**
  * @typedef {{events: object[], hasMore?: boolean, loading?: boolean, stale?: boolean,
- *   savedAt?: number, savedListIncomplete?: boolean, error?: string|null, now?: Date,
+ *   savedAt?: number, savedListIncomplete?: boolean, offline?: boolean,
+ *   error?: string|null, now?: Date,
  *   sort?: string} & import('./eventCard.js').CardOptions} ListState
  * `sort` is a events/eventQuery.js SORT_ORDERS value (missing / unknown means the
  * default order). `savedListIncomplete` adds SAVED_LIST_INCOMPLETE_NOTE to the offline
- * notice.
+ * notice; `offline` (the browser reports no connection) shortens its first sentence to
+ * STALE_NOTICE_LEADS.offline, as the offline banner already says the rest.
  */
 
 /**
@@ -96,11 +109,19 @@ export function renderEventSections(events, state) {
 /**
  * The notice shown while the list comes from the offline cache.
  * @param {number|null|undefined} savedAt - when the copy was saved (milliseconds)
- * @param {{incomplete?: boolean}} [options] - incomplete: only some pages of the saved
- *   list were available, so the notice adds SAVED_LIST_INCOMPLETE_NOTE
+ * @param {{incomplete?: boolean, offline?: boolean}} [options] - incomplete: only some
+ *   pages of the saved list were available, so the notice adds
+ *   SAVED_LIST_INCOMPLETE_NOTE; offline: the browser reports no connection, so the
+ *   notice starts with STALE_NOTICE_LEADS.offline
  * @returns {HTMLElement} - the notice
  */
-export function renderStaleBanner(savedAt, { incomplete = false } = {}) {
+export function renderStaleBanner(
+  savedAt,
+  { incomplete = false, offline = false } = {},
+) {
+  const lead = offline
+    ? STALE_NOTICE_LEADS.offline
+    : STALE_NOTICE_LEADS.poorConnection;
   const savedTime = savedAt
     ? ` from ${new Date(savedAt).toLocaleTimeString([], SAVED_TIME_FORMAT)}`
     : "";
@@ -108,7 +129,7 @@ export function renderStaleBanner(savedAt, { incomplete = false } = {}) {
   return createElementTree(
     "p",
     { class: "notice notice--stale", role: "status" },
-    `You're offline or the connection is poor — showing saved events${savedTime}.${incompleteNote}`,
+    `${lead}${savedTime}.${incompleteNote}`,
   );
 }
 
@@ -140,6 +161,7 @@ const renderListNotices = (state) => [
   Boolean(state.stale || state.savedListIncomplete) &&
     renderStaleBanner(state.savedAt, {
       incomplete: Boolean(state.savedListIncomplete),
+      offline: Boolean(state.offline),
     }),
   Boolean(state.error) &&
     createElementTree(

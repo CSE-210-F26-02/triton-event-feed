@@ -3,6 +3,7 @@ import {
   EMPTY_LIST_MESSAGE,
   NEWEST_SECTION_TITLE,
   SAVED_LIST_INCOMPLETE_NOTE,
+  STALE_NOTICE_LEADS,
   createListView,
   renderEventSections,
   renderListContent,
@@ -425,6 +426,29 @@ describe("list view helpers", () => {
     expect(SAVED_LIST_INCOMPLETE_NOTE).toBe(
       "More events may appear once you're back online.",
     );
+  });
+
+  it("renderStaleBanner leaves “you're offline” to the offline banner while offline (#30)", () => {
+    expect(renderStaleBanner(null, { offline: true }).textContent).toBe(
+      `${STALE_NOTICE_LEADS.offline}.`,
+    );
+    expect(
+      renderStaleBanner(Date.now(), { offline: true }).textContent,
+    ).toMatch(/^Saved events from .+\.$/);
+    expect(
+      renderStaleBanner(null, { offline: true, incomplete: true }).textContent,
+    ).toBe(`${STALE_NOTICE_LEADS.offline}. ${SAVED_LIST_INCOMPLETE_NOTE}`);
+  });
+
+  it("passes the offline state from the list state to the notice", () => {
+    const offlineContent = renderListContent(
+      { events: [], stale: true, offline: true },
+      () => {},
+    );
+    expect(
+      offlineContent.find((element) => element.matches?.(".notice--stale"))
+        .textContent,
+    ).toBe(`${STALE_NOTICE_LEADS.offline}.`);
   });
 
   it("shows one offline notice with the note when the saved list is incomplete", () => {

@@ -48,16 +48,26 @@ export function assertMapConfig(config) {
 }
 
 /**
+ * How tiles are requested: as anonymous CORS images (no cookies). Only then can the
+ * service worker read a tile and keep it for offline use (#30); a plain image request
+ * gets an unreadable ("opaque") answer. The tile server must therefore send CORS headers
+ * (OpenStreetMap's does: Access-Control-Allow-Origin: *).
+ */
+export const TILE_CROSS_ORIGIN_MODE = "anonymous";
+
+/**
  * Options for the map's tile layer. detectRetina asks for sharper tiles on high-density
  * screens (phones), instead of stretching normal tiles until they look blurry.
+ * crossOrigin makes tiles CORS requests (see TILE_CROSS_ORIGIN_MODE).
  * @param {MapConfig} mapConfig - the validated map config
- * @returns {{maxZoom: number, attribution: string, detectRetina: boolean}} - options
- *   for leaflet.tileLayer
+ * @returns {{maxZoom: number, attribution: string, detectRetina: boolean,
+ *   crossOrigin: string}} - options for leaflet.tileLayer
  */
 export const tileLayerOptions = (mapConfig) => ({
   maxZoom: mapConfig.maxZoom,
   attribution: mapConfig.attribution,
   detectRetina: true,
+  crossOrigin: TILE_CROSS_ORIGIN_MODE,
 });
 
 /**
