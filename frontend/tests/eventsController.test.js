@@ -530,3 +530,80 @@ describe("eventsController offline fallback for a date filter", () => {
     expect(store.get()).toMatchObject({ events: [onTheDay], error: null });
   });
 });
+
+describe("eventsController picked search suggestions (#13)", () => {
+  const placeEvent = (key, place) => ({
+    ...eventAt(key),
+    location: { name: place },
+  });
+
+  it("keeps only the picked place and follows every page", async () => {
+    const api = fakeApi([
+      {
+        events: [placeEvent(1, "Price Center"), placeEvent(2, "Geisel")],
+        cursor: "a",
+      },
+      { events: [placeEvent(3, "price center")], cursor: null },
+    ]);
+    const { controller, store } = setup(api, {
+      filters: {
+        ...EMPTY_FILTERS,
+        searchText: "Price Center",
+        searchChoice: {
+          type: "place",
+          value: "price center",
+          label: "Price Center",
+        },
+      },
+    });
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    expect(api.listEvents.mock.calls[0][0].q).toBe("Price Center");
+    expect(store.get().events.map(({ uri }) => uri)).toEqual([
+      eventAt(1).uri,
+      eventAt(3).uri,
+    ]);
+  });
+
+  it("stops once a picked event is found, with nothing more to load", async () => {
+    const api = fakeApi([
+      { events: [eventAt(1)], cursor: "a" },
+      { events: [eventAt(2)], cursor: "b" },
+    ]);
+    const { controller, store } = setup(api, {
+      filters: {
+        ...EMPTY_FILTERS,
+        searchChoice: {
+          type: "event",
+          value: eventAt(2).uri,
+          label: "Event 2",
+        },
+      },
+    });
+    await controller.loadEvents();
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    expect(store.get()).toMatchObject({ events: [eventAt(2)], cursor: null });
+  });
+
+  it("reloads when a suggestion is picked, and lists only its matches", async () => {
+    const api = fakeApi([
+      { events: [eventAt(1), eventAt(2)], cursor: null },
+      { events: [eventAt(1), eventAt(2)], cursor: null },
+    ]);
+    const { controller, store } = setup(api);
+    await controller.loadEvents();
+    store.set({
+      filters: {
+        ...store.get().filters,
+        searchChoice: {
+          type: "event",
+          value: eventAt(1).uri,
+          label: "Event 1",
+        },
+      },
+    });
+    expect(controller.visibleEvents()).toEqual([eventAt(1)]);
+    await controller.changeFilters({ searchChoice: null });
+    await vi.waitFor(() => expect(api.listEvents).toHaveBeenCalledTimes(2));
+  });
+});

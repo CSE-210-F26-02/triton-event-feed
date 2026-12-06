@@ -36,13 +36,14 @@ export function createAppRenderer({
     events.changeFilters({ tags: toggleTag(store.get().filters.tags, tag) });
   const render = () => {
     const state = store.get();
+    const shownEvents = events.visibleEvents();
     views.filterBar.render(state.filters, {
       tags: state.tags,
       groups: state.groups,
+      events: shownEvents,
       nearMeBusy: state.locating,
     });
     views.datePicker.render(state.dateFilter);
-    const shownEvents = events.visibleEvents();
     views.listView.render({
       events: shownEvents,
       hasMore: Boolean(state.cursor),

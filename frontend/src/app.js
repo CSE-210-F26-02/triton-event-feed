@@ -316,10 +316,15 @@ function createPanes(services, { subscribing }, login) {
  * @returns {ListViews} - the views
  */
 function createListViews({ appConfig, geo, store, router, events }) {
+  const listRoot = findElement(VIEW_ROOT_SELECTORS.list);
   const filterBar = createFilterBar(
     findElement(VIEW_ROOT_SELECTORS.filterBar),
     {
-      onChange: events.changeFilters,
+      onChange: (patch) => {
+        // A new search starts at the top of the list (#13).
+        if ("searchText" in patch) listRoot.scrollTop = 0;
+        return events.changeFilters(patch);
+      },
       geoSupported: geo.supported,
     },
   );
@@ -332,7 +337,7 @@ function createListViews({ appConfig, geo, store, router, events }) {
       },
     },
   );
-  const listView = createListView(findElement(VIEW_ROOT_SELECTORS.list), {
+  const listView = createListView(listRoot, {
     onLoadMore: () => events.loadEvents({ append: true }),
   });
   const map = createMapView(findElement(VIEW_ROOT_SELECTORS.map), {

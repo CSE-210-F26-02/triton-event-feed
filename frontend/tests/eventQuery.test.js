@@ -159,3 +159,37 @@ describe("dateRangeParameters", () => {
     expect(dateRangeParameters("2026-11-21")).toEqual({});
   });
 });
+
+describe("buildEventQuery with a picked search suggestion (#13)", () => {
+  const club = "at://did:plc:club/app.communitymap.group/triton-eats";
+  it("sends a picked club as the group filter instead of text", () => {
+    expect(
+      buildEventQuery({
+        ...EMPTY_FILTERS,
+        searchText: "Triton Eats",
+        searchChoice: { type: "club", value: club, label: "Triton Eats" },
+      }),
+    ).toEqual({ limit: 20, group: club });
+  });
+
+  it("keeps an explicit group filter, and sends other picks as text", () => {
+    expect(
+      buildEventQuery({
+        ...EMPTY_FILTERS,
+        group: "at://other",
+        searchChoice: { type: "club", value: club, label: "Triton Eats" },
+      }).group,
+    ).toBe("at://other");
+    expect(
+      buildEventQuery({
+        ...EMPTY_FILTERS,
+        searchText: "Price Center",
+        searchChoice: {
+          type: "place",
+          value: "price center",
+          label: "Price Center",
+        },
+      }).q,
+    ).toBe("Price Center");
+  });
+});
