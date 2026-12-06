@@ -49,8 +49,12 @@ const TOKEN_PREFIX_PATTERN = /^[A-Za-z0-9._~-]+$/;
 const TILE_PLACEHOLDERS = Object.freeze(["{z}", "{x}", "{y}"]);
 /** Leaflet zoom levels accepted for the zoom variables. */
 const ZOOM_RANGE = Object.freeze({ min: 0, max: 22 });
-/** One or more slashes at the end of a URL (removed, so paths can be appended). */
-const TRAILING_SLASHES_PATTERN = /\/+$/;
+/**
+ * One or more slashes at the end of a URL (removed, so paths can be appended). The
+ * lookbehind starts the match only at the first slash of the run, so a long run of
+ * slashes elsewhere is not rescanned from every slash (linear, not quadratic, time).
+ */
+const TRAILING_SLASHES_PATTERN = /(?<!\/)\/+$/;
 /** Separator of the URLs in a list variable such as VITE_ATPROTO_HANDLE_RESOLVER_URLS. */
 const URL_LIST_SEPARATOR = ",";
 /** Leaflet's tile URL placeholders ({z}, {x}, {y}), matched to check the rest is a URL. */

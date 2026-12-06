@@ -77,7 +77,9 @@ function collectRoundedPairs({ skippedSelector, topLayerSelector }) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     const radii = cornerNames.map((corner) => [
       corner,
-      style[`border${corner}Radius`].split(" ").map(parseFloat),
+      style[`border${corner}Radius`]
+        .split(" ")
+        .map((radius) => Number.parseFloat(radius)),
     ]);
     return {
       nameParts: [element.localName, element.id, [...element.classList]],

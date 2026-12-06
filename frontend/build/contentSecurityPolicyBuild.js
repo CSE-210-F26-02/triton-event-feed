@@ -52,8 +52,12 @@ const ALLOWED_PROTOCOLS = Object.freeze(["http:", "https:"]);
 /** Leaflet's stylesheet loads its images from this folder next to it. */
 const LEAFLET_IMAGES_FOLDER = "images/";
 
-/** Marks a placeholder in a tile URL template, e.g. {s} or {z}. */
-const TEMPLATE_PLACEHOLDER = /\{[^}]*\}/;
+/**
+ * Marks a placeholder in a tile URL template, e.g. {s} or {z}. Its inside excludes "{"
+ * as well as "}", so a failed match stops at the next "{" instead of rescanning the
+ * rest of the text from every "{" (linear, not quadratic, time).
+ */
+const TEMPLATE_PLACEHOLDER = /\{[^{}]*\}/;
 
 /** The hash algorithm CSP uses for inline styles here. */
 const INLINE_HASH_ALGORITHM = "sha256";

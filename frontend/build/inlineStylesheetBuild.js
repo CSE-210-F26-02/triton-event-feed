@@ -21,8 +21,12 @@ export const MAX_INLINE_STYLESHEET_BYTES = 50_000;
 /** Matches one <link ...> tag of the built index.html. */
 const LINK_TAG = /<link\b[^>]*>/gi;
 
-/** Matches one name="value" attribute inside a tag. */
-const TAG_ATTRIBUTE = /([a-z-]+)\s*=\s*"([^"]*)"/gi;
+/**
+ * Matches one name="value" attribute inside a tag. The lookbehind starts a match only
+ * at the first letter of a name, so a long name is not rescanned from each of its
+ * letters (linear, not quadratic, time).
+ */
+const TAG_ATTRIBUTE = /(?<![a-z-])([a-z-]+)\s*=\s*"([^"]*)"/gi;
 
 /** CSS containing this would end the <style> element early, so it is not inlined. */
 const STYLE_END_TAG = /<\/style/i;

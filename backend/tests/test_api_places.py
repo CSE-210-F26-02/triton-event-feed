@@ -175,9 +175,25 @@ def test_reports_a_failing_place_search_service_as_a_bad_gateway(handle):
     assert response.json()["detail"] == PLACE_SEARCH_FAILED_DETAIL
 
 
-async def test_the_real_client_dependency_opens_and_closes_a_client():
-    client_dependency = places.get_place_search_client()
+@pytest.mark.parametrize(
+    ("public_site_url", "expected_user_agent"),
+    [
+        (None, "TritonEventFeed"),
+        (
+            "https://events.example.edu",
+            "TritonEventFeed (+https://events.example.edu)",
+        ),
+    ],
+)
+async def test_the_real_client_names_the_app_and_closes(
+    public_site_url, expected_user_agent
+):
+    # Photon answers 403 Forbidden to httpx's default User-Agent, so the
+    # real client (not the faked one above) must name the app.
+    settings = make_test_settings(public_site_url=public_site_url)
+    client_dependency = places.get_place_search_client(settings)
     client = await anext(client_dependency)
     assert isinstance(client, httpx.AsyncClient)
+    assert client.headers["User-Agent"] == expected_user_agent
     await client_dependency.aclose()
     assert client.is_closed
