@@ -1,8 +1,8 @@
 /**
  * Map workspace displayed alongside the event list. Leaflet (views/map/leafletLoader.js)
  * loads once the map comes onto the screen; the pins and clustering are drawn by
- * views/map/mapMarkers.js. While an event is open the map flies to its (red) pin, and
- * back to all the pins when it closes (#13).
+ * views/map/mapMarkers.js. When an event opens the map flies to its pin, which turns
+ * red, and back to all the pins when it closes (#13).
  * @module views/map/mapView
  */
 import { createElementTree } from "../../dom.js";
@@ -158,12 +158,12 @@ function focusEvent(mainMap, uri) {
 }
 
 /**
- * The event closed: unmark its pin and fly back to all the pins.
+ * The event closed: fly back to all the pins. Its pin stays red, so the user can still
+ * see which event they just looked at.
  * @param {MainMap} mainMap - the map view
  * @returns {void}
  */
 function restoreOverview(mainMap) {
-  selectPin(mainMap, null);
   mainMap.showingOverview = true;
   if (mainMap.map) mainMap.camera.fitPins(mainMap, { animate: true });
 }

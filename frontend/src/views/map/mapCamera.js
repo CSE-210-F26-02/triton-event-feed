@@ -62,8 +62,8 @@ export function fitPins(mainMap, { animate = false } = {}) {
 }
 
 /**
- * Fly to the open event's pin (when it is on the map). Events at the same place stay in
- * one cluster however close the map gets, so the cluster then fans out to show the pin.
+ * Fly to the open event's pin (when it is on the map), then fan out its cluster if it
+ * is still in one (revealPin).
  * @param {MainMap} mainMap - the map view (its map is loaded)
  * @returns {void}
  */
@@ -72,15 +72,49 @@ export function zoomToSelected(mainMap) {
   const pin = mainMap.pins.get(mainMap.selectedUri);
   if (!pin) return;
   const zoom = Math.max(map.getZoom(), Math.min(FOCUS_ZOOM, mapConfig.maxZoom));
-  if (typeof layer.zoomToShowLayer === "function")
-    map.once("moveend", () => {
-      // Unless another event opened meanwhile.
-      if (mainMap.pins.get(mainMap.selectedUri) === pin)
-        layer.zoomToShowLayer(pin);
-    });
-  if (prefersReducedMotion())
-    map.setView(pin.getLatLng(), zoom, { animate: false });
-  else map.flyTo(pin.getLatLng(), zoom, { duration: FLIGHT_SECONDS });
+  if (typeof layer.getVisibleParent === "function")
+    map.once("moveend", () => revealPin(mainMap, pin, zoom));
+  moveTo(map, pin.getLatLng(), zoom);
+}
+
+/**
+ * Fly the map to a place (or jump there when the user asks for less motion).
+ * @param {any} map - the Leaflet map
+ * @param {any} latLng - where to centre it
+ * @param {number} zoom - the zoom to land at
+ * @returns {void}
+ */
+function moveTo(map, latLng, zoom) {
+  if (prefersReducedMotion()) map.setView(latLng, zoom, { animate: false });
+  else map.flyTo(latLng, zoom, { duration: FLIGHT_SECONDS });
+}
+
+/**
+ * Once the flight to a pin has landed, make sure the pin itself shows. Events close
+ * together stay in one cluster until the map is close enough: while the pin is in a
+ * cluster the map zooms in a step more, and at the closest zoom the cluster fans out
+ * (spiderfy). A move that ends short of the flight's zoom (the map resizing as the
+ * details open) is not the landing, so this waits for the next one; it gives up when
+ * another event opens or the map goes back to the overview. (The plugin's own
+ * zoomToShowLayer loses pins when its zoom runs into this flight, so it is not used.)
+ * @param {MainMap} mainMap - the map view
+ * @param {any} pin - the open event's pin
+ * @param {number} zoom - the zoom the flight lands at
+ * @returns {void}
+ */
+function revealPin(mainMap, pin, zoom) {
+  const { map, layer } = mainMap;
+  const isCurrent =
+    !mainMap.showingOverview && mainMap.pins.get(mainMap.selectedUri) === pin;
+  if (!isCurrent) return;
+  const again = () => map.once("moveend", () => revealPin(mainMap, pin, zoom));
+  if (map.getZoom() < zoom) return again();
+  const cluster = layer.getVisibleParent(pin);
+  if (!cluster || cluster === pin) return;
+  if (map.getZoom() < map.getMaxZoom()) {
+    again();
+    moveTo(map, pin.getLatLng(), map.getZoom() + 1);
+  } else cluster.spiderfy();
 }
 
 /**

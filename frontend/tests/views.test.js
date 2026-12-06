@@ -190,7 +190,7 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     expect(clusterLayer.addLayers).toHaveBeenCalledTimes(2);
   });
 
-  it("flies to an open event's red pin, and back to all the pins (#13)", async () => {
+  it("flies to an open event's red pin, and back to all the pins, keeping it red (#13)", async () => {
     const leaflet = fakeLeaflet();
     const icons = new Map();
     leaflet.marker = vi.fn((position, options) => {
@@ -233,7 +233,10 @@ describe("mapView marker clustering (no overlapping pins)", () => {
       expect.any(Object),
     );
     view.restoreOverview();
-    expect([...icons.values()]).toEqual(["event-map-pin"]);
+    // The pin stays red after Back, marking the event just looked at.
+    expect([...icons.values()]).toEqual([
+      "event-map-pin event-map-pin--selected",
+    ]);
     expect(map.flyToBounds).toHaveBeenCalledWith(
       [[32.8797, -117.2362]],
       expect.objectContaining({
@@ -243,23 +246,31 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     );
   });
 
-  it("fans out a cluster to show the open event's pin, unless another opened", async () => {
+  it("zooms in, then fans out the cluster, to show the open event's pin once the flight lands", async () => {
     const leaflet = leafletWithClustering();
     const clusterLayer = leaflet.markerClusterGroup();
     clusterLayer.addLayers = vi.fn();
-    clusterLayer.zoomToShowLayer = vi.fn();
-    const moveEnds = [];
+    const cluster = { spiderfy: vi.fn() };
+    clusterLayer.getVisibleParent = vi.fn(() => cluster);
+    let moveEnds = [];
+    let zoom = 15;
     const map = {
       setView: vi.fn(() => map),
       invalidateSize: vi.fn(),
       fitBounds: vi.fn(),
       flyTo: vi.fn(),
-      once: vi.fn((name, handler) => moveEnds.push(handler)),
-      getZoom: () => 15,
+      once: vi.fn((_name, handler) => moveEnds.push(handler)),
+      getZoom: () => zoom,
+      getMaxZoom: () => 19,
+    };
+    const endMove = () => {
+      const handlers = moveEnds;
+      moveEnds = [];
+      for (const handler of handlers) handler();
     };
     leaflet.map = vi.fn(() => map);
     const view = createMapView(document.createElement("div"), {
-      config: TEST_MAP_CONFIG,
+      config: { ...TEST_MAP_CONFIG, maxZoom: 19 },
       load: async () => leaflet,
       loadClustering: vi.fn(),
     });
@@ -267,11 +278,23 @@ describe("mapView marker clustering (no overlapping pins)", () => {
     const second = sampleEvent({ uri: `${first.uri}2`, name: "Second" });
     await view.show([first, second]);
     view.focusEvent(first.uri);
-    view.focusEvent(second.uri);
-    for (const handler of moveEnds) handler();
-    expect(clusterLayer.zoomToShowLayer).toHaveBeenCalledOnce();
-    const [[shownPin]] = clusterLayer.zoomToShowLayer.mock.calls;
-    expect(shownPin).toBe(leaflet.marker.mock.results[1].value); // the second pin
+    view.focusEvent(second.uri); // another event opened during the first flight
+    endMove(); // a move that ended before the flights landed
+    expect(clusterLayer.getVisibleParent).not.toHaveBeenCalled();
+    zoom = map.flyTo.mock.lastCall[1];
+    expect(zoom).toBe(18);
+    endMove(); // the flight landed, but the pin is still in a cluster
+    const secondPin = leaflet.marker.mock.results[1].value;
+    expect(clusterLayer.getVisibleParent).toHaveBeenCalledWith(secondPin);
+    expect(map.flyTo).toHaveBeenLastCalledWith(
+      secondPin.getLatLng(),
+      19,
+      expect.any(Object),
+    );
+    expect(cluster.spiderfy).not.toHaveBeenCalled();
+    zoom = 19;
+    endMove(); // at the closest zoom: the cluster fans out
+    expect(cluster.spiderfy).toHaveBeenCalledOnce();
   });
 
   it("jumps instead of flying when the user asks for less motion", async () => {
