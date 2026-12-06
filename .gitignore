@@ -1,11 +1,27 @@
+DS_Store
+claude.md
+.claude/*
+
+# Python
 .venv/
-node_modules/
 __pycache__/
 *.pyc
-data/
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
-.DS_Store
-*.egg-info/
+data/
+# pytest --cov
+.coverage
+
+# Node
+node_modules/
+# npm run test:coverage
+frontend/coverage/
+
+# Playwright
 e2e/test-results/
 e2e/playwright-report/
+
+# macOS
+.DS_Store
+.mcp.json

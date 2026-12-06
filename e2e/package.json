@@ -5,9 +5,17 @@
   "scripts": {
     "test": "playwright test",
     "install-browsers": "playwright install --with-deps chromium",
-    "report": "playwright show-report"
+    "report": "playwright show-report",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format-check": "prettier --check ."
   },
   "devDependencies": {
-    "@playwright/test": "1.65.0"
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-jsdoc": "63.3.3",
+    "globals": "17.14.0",
+    "prettier": "3.10.1"
   }
 }
