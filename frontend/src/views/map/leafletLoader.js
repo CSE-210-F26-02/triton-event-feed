@@ -74,7 +74,7 @@ export function addTileLayer(leaflet, map, mapConfig) {
 /**
  * Load the clustering plugin's script. It attaches itself to the global Leaflet (`L`),
  * so it must load after Leaflet; it is bundled from npm (leaflet.markercluster 1.5.x).
- * Its styles are imported by views/map/mapMarkers.js.
+ * Its styles are imported by views/map/mapView.js.
  * @returns {Promise<void>} - resolves once `L.markerClusterGroup` exists
  */
 export async function loadMarkerClustering() {

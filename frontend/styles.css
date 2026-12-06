@@ -632,7 +632,7 @@ textarea {
 /* Events and map share one workspace. */
 .events-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 1rem;
   height: clamp(28rem, calc(100dvh - 19rem), 48rem);
 }
@@ -663,7 +663,8 @@ textarea {
 }
 .events-sidebar__title {
   margin: 0;
-  font-size: 1.125rem;
+  font-size: 1.5rem;
+  line-height: 1.2;
 }
 /* Quick date filters (#13): one scrolling row of pills under the Events header. */
 .date-quick-picks:not([hidden]) {
@@ -895,6 +896,16 @@ textarea {
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
+.events-sidebar .list[hidden] {
+  display: none;
+}
+/* An open event's details take the list's place, beside the map (#13). */
+.events-sidebar .events-detail {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .events-sidebar .list {
   flex: 1;
   min-height: 0;
@@ -961,6 +972,36 @@ textarea {
 .events-map #map > .notice,
 .events-map #map > [role="status"] {
   margin: 1rem;
+}
+/* An event's pin (#13): a teardrop drawn in CSS, red for the open event. */
+.event-map-pin {
+  --pin-color: #2879ba;
+}
+.event-map-pin--selected {
+  --pin-color: #c52c32;
+}
+.event-map-pin::before,
+.event-map-pin::after {
+  position: absolute;
+  content: "";
+}
+.event-map-pin::before {
+  inset: 2px 2px auto;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  border-radius: 50% 50% 50% 0;
+  background: var(--pin-color);
+  box-shadow: 0 1px 3px #0005;
+  transform: rotate(-45deg);
+}
+.event-map-pin::after {
+  top: 9px;
+  left: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
 }
 /* Holds the map's place (same size) until it loads; see createMapView. */
 .events-map #map > .map-placeholder {
@@ -1088,10 +1129,13 @@ textarea {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
-  /* On phones the detail is a full-width page; "Back to map" returns to the list. */
-  .events-layout[data-view="detail"] .events-sidebar,
+  /* On phones My subscriptions is a full-width page; "Back to map" returns. */
   .events-layout[data-view="subscriptions"] .events-sidebar {
     display: none;
+  }
+  /* An open event's details grow to their full length, above the map (#13). */
+  .events-layout[data-view="detail"] .events-sidebar {
+    height: auto;
   }
   .events-detail {
     overflow-y: visible;
@@ -1135,6 +1179,10 @@ textarea {
 }
 .card p {
   margin: 0;
+}
+/* A click anywhere on a card opens its event (#13). */
+.card[data-uri] {
+  cursor: pointer;
 }
 .card__title {
   margin: 0;

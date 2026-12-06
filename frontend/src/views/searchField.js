@@ -5,7 +5,8 @@
  * closes the list, and a tap or click picks one too.
  * Typing reports the text (debounced) as onChange({searchText}); picking a suggestion
  * reports onChange({searchText: its label, searchChoice}) at once. The suggestions
- * themselves (events/searchSuggestions.js) load the first time the user types.
+ * and the list's code (views/searchSuggestionList.js) load the first time the box is
+ * focused.
  * @module views/searchField
  */
 import { createElementTree } from "../dom.js";
@@ -16,9 +17,6 @@ export const SEARCH_PLACEHOLDER = "Search events, clubs, or places";
 
 /** Id of the suggestion list (the combobox's aria-controls). */
 export const SEARCH_SUGGESTIONS_ID = "search-suggestions";
-
-/** Id prefix of each suggestion (the combobox's aria-activedescendant). */
-const SUGGESTION_ID_PREFIX = "search-suggestion-";
 
 /** No suggestion is highlighted. */
 const NO_ACTIVE_SUGGESTION = -1;
@@ -35,9 +33,10 @@ const NO_ACTIVE_SUGGESTION = -1;
  *   the bar drew last (the suggestions are built from it)
  * @property {import('../events/searchSuggestions.js').SearchSuggestion[]} suggestions -
  *   the suggestions in the list
- * @property {typeof import('../events/searchSuggestions.js').searchSuggestions|null}
- *   suggest - builds the suggestions, once loaded
- * @property {() => Promise<void>} loadSuggest - loads `suggest` (once)
+ * @property {typeof import('./searchSuggestionList.js')|null} suggestionList - the
+ *   list's code, once loaded
+ * @property {() => Promise<void>} loadSuggestionList - loads it (once), then draws
+ *   the list
  * @property {number} active - the highlighted suggestion's index, or -1
  * @property {boolean} open - whether the list may show (the user is typing in the box)
  */
@@ -57,144 +56,24 @@ function reportSearchText(field, searchText) {
 }
 
 /**
- * Mark the highlighted suggestion and point the combobox at it.
+ * Redraw the suggestion list, loading its code first the first time.
  * @param {SearchFieldState} field - the search field
  * @returns {void}
  */
-function showActiveSuggestion(field) {
-  const options = [...field.list.children];
-  for (const [index, option] of options.entries())
-    option.setAttribute("aria-selected", String(index === field.active));
-  const activeOption = options[field.active];
-  if (activeOption) {
-    field.input.setAttribute("aria-activedescendant", activeOption.id);
-    activeOption.scrollIntoView?.({ block: "nearest" });
-  } else field.input.removeAttribute("aria-activedescendant");
+function showSuggestions(field) {
+  if (field.suggestionList) field.suggestionList.renderSuggestions(field);
+  else if (field.open)
+    runInBackground(field.loadSuggestionList(), "Loading search suggestions");
 }
 
 /**
- * Pick a suggestion: put its label in the box and report it.
- * @param {SearchFieldState} field - the search field
- * @param {import('../events/searchSuggestions.js').SearchSuggestion} suggestion - the pick
- * @returns {void}
- */
-function pickSuggestion(field, { type, value, label }) {
-  field.reportTyping.cancel();
-  field.input.value = label;
-  closeSuggestions(field);
-  field.onChange({ searchText: label, searchChoice: { type, value, label } });
-}
-
-/**
- * One suggestion in the list: its label in bold, then its grey context words.
- * @param {SearchFieldState} field - the search field
- * @param {import('../events/searchSuggestions.js').SearchSuggestion} suggestion - the
- *   suggestion
- * @param {number} index - its position in the list
- * @returns {HTMLLIElement} - the option
- */
-const renderSuggestion = (field, suggestion, index) =>
-  createElementTree(
-    "li",
-    {
-      id: `${SUGGESTION_ID_PREFIX}${index}`,
-      class: "search-field__option",
-      role: "option",
-      // Keep focus in the box, so a click does not close the list before it lands.
-      onmousedown: (mouseEvent) => mouseEvent.preventDefault(),
-      onclick: () => pickSuggestion(field, suggestion),
-    },
-    createElementTree("strong", null, suggestion.label),
-    ...suggestion.context.map((text) => createElementTree("span", null, text)),
-  );
-
-/**
- * Whether two suggestion lists are the same (then the list is not redrawn, so the
- * highlighted suggestion stays).
- * @param {object[]} current - the suggestions shown
- * @param {object[]} next - the new suggestions
- * @returns {boolean} - true when they are equal
- */
-const sameSuggestions = (current, next) =>
-  JSON.stringify(current) === JSON.stringify(next);
-
-/**
- * Redraw the suggestion list for the text in the box.
- * @param {SearchFieldState} field - the search field
- * @returns {void}
- */
-function renderSuggestions(field) {
-  const { filterState, events, groups } = field.shown;
-  if (field.open && !field.suggest) {
-    runInBackground(field.loadSuggest(), "Loading search suggestions");
-    return;
-  }
-  const next = field.open
-    ? field.suggest(field.input.value, {
-        events,
-        groups,
-        currentGroup: filterState.group,
-      })
-    : [];
-  if (sameSuggestions(field.suggestions, next)) return;
-  field.suggestions = next;
-  field.active = NO_ACTIVE_SUGGESTION;
-  field.list.replaceChildren(
-    ...next.map((suggestion, index) =>
-      renderSuggestion(field, suggestion, index),
-    ),
-  );
-  field.list.hidden = next.length === 0;
-  field.input.setAttribute("aria-expanded", String(!field.list.hidden));
-  showActiveSuggestion(field);
-}
-
-/**
- * Close the suggestion list.
+ * Close the suggestion list (it is only ever open once its code has loaded).
  * @param {SearchFieldState} field - the search field
  * @returns {void}
  */
 function closeSuggestions(field) {
   field.open = false;
-  renderSuggestions(field);
-}
-
-/**
- * Move the highlight up or down the list (wrapping around), opening it first.
- * @param {SearchFieldState} field - the search field
- * @param {KeyboardEvent} keyEvent - the ArrowUp or ArrowDown press
- * @returns {void}
- */
-function moveHighlight(field, keyEvent) {
-  field.open = true;
-  renderSuggestions(field);
-  const count = field.suggestions.length;
-  if (!count) return;
-  keyEvent.preventDefault();
-  const step = keyEvent.key === "ArrowDown" ? 1 : -1;
-  field.active =
-    field.active === NO_ACTIVE_SUGGESTION && step === -1
-      ? count - 1
-      : (field.active + step + count) % count;
-  showActiveSuggestion(field);
-}
-
-/**
- * Keyboard use of the combobox: Escape closes the list, Enter picks the highlighted
- * suggestion, and the arrow keys move the highlight.
- * @param {SearchFieldState} field - the search field
- * @param {KeyboardEvent} keyEvent - the key press
- * @returns {void}
- */
-function handleKey(field, keyEvent) {
-  if (keyEvent.key === "Escape" && !field.list.hidden) {
-    keyEvent.preventDefault();
-    closeSuggestions(field);
-  } else if (keyEvent.key === "Enter" && field.active >= 0) {
-    keyEvent.preventDefault();
-    pickSuggestion(field, field.suggestions[field.active]);
-  } else if (keyEvent.key === "ArrowDown" || keyEvent.key === "ArrowUp")
-    moveHighlight(field, keyEvent);
+  field.suggestionList?.closeSuggestions(field);
 }
 
 /**
@@ -205,7 +84,7 @@ function handleKey(field, keyEvent) {
 function handleInput(field) {
   field.clearButton.hidden = !field.input.value;
   field.open = true;
-  renderSuggestions(field);
+  showSuggestions(field);
   field.reportTyping(field.input.value);
 }
 
@@ -270,11 +149,13 @@ function wireSearchField(field) {
   const { input, clearButton } = field;
   input.addEventListener("focus", () => {
     field.open = !field.shown.filterState.searchChoice;
-    renderSuggestions(field);
+    showSuggestions(field);
   });
   input.addEventListener("blur", () => closeSuggestions(field));
   input.addEventListener("input", () => handleInput(field));
-  input.addEventListener("keydown", (keyEvent) => handleKey(field, keyEvent));
+  input.addEventListener("keydown", (keyEvent) =>
+    field.suggestionList?.handleKey(field, keyEvent),
+  );
   clearButton.addEventListener("click", () => clearSearch(field));
 }
 
@@ -292,26 +173,25 @@ function renderSearchField(field, { filterState, events = [], groups = [] }) {
   if (!typing && field.input.value !== filterState.searchText)
     field.input.value = filterState.searchText;
   field.clearButton.hidden = !field.input.value;
-  renderSuggestions(field);
+  showSuggestions(field);
 }
 
 /**
- * Load the suggestion builder, then show the suggestions for what is in the box.
+ * Load the suggestion list's code, then show the suggestions for what is in the box.
  * @param {SearchFieldState} field - the search field
  * @returns {Promise<void>} - resolves once loaded and drawn
  */
-async function loadSuggestionBuilder(field) {
-  const { searchSuggestions } = await import("../events/searchSuggestions.js");
-  field.suggest = searchSuggestions;
-  renderSuggestions(field);
+async function loadSuggestionList(field) {
+  field.suggestionList = await import("./searchSuggestionList.js");
+  field.suggestionList.renderSuggestions(field);
 }
 
 /**
  * Create the search field.
  * @param {{inputId: string, onChange: (patch: object) => void, debounceMs: number,
- *   suggest?: typeof import('../events/searchSuggestions.js').searchSuggestions}}
- *   options - the box's id, what receives each change, how long typing waits, and
- *   (tests) the suggestion builder, instead of loading it on first use
+ *   suggestionList?: typeof import('./searchSuggestionList.js')}} options - the
+ *   box's id, what receives each change, how long typing waits, and (tests) the
+ *   suggestion list's code, instead of loading it on first use
  * @returns {{element: HTMLElement, input: HTMLInputElement,
  *   render(shown: {filterState: object, events?: object[], groups?: object[]}): void}}
  *   - the field's element (box, ✕ and list), the box, and render
@@ -320,7 +200,7 @@ export function createSearchField({
   inputId,
   onChange,
   debounceMs,
-  suggest = null,
+  suggestionList = null,
 }) {
   const elements = createSearchElements(inputId);
   /** @type {SearchFieldState} */
@@ -338,9 +218,9 @@ export function createSearchField({
     suggestions: [],
     active: NO_ACTIVE_SUGGESTION,
     open: false,
-    suggest,
+    suggestionList,
   };
-  field.loadSuggest = createLazyLoader(() => loadSuggestionBuilder(field));
+  field.loadSuggestionList = createLazyLoader(() => loadSuggestionList(field));
   field.reportTyping = debounce(
     (searchText) => reportSearchText(field, searchText),
     debounceMs,

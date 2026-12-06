@@ -89,7 +89,7 @@ describe("app (smoke)", () => {
       addLayer: vi.fn(),
     };
     const marker = {
-      bindPopup() {
+      on() {
         return this;
       },
       addTo() {
@@ -101,6 +101,7 @@ describe("app (smoke)", () => {
       tileLayer: vi.fn(() => ({ addTo() {} })),
       layerGroup: vi.fn(() => layer),
       marker: vi.fn(() => marker),
+      divIcon: vi.fn((options) => options),
     };
     vi.stubGlobal("L", leaflet);
     const fetchMock = vi.fn(async (url) =>
@@ -209,10 +210,13 @@ describe("app (smoke)", () => {
     expect(document.querySelector("#list").textContent).not.toContain(
       "Other day event",
     );
-    expect(leaflet.marker).toHaveBeenLastCalledWith([32.8797, -117.2362], {
-      title: "Selected day event",
-      alt: "Map pin: Selected day event",
-    });
+    expect(leaflet.marker).toHaveBeenLastCalledWith(
+      [32.8797, -117.2362],
+      expect.objectContaining({
+        title: "Selected day event",
+        alt: expect.stringMatching(/^Map pin: Selected day event, /),
+      }),
+    );
   });
 
   it("loads the next page of events when Load more is clicked", async () => {
@@ -249,12 +253,14 @@ describe("app (smoke)", () => {
     const detailPanel = document.querySelector("#panel-detail");
     expect(detailPanel.hidden).toBe(true);
 
-    // Card click → detail replaces the map, URL is shareable.
+    // Card click → the detail takes the list's place, beside the map (#13), and the
+    // URL is shareable.
     document.querySelector("#list article .card__title button").click();
     await flush();
     await flush();
     expect(location.hash).toBe("#/event/did:plc:abc/3kabc");
-    expect(mapPanel.hidden).toBe(true);
+    expect(mapPanel.hidden).toBe(false);
+    expect(document.querySelector("#list").hidden).toBe(true);
     expect(detailPanel.hidden).toBe(false);
     expect(detailPanel.querySelector("#detail-title").textContent).toBe(
       "Taco Tuesday",
@@ -430,9 +436,20 @@ async function bootApp(
     addTo() {
       return this;
     },
-    bindPopup() {
+    on() {
       return this;
     },
+    getLatLng() {
+      return [0, 0];
+    },
+    getZoom() {
+      return 15;
+    },
+    setIcon() {},
+    setZIndexOffset() {},
+    getElement() {},
+    flyTo() {},
+    flyToBounds() {},
     setView() {
       return this;
     },
@@ -447,6 +464,7 @@ async function bootApp(
     tileLayer: vi.fn(fakeLayer),
     layerGroup: vi.fn(fakeLayer),
     marker: vi.fn(fakeLayer),
+    divIcon: vi.fn((options) => options),
   });
   const fetchMock = vi.fn(async (url, requestInit) => {
     const overrideResponse = extraRoute(url);

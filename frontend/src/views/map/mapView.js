@@ -1,7 +1,8 @@
 /**
  * Map workspace displayed alongside the event list. Leaflet (views/map/leafletLoader.js)
- * loads once the map comes onto the screen; the pins, popups and clustering are drawn by
- * views/map/mapMarkers.js.
+ * loads once the map comes onto the screen; the pins and clustering are drawn by
+ * views/map/mapMarkers.js. While an event is open the map flies to its (red) pin, and
+ * back to all the pins when it closes (#13).
  * @module views/map/mapView
  */
 import { createElementTree } from "../../dom.js";
@@ -11,12 +12,12 @@ import {
   loadLeaflet,
   loadMarkerClustering,
 } from "./leafletLoader.js";
-import {
-  buildMarkers,
-  createMarkerLayer,
-  drawPins,
-  markersFingerprint,
-} from "./mapMarkers.js";
+// The clustering plugin's styles are bundled into the main stylesheet: they are tiny
+// (under 2 KB), and as their own files, fetched only once the map's scripts had run,
+// they added a step to the chain of requests on every page load. The pin code itself
+// (views/map/mapMarkers.js) loads with Leaflet, as only a loaded map needs it.
+import "leaflet.markercluster/dist/MarkerCluster.css";
+import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 
 /**
  * How far the map must come onto the screen before it loads. The bottom 10% of the
@@ -35,10 +36,6 @@ export const MAP_LOADING_MESSAGE = "Loading map…";
 /** Shown in place of the map when Leaflet cannot load. */
 const MAP_LOAD_FAILED_MESSAGE =
   "The map could not load (poor connection?). The list view still works.";
-
-/** How the map frames its pins: never closer than street level, with a margin. */
-const FIT_PINS_MAX_ZOOM = 17;
-const FIT_PINS_PADDING_PX = 24;
 
 /**
  * Resolve once an element is on the screen (see MAP_ON_SCREEN_ROOT_MARGIN). Browsers
@@ -113,8 +110,12 @@ function showMapContainer(root) {
  * @property {HTMLElement} root - the element the map is drawn in
  * @property {import('./leafletLoader.js').MapConfig} mapConfig - the validated settings
  * @property {{onOpen?: (uri: string) => void, load: Function, loadClustering: Function,
- *   waitUntilOnScreen: Function}} services - what Details does, and the loaders
+ *   waitUntilOnScreen: Function}} services - what pressing a pin does, and the loaders
  * @property {any} leaflet - the Leaflet library, once loaded
+ * @property {typeof import('./mapMarkers.js')|null} pinCode - the pin code
+ *   (views/map/mapMarkers.js), loaded with Leaflet
+ * @property {typeof import('./mapCamera.js')|null} camera - the camera code
+ *   (views/map/mapCamera.js), loaded with Leaflet
  * @property {any} map - the Leaflet map, once created
  * @property {any} layer - the layer the pins go on
  * @property {Promise<any>|null} initializing - the first load, while it runs
@@ -123,7 +124,49 @@ function showMapContainer(root) {
  * @property {string|null} shownFingerprint - the pins on the map now; the app redraws
  *   on every state change, but rebuilding identical pins (and re-fitting the view each
  *   time) makes the map jump
+ * @property {Map<string, any>} pins - the pins on the map, by event URI
+ * @property {string|null} selectedUri - the open event, whose pin is red
+ * @property {boolean} showingOverview - whether the map frames all the pins (no event
+ *   is open), so it frames them again when they or the map's size change
  */
+
+/**
+ * Make one event's pin the selected (red) one, and the previous one plain again.
+ * @param {MainMap} mainMap - the map view
+ * @param {string|null} uri - the event to select, or null for none
+ * @returns {void}
+ */
+function selectPin(mainMap, uri) {
+  const { leaflet, pins, pinCode } = mainMap;
+  if (pinCode && uri !== mainMap.selectedUri) {
+    pinCode.markPin(leaflet, pins.get(mainMap.selectedUri), false);
+    pinCode.markPin(leaflet, pins.get(uri), true);
+  }
+  mainMap.selectedUri = uri;
+}
+
+/**
+ * An event opened: mark its pin and fly to it (once the map has loaded, if not yet).
+ * @param {MainMap} mainMap - the map view
+ * @param {string} uri - the open event
+ * @returns {void}
+ */
+function focusEvent(mainMap, uri) {
+  selectPin(mainMap, uri);
+  mainMap.showingOverview = false;
+  if (mainMap.map) mainMap.camera.zoomToSelected(mainMap);
+}
+
+/**
+ * The event closed: unmark its pin and fly back to all the pins.
+ * @param {MainMap} mainMap - the map view
+ * @returns {void}
+ */
+function restoreOverview(mainMap) {
+  selectPin(mainMap, null);
+  mainMap.showingOverview = true;
+  if (mainMap.map) mainMap.camera.fitPins(mainMap, { animate: true });
+}
 
 /**
  * Load Leaflet and, when it is missing, its clustering plugin (the map works without it).
@@ -131,7 +174,12 @@ function showMapContainer(root) {
  * @returns {Promise<any>} - the Leaflet library
  */
 async function loadMapLibraries(mainMap) {
-  const leaflet = await mainMap.services.load(mainMap.mapConfig);
+  const [leaflet, pinCode, camera] = await Promise.all([
+    mainMap.services.load(mainMap.mapConfig),
+    import("./mapMarkers.js"),
+    import("./mapCamera.js"),
+  ]);
+  Object.assign(mainMap, { pinCode, camera });
   if (typeof leaflet.markerClusterGroup !== "function")
     await mainMap.services
       .loadClustering()
@@ -157,7 +205,8 @@ async function initializeMap(mainMap) {
     .setView(mapConfig.center, mapConfig.zoom);
   mainMap.map = map;
   addTileLayer(leaflet, map, mapConfig);
-  mainMap.layer = createMarkerLayer(leaflet).addTo(map);
+  mainMap.layer = mainMap.pinCode.createMarkerLayer(leaflet).addTo(map);
+  mainMap.camera.followMapSize(mainMap);
   return map;
 }
 
@@ -203,20 +252,23 @@ const showMapError = (root) =>
 function drawEvents(mainMap, events) {
   // Always re-measure: the map may have been hidden while another pane was open.
   mainMap.map.invalidateSize();
-  const markers = buildMarkers(events);
-  const fingerprint = markersFingerprint(markers);
+  const { pinCode } = mainMap;
+  const markers = pinCode.buildMarkers(events);
+  const fingerprint = pinCode.markersFingerprint(markers);
   if (fingerprint === mainMap.shownFingerprint) return;
   mainMap.shownFingerprint = fingerprint;
-  const { leaflet, layer } = mainMap;
-  drawPins({ leaflet, layer, markers, onOpen: mainMap.services.onOpen });
-  if (markers.length)
-    mainMap.map.fitBounds(
-      markers.map((markerInfo) => [markerInfo.lat, markerInfo.lng]),
-      {
-        maxZoom: FIT_PINS_MAX_ZOOM,
-        padding: [FIT_PINS_PADDING_PX, FIT_PINS_PADDING_PX],
-      },
-    );
+  const { leaflet, layer, selectedUri } = mainMap;
+  mainMap.pins = pinCode.drawPins({
+    leaflet,
+    layer,
+    markers,
+    onOpen: mainMap.services.onOpen,
+    selectedUri,
+  });
+  // Frame all the pins, unless an event is open and its pin is on the map.
+  if (mainMap.showingOverview || !mainMap.pins.has(selectedUri))
+    mainMap.camera.fitPins(mainMap);
+  else mainMap.camera.zoomToSelected(mainMap);
 }
 
 /**
@@ -248,7 +300,9 @@ async function showEvents(mainMap, events) {
  *   waitUntilOnScreen?: (element: Element) => Promise<void>}} options - `load` loads
  *   Leaflet, `loadClustering` its clustering plugin, and `waitUntilOnScreen` waits for
  *   the map to be scrolled to (all injected for tests)
- * @returns {{show(events: object[]): Promise<void>}} - the view; show pins the events
+ * @returns {{show(events: object[]): Promise<void>, focusEvent(uri: string): void,
+ *   restoreOverview(): void}} - the view: show pins the events, focusEvent marks an
+ *   open event's pin and flies to it, restoreOverview flies back to all the pins
  * @throws {TypeError} when the map config is incomplete
  */
 export function createMapView(
@@ -267,12 +321,21 @@ export function createMapView(
     mapConfig: assertMapConfig(config),
     services: { onOpen, load, loadClustering, waitUntilOnScreen },
     leaflet: null,
+    pinCode: null,
+    camera: null,
     map: null,
     layer: null,
     initializing: null,
     onScreen: null,
     renderSequence: 0,
     shownFingerprint: null,
+    pins: new Map(),
+    selectedUri: null,
+    showingOverview: true,
   };
-  return { show: (events) => showEvents(mainMap, events) };
+  return {
+    show: (events) => showEvents(mainMap, events),
+    focusEvent: (uri) => focusEvent(mainMap, uri),
+    restoreOverview: () => restoreOverview(mainMap),
+  };
 }

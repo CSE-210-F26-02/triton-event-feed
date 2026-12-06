@@ -8,8 +8,8 @@ import { createElementTree } from "../../dom.js";
 /** Id of the pane's title, which receives focus when the pane opens. */
 export const DETAIL_TITLE_ID = "detail-title";
 
-/** Text of the toolbar's Back button. */
-const BACK_TO_MAP_LABEL = "← Back to map";
+/** Text of the toolbar's Back button (it returns to the event list, #13). */
+const BACK_LABEL = "Back";
 
 /**
  * Toolbar with "Back" and (optionally) "Copy link".
@@ -25,7 +25,8 @@ export function renderToolbar({ onClose, onCopyLink } = {}, eventUri) {
     createElementTree(
       "button",
       { type: "button", class: "button", onclick: () => onClose?.() },
-      BACK_TO_MAP_LABEL,
+      createElementTree("span", { "aria-hidden": "true" }, "← "),
+      BACK_LABEL,
     ),
     eventUri &&
       onCopyLink &&

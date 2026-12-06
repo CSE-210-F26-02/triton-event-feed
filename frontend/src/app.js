@@ -439,7 +439,12 @@ function buildApp(services) {
   const routeLayout = createRouteLayout({
     detail: panes.detail,
     subscriptionsPage: panes.subscriptionsPage,
-    onListShown: render,
+    onListShown: (closedUri) => {
+      render();
+      // Back from an event: the map flies from its pin back to all of them (#13).
+      if (closedUri) listViews.map.restoreOverview();
+    },
+    onEventShown: (uri) => listViews.map.focusEvent(uri),
   });
   const app = { services, subscriptionServices, ...panes, header, render };
   connectSignals({ ...app, routeLayout });

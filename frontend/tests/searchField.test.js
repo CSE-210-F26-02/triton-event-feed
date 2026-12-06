@@ -2,7 +2,7 @@
  * src/views/searchField.js (#13): the search box with its ✕ button and suggestions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { searchSuggestions } from "../src/events/searchSuggestions.js";
+import * as suggestionList from "../src/views/searchSuggestionList.js";
 import {
   SEARCH_PLACEHOLDER,
   createSearchField,
@@ -29,7 +29,7 @@ function setUp(filterState = NO_FILTERS) {
     inputId: "search",
     onChange,
     debounceMs: 300,
-    suggest: searchSuggestions,
+    suggestionList,
   });
   document.body.append(field.element);
   field.render({ filterState, events: [TACO], groups: [] });
