@@ -455,8 +455,11 @@ textarea {
     font-size: 1rem;
   }
 }
-/* The search box (views/searchField.js): ✕ on the left, suggestions below it. */
-.search-field {
+/* The search box (views/searchField.js): ✕ on the left, suggestions below it. The
+   compose form's Location name and Address boxes show their suggestions the same
+   way (views/compose/suggestionList.js). */
+.search-field,
+.suggestion-field {
   position: relative;
   min-width: 0;
 }
@@ -488,10 +491,12 @@ textarea {
   outline-offset: -2px;
 }
 .search-field__clear[hidden],
-.search-field__suggestions[hidden] {
+.search-field__suggestions[hidden],
+.suggestion-field__suggestions[hidden] {
   display: none;
 }
-.search-field__suggestions {
+.search-field__suggestions,
+.suggestion-field__suggestions {
   position: absolute;
   z-index: 1001;
   inset-block-start: calc(100% + 0.375rem);
@@ -506,7 +511,8 @@ textarea {
   box-shadow: 0 6px 20px rgb(20 43 73 / 0.13);
   list-style: none;
 }
-.search-field__option {
+.search-field__option,
+.suggestion-field__option {
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
@@ -516,20 +522,26 @@ textarea {
   cursor: pointer;
 }
 .search-field__option:hover,
-.search-field__option[aria-selected="true"] {
+.search-field__option[aria-selected="true"],
+.suggestion-field__option:hover,
+.suggestion-field__option[aria-selected="true"] {
   background: var(--surface);
 }
 .search-field__option strong,
-.search-field__option span {
+.search-field__option span,
+.suggestion-field__option strong,
+.suggestion-field__option span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.search-field__option strong {
+.search-field__option strong,
+.suggestion-field__option strong {
   font-size: 0.875rem;
 }
-.search-field__option span {
+.search-field__option span,
+.suggestion-field__option span {
   color: var(--muted);
   font-size: 0.75rem;
 }

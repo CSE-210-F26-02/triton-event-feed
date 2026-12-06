@@ -3,7 +3,7 @@ Tests for GET /api/places (api/places.py): place suggestions for the
 compose form, answered from a faked place search service.
 """
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 
 import httpx
 import pytest
@@ -17,13 +17,23 @@ from api.places import (
     PLACE_SEARCH_FAILED_DETAIL,
     PLACE_SEARCH_OFF_DETAIL,
 )
-from models import BoundingBox
+from models import BoundingBox, CampusBuilding
+from store.sqlite import SqliteStore
 from tests.settings_factory import make_test_settings
 
 CAMPUS_BOUNDS = BoundingBox(
     west=-117.25, south=32.86, east=-117.215, north=32.895
 )
 PLACES_PATH = "/api/places"
+
+# A campus building known by its code, inside CAMPUS_BOUNDS.
+WARREN_LECTURE_HALL = CampusBuilding(
+    campus="ucsd",
+    code="WLH",
+    name="Warren Lecture Hall",
+    lat=32.880526,
+    lng=-117.23439,
+)
 
 # One campus place, as the place search service answers.
 CENTER_HALL_ANSWER = {
@@ -47,8 +57,24 @@ CENTER_HALL_ANSWER = {
 type Handler = Callable[[httpx.Request], httpx.Response]
 
 
+@pytest.fixture
+def campus_store() -> Iterator[SqliteStore]:
+    """
+    The store the places route reads campus buildings from, holding only
+    WARREN_LECTURE_HALL.
+
+    :yields: the store, closed after the test.
+    """
+    store = SqliteStore(":memory:")
+    store.replace_campus_buildings([WARREN_LECTURE_HALL])
+    yield store
+    store.close()
+
+
 def places_client(
-    handle: Handler, bounds: BoundingBox | None = CAMPUS_BOUNDS
+    handle: Handler,
+    bounds: BoundingBox | None = CAMPUS_BOUNDS,
+    store: SqliteStore | None = None,
 ) -> TestClient:
     """
     A test client for an app serving only the places route, whose place
@@ -56,11 +82,13 @@ def places_client(
 
     :param handle: answers each request sent to the place search service.
     :param bounds: PLACE_SEARCH_BOUNDS; None turns place search off.
+    :param store: where campus buildings are read; None gives an empty one.
     :returns: the client.
     """
     app = FastAPI()
     app.include_router(places.router)
     app.state.settings = make_test_settings(place_search_bounds=bounds)
+    app.state.store = store or SqliteStore(":memory:")
 
     async def fake_place_search_client() -> AsyncIterator[httpx.AsyncClient]:
         """
@@ -197,3 +225,47 @@ async def test_the_real_client_names_the_app_and_closes(
     assert client.headers["User-Agent"] == expected_user_agent
     await client_dependency.aclose()
     assert client.is_closed
+
+
+def test_suggests_the_classroom_a_building_code_and_room_name(campus_store):
+    sent_queries: list[str | None] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """
+        Record a query sent to the map search; answer with Center Hall.
+
+        :param request: the request sent to it.
+        :returns: CENTER_HALL_ANSWER.
+        """
+        sent_queries.append(request.url.params.get("q"))
+        return httpx.Response(200, json=CENTER_HALL_ANSWER)
+
+    client = places_client(handle, store=campus_store)
+    response = client.get(PLACES_PATH, params={"q": " wlh 2005 "})
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "name": "Warren Lecture Hall 2005",
+            "address": None,
+            "lat": 32.880526,
+            "lng": -117.23439,
+            "kind": None,
+        }
+    ]
+    assert sent_queries == []
+
+
+def test_puts_the_room_on_map_places_after_matching_buildings(campus_store):
+    client = places_client(answer_with(CENTER_HALL_ANSWER), store=campus_store)
+    response = client.get(PLACES_PATH, params={"q": "hall 101"})
+    names = [place["name"] for place in response.json()]
+    assert names == ["Warren Lecture Hall 101", "Center Hall 101"]
+
+
+def test_offers_matching_buildings_when_the_map_search_fails(campus_store):
+    client = places_client(raise_connect_error, store=campus_store)
+    response = client.get(PLACES_PATH, params={"q": "warren"})
+    assert response.status_code == 200
+    assert [place["name"] for place in response.json()] == [
+        "Warren Lecture Hall"
+    ]

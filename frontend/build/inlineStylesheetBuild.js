@@ -12,6 +12,14 @@
  * by JavaScript, so a static-HTML pick would leave it unstyled until the rest loaded.
  * A stylesheet over MAX_INLINE_STYLESHEET_BYTES keeps its <link>: inlining a large one
  * would delay the HTML more than the extra request costs.
+ *
+ * The plugin also turns off CSS code splitting (build.cssCodeSplit). With it on, Vite
+ * lists the entry's stylesheet among the files each lazy chunk loads first, and its
+ * loader adds a <link> for it when the chunk loads. Once that file is inlined and
+ * deleted, opening a lazy view (e.g. an event's details) requested a file that no
+ * longer exists, and the browser refused the server's JSON 404 as a stylesheet. With
+ * code splitting off, all CSS (styles.css and the CSS imported by JavaScript, such as
+ * Leaflet.markercluster's) becomes one stylesheet of the page, and no chunk names it.
  * @module inlineStylesheetBuild
  */
 
@@ -118,8 +126,17 @@ export function isReferencedElsewhere(bundle, fileName) {
 }
 
 /**
- * Vite plugin that inlines the app's stylesheet into the built index.html.
- * Only runs for `vite build`; the dev server keeps the <link>.
+ * The build settings the inlining needs: one stylesheet for the whole app, so no lazy
+ * chunk asks for the file once it is inlined and deleted (see the module comment).
+ */
+export const INLINE_STYLESHEET_BUILD_CONFIG = Object.freeze({
+  build: Object.freeze({ cssCodeSplit: false }),
+});
+
+/**
+ * Vite plugin that inlines the app's stylesheet into the built index.html (with CSS
+ * code splitting off, see INLINE_STYLESHEET_BUILD_CONFIG). Only runs for `vite build`;
+ * the dev server keeps the <link>.
  * @returns {import("vite").Plugin} - the plugin
  */
 export function inlineStylesheetPlugin() {
@@ -127,6 +144,7 @@ export function inlineStylesheetPlugin() {
   return {
     name: "triton-inline-stylesheet",
     apply: "build",
+    config: () => INLINE_STYLESHEET_BUILD_CONFIG,
     configResolved(config) {
       base = config.base;
     },

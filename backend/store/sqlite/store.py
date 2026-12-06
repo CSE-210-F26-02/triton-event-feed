@@ -11,6 +11,7 @@ role, so one object still satisfies EventStore for main.py and seed.py.
 from __future__ import annotations
 
 from store.sqlite.announcements import SqliteAnnouncementLog
+from store.sqlite.campus_buildings import SqliteCampusBuildingDirectory
 from store.sqlite.cursors import SqliteCursorStore
 from store.sqlite.database import SqliteDatabase, SqliteRole
 from store.sqlite.events import SqliteEventIndex
@@ -54,10 +55,12 @@ class SqliteStore(
     SqliteNotificationLog,
     SqliteCursorStore,
     SqlitePropagationMetrics,
+    SqliteCampusBuildingDirectory,
 ):
     """
     EventStore backed by one SQLite file (or ":memory:"): every role class
-    of this package, sharing one database.
+    of this package, sharing one database. It is also the
+    CampusBuildingDirectory the place search reads.
     """
 
     def __init__(self, path: str) -> None:

@@ -15,7 +15,7 @@ from identity.service_auth import ServiceAuthVerifier
 from identity.stream_tickets import StreamTickets
 from ingest.commit import MessageHandler
 from notify.base import LiveNotifier, Notifier
-from store.base import EventStore
+from store.base import CampusBuildingDirectory, EventStore
 from utils.clock import Clock
 
 
@@ -25,6 +25,19 @@ def get_store(request: Request) -> EventStore:
 
     :param request: the current HTTP request, whose app.state holds it.
     :returns: the event index shared by every request.
+    """
+    return request.app.state.store
+
+
+def get_campus_building_directory(
+    request: Request,
+) -> CampusBuildingDirectory:
+    """
+    Return the campus building directory: the store main.py placed on
+    app.state, which also holds the campus building lists.
+
+    :param request: the current HTTP request, whose app.state holds it.
+    :returns: the campus buildings, by code and name.
     """
     return request.app.state.store
 

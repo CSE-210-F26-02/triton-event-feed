@@ -33,6 +33,10 @@ import {
   readForm,
   readGroupReference,
 } from "./composeForm.js";
+import {
+  createAddressSearchRequest,
+  wireAddressSuggestions,
+} from "./addressSuggestions.js";
 import { editBaseFor, validateForm } from "./composeValidation.js";
 import { fillFormPosition } from "./formPosition.js";
 import {
@@ -81,6 +85,9 @@ const DELETE_FAILED_PREFIX = "Could not delete: ";
  * @property {(query: string) => Promise<unknown>} [searchPlaces] - places in the
  *   campus whose name matches what was typed (GET /api/places), suggested for the
  *   location name
+ * @property {(query: string) => Promise<unknown>} [searchAddresses] - street
+ *   addresses anywhere matching what was typed (GET /api/addresses), suggested for
+ *   the address
  * @property {(saved: object) => void} [onSaved] - called with the saved event
  * @property {(uri: string) => void} [onDeleted] - called with the deleted event's uri
  * @property {(message: string, options?: object) => void} toast - shows a message
@@ -219,8 +226,29 @@ function startSaving(context, formState) {
 }
 
 /**
+ * Make the location name suggest places and the address suggest street addresses;
+ * picking either re-checks the fields it filled.
+ * @param {ComposeContext} context - the dialog's dependencies
+ * @param {ComposeFormState} formState - the open form
+ * @returns {void}
+ */
+function wireLocationSuggestions(context, { form, liveValidation }) {
+  const refreshValidation = () => liveValidation.refresh();
+  wirePlaceSuggestions({
+    form,
+    searchPlaces: context.searchPlaces,
+    onPlacePicked: refreshValidation,
+  });
+  wireAddressSuggestions({
+    form,
+    searchAddresses: context.searchAddresses,
+    onAddressPicked: refreshValidation,
+  });
+}
+
+/**
  * Connect the form's submit, Cancel, "Use my location" and Delete buttons, and the
- * location name's place suggestions.
+ * location suggestions.
  * @param {ComposeContext} context - the dialog's dependencies
  * @param {ComposeFormState} formState - the open form
  * @returns {void}
@@ -236,11 +264,7 @@ function wireFormActions(context, formState) {
     await fillDeviceLocation(form, status, context.geo);
     liveValidation.refresh();
   };
-  wirePlaceSuggestions({
-    form,
-    searchPlaces: context.searchPlaces,
-    onPlacePicked: () => liveValidation.refresh(),
-  });
+  wireLocationSuggestions(context, formState);
   const deleteButton = form.querySelector("[data-action=delete]");
   if (deleteButton)
     wireDeleteConfirmation({
@@ -359,6 +383,7 @@ export function createComposeView({
     geo,
     listOwnGroups,
     searchPlaces: createPlaceSearchRequest(api),
+    searchAddresses: createAddressSearchRequest(api),
     onSaved,
     onDeleted,
     toast: toast ?? (() => {}),

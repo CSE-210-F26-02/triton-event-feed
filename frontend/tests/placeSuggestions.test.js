@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildForm } from "../src/views/compose/composeForm.js";
 import {
-  PLACE_SEARCH_DELAY_MS,
-  PLACE_SUGGESTIONS_LIST_ID,
   PLACE_SEARCH_PATH,
-  buildPlaceSuggestionList,
-  createPlaceSearch,
+  PLACE_SUGGESTIONS_LIST_ID,
+  PlaceSuggestionBox,
   createPlaceSearchRequest,
   fillPlace,
-  findPickedPlace,
-  showPlaceSuggestions,
   usablePlaces,
   wirePlaceSuggestions,
 } from "../src/views/compose/placeSuggestions.js";
+import {
+  MIN_SUGGESTION_QUERY_LENGTH,
+  SUGGESTION_SEARCH_DELAY_MS,
+  SuggestionBox,
+} from "../src/views/compose/suggestionBox.js";
+import { SUGGESTION_FIELD_CLASS } from "../src/views/compose/suggestionList.js";
+import { pressKeyIn, shownTitles, typeInto } from "./suggestionHelpers.js";
 
 /** Geisel Library as GET /api/places answers it (OpenStreetMap data, via Photon). */
 const GEISEL_LIBRARY = Object.freeze({
@@ -34,36 +37,37 @@ const SUN_GOD_STATUE = Object.freeze({
 const HOST_TYPED_ADDRESS = "Second floor, by the stairs";
 
 /**
- * A compose form for a new event, attached to the page so its datalist can be found.
+ * A compose form, attached to the page so its list can be found and its box focused.
+ * @param {object|null} [event] - the event being edited, or null for a new one
  * @returns {HTMLFormElement} - the form
  */
-function attachedComposeForm() {
-  const composeForm = buildForm(null);
+function attachedComposeForm(event = null) {
+  const composeForm = buildForm(event);
   document.body.append(composeForm);
   return composeForm;
 }
 
 /**
- * Type into the Location name box as a browser would, firing its input event.
+ * The form's place suggestion list.
  * @param {HTMLFormElement} composeForm - the compose form
- * @param {string} typedText - what ends up in the box
- * @returns {void}
+ * @returns {HTMLUListElement} - the list
  */
-function typeLocationName(composeForm, typedText) {
-  const locationNameInput = composeForm.elements.locationName;
-  locationNameInput.value = typedText;
-  locationNameInput.dispatchEvent(new Event("input"));
-}
+const placeListOf = (composeForm) =>
+  composeForm.querySelector(`#${PLACE_SUGGESTIONS_LIST_ID}`);
 
 /**
- * The names the form's suggestion list offers.
- * @param {HTMLFormElement} composeForm - the compose form
- * @returns {string[]} - the offered names, in order
+ * A new-event form whose Location name box suggests from a fake place search, with
+ * the box focused.
+ * @param {(query: string) => Promise<unknown>} searchPlaces - the fake GET /api/places
+ * @param {(place: object) => void} [onPlacePicked] - learns of a picked place
+ * @returns {HTMLFormElement} - the form
  */
-const offeredNames = (composeForm) =>
-  [...composeForm.querySelectorAll(`#${PLACE_SUGGESTIONS_LIST_ID} option`)].map(
-    (option) => option.value,
-  );
+function formSuggestingPlaces(searchPlaces, onPlacePicked) {
+  const composeForm = attachedComposeForm();
+  wirePlaceSuggestions({ form: composeForm, searchPlaces, onPlacePicked });
+  composeForm.elements.locationName.focus();
+  return composeForm;
+}
 
 afterEach(() => {
   // Each test builds a fresh form with the same ids; leftovers would shadow them.
@@ -100,52 +104,43 @@ describe("usablePlaces", () => {
   });
 });
 
-describe("suggestion list", () => {
-  it("starts empty and offers the given places by name, replacing earlier ones", () => {
-    const suggestionList = buildPlaceSuggestionList();
-    expect(suggestionList.tagName).toBe("DATALIST");
-    expect(suggestionList.id).toBe(PLACE_SUGGESTIONS_LIST_ID);
-    expect(suggestionList.children).toHaveLength(0);
-    showPlaceSuggestions(suggestionList, [GEISEL_LIBRARY, SUN_GOD_STATUE]);
-    showPlaceSuggestions(suggestionList, [SUN_GOD_STATUE]);
-    const offered = [...suggestionList.children].map((option) => option.value);
-    expect(offered).toEqual(["Sun God"]);
-  });
-
-  it("is linked to the compose form's Location name box", () => {
+describe("the Location name box", () => {
+  it("is a combobox with its suggestion list right under it", () => {
     const composeForm = attachedComposeForm();
-    expect(composeForm.elements.locationName.getAttribute("list")).toBe(
+    const locationNameInput = composeForm.elements.locationName;
+    expect(locationNameInput.getAttribute("role")).toBe("combobox");
+    expect(locationNameInput.getAttribute("aria-controls")).toBe(
       PLACE_SUGGESTIONS_LIST_ID,
     );
-    expect(
-      composeForm.querySelector(`#${PLACE_SUGGESTIONS_LIST_ID}`),
-    ).not.toBeNull();
+    expect(locationNameInput.getAttribute("autocomplete")).toBe("off");
+    expect(locationNameInput.parentElement.className).toBe(
+      SUGGESTION_FIELD_CLASS,
+    );
+    expect(locationNameInput.nextElementSibling).toBe(placeListOf(composeForm));
+    expect(placeListOf(composeForm).hidden).toBe(true);
   });
-});
 
-describe("findPickedPlace", () => {
-  it("finds the offered place named exactly as typed, ignoring outer spaces", () => {
-    const places = [GEISEL_LIBRARY, SUN_GOD_STATUE];
-    expect(findPickedPlace(places, " Sun God ")).toBe(SUN_GOD_STATUE);
-    expect(findPickedPlace(places, "sun god")).toBeUndefined();
-    expect(findPickedPlace(places, "Geisel")).toBeUndefined();
-    expect(findPickedPlace([], "Sun God")).toBeUndefined();
+  it("tells the host how much to type, and that classrooms work too", () => {
+    const composeForm = attachedComposeForm();
+    const hintId = composeForm.elements.locationName
+      .getAttribute("aria-describedby")
+      .split(" ")[0];
+    const hint = composeForm.querySelector(`#${hintId}`).textContent;
+    expect(hint).toContain(`${MIN_SUGGESTION_QUERY_LENGTH} or more characters`);
+    expect(hint).toContain("WLH 2005");
   });
 });
 
 describe("createPlaceSearchRequest", () => {
-  it("asks the AppView client for GET /api/places?q= and answers with its data", async () => {
+  it("asks GET /api/places?q=", async () => {
     const api = { getJson: vi.fn(async () => ({ data: [GEISEL_LIBRARY] })) };
-    const requestPlaces = createPlaceSearchRequest(api);
-    expect(await requestPlaces("geisel")).toEqual([GEISEL_LIBRARY]);
+    expect(await createPlaceSearchRequest(api)("geisel")).toEqual([
+      GEISEL_LIBRARY,
+    ]);
     expect(api.getJson).toHaveBeenCalledWith(PLACE_SEARCH_PATH, {
       q: "geisel",
     });
-  });
-
-  it("is missing without a client that can GET, so nothing is suggested", () => {
-    for (const api of [undefined, null, {}, { getJson: "not a function" }])
-      expect(createPlaceSearchRequest(api)).toBeUndefined();
+    expect(createPlaceSearchRequest(undefined)).toBeUndefined();
   });
 });
 
@@ -177,71 +172,7 @@ describe("fillPlace", () => {
   });
 });
 
-/**
- * A place search with its suggestion list and the places it last showed.
- * @param {(query: string) => Promise<unknown>} searchPlaces - the fake GET /api/places
- * @returns {{search: (typedText: string) => Promise<void>,
- *   suggestionList: HTMLDataListElement, shownPlaces: () => object[]|undefined}} -
- *   the search, its list, and the places it last offered
- */
-function placeSearchWith(searchPlaces) {
-  const suggestionList = buildPlaceSuggestionList();
-  let lastShownPlaces;
-  const search = createPlaceSearch({
-    suggestionList,
-    searchPlaces,
-    onPlacesShown: (places) => {
-      lastShownPlaces = places;
-    },
-  });
-  return { search, suggestionList, shownPlaces: () => lastShownPlaces };
-}
-
-describe("createPlaceSearch", () => {
-  it("searches for the trimmed text and offers the usable places", async () => {
-    const searchPlaces = vi.fn(async () => [GEISEL_LIBRARY, { name: "" }]);
-    const { search, suggestionList, shownPlaces } =
-      placeSearchWith(searchPlaces);
-    await search("  geisel  ");
-    expect(searchPlaces).toHaveBeenCalledWith("geisel");
-    expect(shownPlaces()).toEqual([GEISEL_LIBRARY]);
-    expect(suggestionList.children).toHaveLength(1);
-  });
-
-  it("does not search text too short to match, and clears the list", async () => {
-    const searchPlaces = vi.fn(async () => [GEISEL_LIBRARY]);
-    const { search, shownPlaces } = placeSearchWith(searchPlaces);
-    await search(" g  ");
-    expect(searchPlaces).not.toHaveBeenCalled();
-    expect(shownPlaces()).toEqual([]);
-  });
-
-  it("offers nothing when the search fails or is off", async () => {
-    const { search, shownPlaces } = placeSearchWith(async () => {
-      throw new Error("place search is unavailable");
-    });
-    await search("geisel");
-    expect(shownPlaces()).toEqual([]);
-  });
-
-  it("ignores an older search that answers after a newer one", async () => {
-    const answerForQuery = {};
-    const searchPlaces = (query) =>
-      new Promise((resolve) => {
-        answerForQuery[query] = resolve;
-      });
-    const { search, shownPlaces } = placeSearchWith(searchPlaces);
-    const olderSearch = search("ge");
-    const newerSearch = search("sun");
-    answerForQuery.sun([SUN_GOD_STATUE]);
-    await newerSearch;
-    answerForQuery.ge([GEISEL_LIBRARY]);
-    await olderSearch;
-    expect(shownPlaces()).toEqual([SUN_GOD_STATUE]);
-  });
-});
-
-describe("wirePlaceSuggestions", () => {
+describe("PlaceSuggestionBox", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -249,62 +180,72 @@ describe("wirePlaceSuggestions", () => {
     vi.useRealTimers();
   });
 
-  it("searches once typing pauses, then fills the form when a place is picked", async () => {
-    const composeForm = attachedComposeForm();
-    const searchPlaces = vi.fn(async () => [GEISEL_LIBRARY, SUN_GOD_STATUE]);
+  it("is a SuggestionBox showing each place's name and address", async () => {
+    const composeForm = formSuggestingPlaces(async () => [
+      GEISEL_LIBRARY,
+      SUN_GOD_STATUE,
+    ]);
+    typeInto(composeForm.elements.locationName, "campus");
+    await vi.advanceTimersByTimeAsync(SUGGESTION_SEARCH_DELAY_MS);
+    expect(shownTitles(placeListOf(composeForm))).toEqual([
+      "Geisel Library",
+      "Sun God",
+    ]);
+    expect(placeListOf(composeForm).children[0].textContent).toContain(
+      "9500 Gilman Drive",
+    );
+    // Built off the page: two forms there would share their ids.
+    const box = new PlaceSuggestionBox({
+      form: buildForm(null),
+      searchPlaces: async () => [],
+    });
+    expect(box).toBeInstanceOf(SuggestionBox);
+  });
+
+  it("fills the form when a place is clicked", async () => {
     const onPlacePicked = vi.fn();
-    wirePlaceSuggestions({ form: composeForm, searchPlaces, onPlacePicked });
-    typeLocationName(composeForm, "ge");
-    typeLocationName(composeForm, "gei");
-    await vi.advanceTimersByTimeAsync(PLACE_SEARCH_DELAY_MS);
-    expect(searchPlaces).toHaveBeenCalledTimes(1);
-    expect(searchPlaces).toHaveBeenCalledWith("gei");
-    expect(offeredNames(composeForm)).toEqual(["Geisel Library", "Sun God"]);
-    typeLocationName(composeForm, "Geisel Library");
+    const composeForm = formSuggestingPlaces(
+      async () => [GEISEL_LIBRARY],
+      onPlacePicked,
+    );
+    typeInto(composeForm.elements.locationName, "geisel");
+    await vi.advanceTimersByTimeAsync(SUGGESTION_SEARCH_DELAY_MS);
+    placeListOf(composeForm).querySelector("li").click();
     expect(onPlacePicked).toHaveBeenCalledWith(GEISEL_LIBRARY);
+    expect(composeForm.elements.locationName.value).toBe("Geisel Library");
     expect(composeForm.elements.lat.value).toBe("32.881139");
     expect(composeForm.elements.address.value).toBe("9500 Gilman Drive");
-    await vi.advanceTimersByTimeAsync(PLACE_SEARCH_DELAY_MS);
-    expect(searchPlaces).toHaveBeenCalledTimes(1);
   });
 
   it("replaces an earlier pick's address when another place is picked", async () => {
-    const composeForm = attachedComposeForm();
-    wirePlaceSuggestions({
-      form: composeForm,
-      searchPlaces: async () => [GEISEL_LIBRARY, SUN_GOD_STATUE],
-    });
-    typeLocationName(composeForm, "pl");
-    await vi.advanceTimersByTimeAsync(PLACE_SEARCH_DELAY_MS);
-    typeLocationName(composeForm, "Geisel Library");
-    typeLocationName(composeForm, "Sun God");
+    const composeForm = formSuggestingPlaces(async () => [
+      GEISEL_LIBRARY,
+      SUN_GOD_STATUE,
+    ]);
+    const locationNameInput = composeForm.elements.locationName;
+    typeInto(locationNameInput, "campus");
+    await vi.advanceTimersByTimeAsync(SUGGESTION_SEARCH_DELAY_MS);
+    pressKeyIn(locationNameInput, "ArrowDown");
+    pressKeyIn(locationNameInput, "Enter");
+    typeInto(locationNameInput, "campus places");
+    await vi.advanceTimersByTimeAsync(SUGGESTION_SEARCH_DELAY_MS);
+    placeListOf(composeForm).children[1].click();
     expect(composeForm.elements.address.value).toBe("");
     expect(composeForm.elements.lng.value).toBe("-117.240500");
   });
+});
 
-  it("drops a search still waiting when cancelled", async () => {
+describe("wirePlaceSuggestions", () => {
+  it("leaves a plain text box without a place search or a suggestion list", () => {
     const composeForm = attachedComposeForm();
     const searchPlaces = vi.fn(async () => [GEISEL_LIBRARY]);
-    const placeSuggestions = wirePlaceSuggestions({
-      form: composeForm,
-      searchPlaces,
-    });
-    typeLocationName(composeForm, "geisel");
-    placeSuggestions.cancel();
-    await vi.advanceTimersByTimeAsync(PLACE_SEARCH_DELAY_MS);
-    expect(searchPlaces).not.toHaveBeenCalled();
-  });
-
-  it("leaves a plain text box without a place search or a suggestion list", async () => {
-    const composeForm = attachedComposeForm();
     expect(() =>
       wirePlaceSuggestions({ form: composeForm }).cancel(),
     ).not.toThrow();
-    composeForm.querySelector(`#${PLACE_SUGGESTIONS_LIST_ID}`).remove();
-    const searchPlaces = vi.fn(async () => [GEISEL_LIBRARY]);
-    wirePlaceSuggestions({ form: composeForm, searchPlaces });
-    typeLocationName(composeForm, "geisel");
-    await vi.advanceTimersByTimeAsync(PLACE_SEARCH_DELAY_MS);
+    placeListOf(composeForm).remove();
+    expect(() =>
+      wirePlaceSuggestions({ form: composeForm, searchPlaces }).cancel(),
+    ).not.toThrow();
     expect(searchPlaces).not.toHaveBeenCalled();
   });
 });

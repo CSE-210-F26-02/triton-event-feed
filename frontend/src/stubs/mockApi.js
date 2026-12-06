@@ -27,6 +27,7 @@ import {
   eventMatchesEventListQuery,
   parseEventListQuery,
 } from "./eventQueryMatcher.js";
+import { searchMockAddresses } from "./mockAddresses.js";
 import { MOCK_EVENT_DEFINITIONS } from "./mockEventDefinitions.js";
 import {
   findGroupView,
@@ -345,6 +346,19 @@ function placesResponse(searchParameters) {
 }
 
 /**
+ * Answer GET /api/addresses: the sample addresses matching ?q=
+ * (stubs/mockAddresses.js), or the backend's 422 for a query too short to search.
+ * @param {URLSearchParams} searchParameters - the request's query string
+ * @returns {Response} - the matching addresses, or the 422
+ */
+function addressesResponse(searchParameters) {
+  const { addresses, problem } = searchMockAddresses(searchParameters);
+  return addresses
+    ? respond(addresses)
+    : respond({ detail: problem }, HTTP_STATUS.UNPROCESSABLE_CONTENT);
+}
+
+/**
  * The mock's answer for each /api/* path.
  * @param {() => {events: object[], groups: object[]}} currentRecords - lists every
  *   event (with its group name) and group, saved changes included
@@ -371,6 +385,7 @@ function apiHandlers(currentRecords, index) {
     "/api/group": (searchParameters) =>
       getGroupResponse(currentRecords(), searchParameters),
     "/api/places": (searchParameters) => placesResponse(searchParameters),
+    "/api/addresses": (searchParameters) => addressesResponse(searchParameters),
     "/api/notifications": () => respond([]),
     "/api/notifications/stream-ticket": () => respond(MOCK_STREAM_TICKET),
     "/api/dev/records": (_searchParameters, requestInit) =>

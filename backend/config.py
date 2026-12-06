@@ -89,6 +89,7 @@ EXPIRY_PURGE_DAYS = "EXPIRY_PURGE_DAYS"
 SERVICE_DID = "SERVICE_DID"
 PLACE_SEARCH_URL = "PLACE_SEARCH_URL"
 PLACE_SEARCH_BOUNDS = "PLACE_SEARCH_BOUNDS"
+CAMPUS_BUILDINGS_DIR = "CAMPUS_BUILDINGS_DIR"
 
 # Defaults for the optional variables. Jetstream is the public live feed of
 # AT Protocol record changes (see ingest/jetstream.py); this is one of
@@ -103,6 +104,12 @@ DEFAULT_EXPIRY_PURGE_DAYS = 7
 # search-as-you-type (see places/place_search.py). Its fair-use policy allows
 # an app's own searches; run your own instance for heavy use.
 DEFAULT_PLACE_SEARCH_URL = "https://photon.komoot.io/api/"
+# The folder of campus building lists that ships with the backend (one CSV
+# file per campus; see places/campus_buildings.py). Point
+# CAMPUS_BUILDINGS_DIR elsewhere to use other campuses' lists.
+DEFAULT_CAMPUS_BUILDINGS_DIR = str(
+    Path(__file__).resolve().parent / "places" / "campus_buildings"
+)
 # This backend's own DID when SERVICE_DID is unset and there is no public
 # site (local development): service auth tokens are addressed to it.
 DEFAULT_DEVELOPMENT_SERVICE_DID = "did:web:localhost"
@@ -211,6 +218,9 @@ class Settings(BaseModel):
         form's place suggestions come from (GET /api/places).
     :ivar place_search_bounds: the area place suggestions are limited to,
         e.g. the campus; None turns place search off.
+    :ivar campus_buildings_dir: the folder of campus building lists (one
+        CSV file per campus), loaded at startup so place suggestions know
+        building codes such as "WLH" in "WLH 2005".
     """
 
     # frozen: settings never change after startup; forbid: a misspelt field
@@ -236,6 +246,7 @@ class Settings(BaseModel):
     expiry_purge_days: int
     place_search_url: str
     place_search_bounds: BoundingBox | None
+    campus_buildings_dir: str
 
 
 def load_env_file(path: Path = ENV_PATH) -> bool:
@@ -582,6 +593,11 @@ class EnvironmentVariables(BaseSettings):
     )
     place_search_bounds: Bounds | None = Field(
         default=None, validation_alias=PLACE_SEARCH_BOUNDS
+    )
+    campus_buildings_dir: str = Field(
+        default=DEFAULT_CAMPUS_BUILDINGS_DIR,
+        min_length=1,
+        validation_alias=CAMPUS_BUILDINGS_DIR,
     )
 
     @classmethod
