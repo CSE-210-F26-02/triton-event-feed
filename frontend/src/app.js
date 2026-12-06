@@ -60,7 +60,6 @@ import {
 } from "./views/group/deferredGroupPageView.js";
 import { createListView } from "./views/list/listView.js";
 import { createMapView } from "./views/map/mapView.js";
-import { createSubscriptionsView } from "./views/subscriptionsView.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
@@ -116,8 +115,8 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
  *   (#17, loaded on first use)
  * @property {{open(): Promise<void>}} groupForm - the "New group" form (loaded on
  *   first use)
- * @property {ReturnType<typeof createSubscriptionsView>} subscriptionsPage - My
- *   subscriptions
+ * @property {{open(): Promise<void>, refresh(): Promise<void>, close(): void}}
+ *   subscriptionsPage - My subscriptions (loaded the first time it opens)
  */
 
 /**
@@ -255,6 +254,38 @@ function createComposePane({ api, geo, toast, signals, writers }, groupPage) {
 }
 
 /**
+ * Build My subscriptions (#19), loaded the first time it opens: the first screen is the
+ * event list and map, so the page's code stays out of the first download. Until then
+ * there is nothing to refresh or close.
+ * @param {AppServices} services - from createServices
+ * @param {import('./views/subscriptionsView.js').SubscriptionsViewDependencies}
+ *   dependencies - the page's services and callbacks
+ * @returns {EventPanes["subscriptionsPage"]} - the page's stand-in
+ */
+function createSubscriptionsPane({ toast }, dependencies) {
+  const root = findElement(VIEW_ROOT_SELECTORS.subscriptions);
+  let page = null;
+  const loadPage = createLazyLoader(async () => {
+    const { createSubscriptionsView } =
+      await import("./views/subscriptionsView.js");
+    page = createSubscriptionsView(root, dependencies);
+    return page;
+  });
+  return {
+    async open() {
+      try {
+        await (await loadPage()).open();
+      } catch (error) {
+        toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" });
+        throw error;
+      }
+    },
+    refresh: async () => page?.refresh(),
+    close: () => page?.close(),
+  };
+}
+
+/**
  * Build the "New group" form (#17), loaded the first time it opens.
  * @param {AppServices} services - from createServices
  * @returns {EventPanes["groupForm"]} - the group form's stand-in
@@ -389,20 +420,17 @@ function createPanes(services, { subscribing }, login) {
   const compose = createComposePane(services, groupPage);
   const groupForm = createGroupFormPane(services);
   const detail = createDetailPane(services, subscribing, compose);
-  const subscriptionsPage = createSubscriptionsView(
-    findElement(VIEW_ROOT_SELECTORS.subscriptions),
-    {
-      api,
-      findEvent: events.findEvent,
-      getSubscribed: () => store.get().subscribed,
-      isLoggedIn: () => Boolean(loginMethods.active),
-      onLogin: () => login.open({ reason: LOGIN_FOR_SUBSCRIPTIONS_REASON }),
-      onClose: () => router.home(),
-      onOpen: (uri) => router.openEvent(uri),
-      onToggleSubscribe: (event) => subscribing.toggle(event),
-      onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
-    },
-  );
+  const subscriptionsPage = createSubscriptionsPane(services, {
+    api,
+    findEvent: events.findEvent,
+    getSubscribed: () => store.get().subscribed,
+    isLoggedIn: () => Boolean(loginMethods.active),
+    onLogin: () => login.open({ reason: LOGIN_FOR_SUBSCRIPTIONS_REASON }),
+    onClose: () => router.home(),
+    onOpen: (uri) => router.openEvent(uri),
+    onToggleSubscribe: (event) => subscribing.toggle(event),
+    onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
+  });
   return { compose, groupForm, detail, groupPage, subscriptionsPage };
 }
 
