@@ -45,6 +45,7 @@ from atproto_ids import (
     LISTENER_NSID,
     POST_NSID,
     SUBSCRIPTION_NSID,
+    is_own_group,
     parse_at_uri,
 )
 from ingest.commit import Commit, CommitOperation, parse_commit
@@ -445,14 +446,7 @@ def _without_foreign_group(record: EventRecord, commit: Commit) -> EventRecord:
     :returns: the record, without its group when the group is not the
         author's own.
     """
-    if record.group is None:
-        return record
-    group_address = parse_at_uri(record.group.uri)
-    if (
-        group_address is not None
-        and group_address.did == commit.did
-        and group_address.collection == GROUP_NSID
-    ):
+    if record.group is None or is_own_group(record.group.uri, commit.did):
         return record
     logger.info(
         f"dropping group {record.group.uri} from event {commit.uri}: "

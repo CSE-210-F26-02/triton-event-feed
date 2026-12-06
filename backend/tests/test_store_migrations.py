@@ -436,3 +436,40 @@ def test_notifications_from_before_the_upgrade_keep_their_ids(
         upgraded.close()
     assert [notification.id for notification in before] == [1, 2]
     assert added.id == 3
+
+
+def test_events_lose_groups_their_author_does_not_own(
+    version_3_database_path, make_event, now
+):
+    # Before groups were indexed, an event could name anyone's group.
+    owned = make_event("owned", group="ACM")
+    foreign_source = make_event("foreign", group="ACM")
+    foreign_group = group_ref("ACM", "did:plc:someoneelse")
+    foreign = foreign_source.model_copy(
+        update={
+            "record": foreign_source.record.model_copy(
+                update={"group": foreign_group}
+            )
+        }
+    )
+    connection = sqlite3.connect(version_3_database_path)
+    for event in (owned, foreign):
+        row = event_row(event, record_json(event.record), to_iso(now))
+        connection.execute(f"INSERT INTO events VALUES ({_marks(row)})", row)
+    connection.commit()
+    connection.close()
+
+    upgraded = SqliteStore(version_3_database_path)
+    try:
+        kept = upgraded.get_event(owned.uri)
+        dropped = upgraded.get_event(foreign.uri)
+        foreign_members = upgraded.query_events(
+            EventQuery(group=foreign_group.uri), now
+        )
+    finally:
+        upgraded.close()
+    assert kept is not None
+    assert kept.record.group == owned.record.group
+    assert dropped is not None  # still indexed, just without the group
+    assert dropped.record.group is None
+    assert foreign_members.events == []

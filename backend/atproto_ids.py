@@ -100,6 +100,25 @@ def parse_at_uri(value: object) -> AtUri | None:
     return AtUri(did=did, collection=collection, record_key=record_key)
 
 
+def is_own_group(group_uri: object, author_did: str) -> bool:
+    """
+    Check that a group link points at a group record of the given account.
+
+    Only a group's creator may add events to it, so an event's group must be
+    at://<the event author's DID>/app.communitymap.group/<key>.
+
+    :param group_uri: the event's group AT URI (untrusted, any type).
+    :param author_did: the DID of the event's author.
+    :returns: True when the group record belongs to author_did.
+    """
+    group_address = parse_at_uri(group_uri)
+    return (
+        group_address is not None
+        and group_address.did == author_did
+        and group_address.collection == GROUP_NSID
+    )
+
+
 def record_key_of(at_uri: str) -> str:
     """
     Return the last part of an AT URI, its record key.
