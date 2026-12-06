@@ -11,6 +11,17 @@ import {
   loadServiceWorker,
 } from "./serviceWorkerHarness.js";
 
+describe("the service worker test harness", () => {
+  it.each([
+    ["arbitrary code", "globalThis.ran = true"],
+    ["not text", 42],
+  ])("refuses to run %s", (_label, source) => {
+    expect(() =>
+      loadServiceWorker({ cache: fakeCache(), fetchImpl: vi.fn(), source }),
+    ).toThrow(TypeError);
+  });
+});
+
 describe("service worker cache writes", () => {
   it("cacheResponseQuietly resolves and logs when cache.put rejects", async () => {
     const cache = fakeCache({ putError: new Error("QuotaExceededError") });

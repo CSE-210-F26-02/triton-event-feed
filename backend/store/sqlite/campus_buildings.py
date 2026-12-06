@@ -40,14 +40,17 @@ def row_to_campus_building(row: sqlite3.Row) -> CampusBuilding:
     Build a CampusBuilding from a ``campus_buildings`` table row.
 
     :param row: one row of the campus_buildings table.
+        Copied into a dict to read columns by name, as in
+        event_rows.row_to_event.
     :returns: the building.
     """
+    columns = dict(row)
     return CampusBuilding(
-        campus=row["campus"],
-        code=row["code"],
-        name=row["name"],
-        lat=row["lat"],
-        lng=row["lng"],
+        campus=columns["campus"],
+        code=columns["code"],
+        name=columns["name"],
+        lat=columns["lat"],
+        lng=columns["lng"],
     )
 
 

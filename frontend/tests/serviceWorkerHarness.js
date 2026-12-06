@@ -51,6 +51,21 @@ export const serviceWorkerSourceWith = (valuesByConstantName) =>
     SERVICE_WORKER_SOURCE,
   );
 
+/** A line every version of the worker source starts its build constants with. */
+const SERVICE_WORKER_MARKER = "const SHELL = ";
+
+/**
+ * Refuse to run anything but the worker's source, so the harness never executes
+ * arbitrary text.
+ * @param {unknown} source - what loadServiceWorker was asked to run
+ * @returns {void} - returns normally when the source is the worker's
+ * @throws {TypeError} when the source is not text or not the service worker
+ */
+function assertIsServiceWorkerSource(source) {
+  if (typeof source !== "string" || !source.includes(SERVICE_WORKER_MARKER))
+    throw new TypeError("loadServiceWorker only runs frontend/sw.js");
+}
+
 /**
  * Evaluate sw.js in an isolated context with fake worker globals.
  * Top-level function declarations become properties of the returned sandbox.
@@ -83,7 +98,13 @@ export function loadServiceWorker({
     Headers,
     Response,
   };
-  runInNewContext(source, sandbox);
+  assertIsServiceWorkerSource(source);
+  // Running code from a string is safe here: the source is the repo's own sw.js (or that
+  // file with build-time constants filled in, by the same function the build uses),
+  // never user input, and it runs in a fresh context that only sees the fakes above.
+  // A plain import cannot be used: sw.js is a classic worker script, not a module, so its
+  // top-level functions are only reachable through the context it runs in.
+  runInNewContext(source, sandbox); // NOSONAR: reviewed above, test-only and trusted source
   return { sandbox, listeners, warn };
 }
 
