@@ -69,8 +69,12 @@ const DESCRIPTION_ROWS = 4;
 const COORDINATES_HINT =
   "Needed for the map. Picking a suggested place or “Use my location” fills it in.";
 
+/** A classroom as the campus writes it: a building code and a room (the backend's
+ * campus building lists, backend/places/campus_building_lists.py). */
+const CLASSROOM_EXAMPLE = "WLH 2005";
+
 /** Help shown under the location name: it suggests places (placeSuggestions.js). */
-const LOCATION_NAME_HINT = `Type ${MIN_PLACE_QUERY_LENGTH} or more characters of a campus place, then pick it from the suggestions.`;
+const LOCATION_NAME_HINT = `Type ${MIN_PLACE_QUERY_LENGTH} or more characters of a campus place or a classroom (like ${CLASSROOM_EXAMPLE}), then pick it from the suggestions.`;
 export const COORDINATES_HINT_ID = `${COMPOSE_ID_PREFIX}coordinates-hint`;
 
 /** Id of the delete confirmation's question (labels its alertdialog). */

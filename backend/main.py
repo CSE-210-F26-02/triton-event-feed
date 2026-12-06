@@ -55,6 +55,7 @@ from jobs.expiry import run_expiry_loop
 from jobs.ical_poll import run_ical_loop
 from notify.base import Notifier
 from notify.service import SubscriptionNotifier
+from places.campus_building_lists import load_campus_buildings
 from store.base import EventStore
 from store.sqlite import SqliteStore
 from utils.clock import Clock, utcnow
@@ -215,6 +216,7 @@ def _build_lifespan(
         :yields: once startup is done; shutdown runs when the app stops.
         """
         store = SqliteStore(settings.database_path)
+        load_campus_buildings(store, settings.campus_buildings_dir)
         notifier = SubscriptionNotifier(store)
         # One DID-document cache for both handle lookup and service auth,
         # so an account's document is downloaded once, not twice.

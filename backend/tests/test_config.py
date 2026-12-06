@@ -15,6 +15,7 @@ from pydantic_core import ErrorDetails
 import config
 from config import (
     ANY_ORIGIN,
+    DEFAULT_CAMPUS_BUILDINGS_DIR,
     DEFAULT_EXPIRY_GRACE_SECONDS,
     DEFAULT_EXPIRY_INTERVAL_SECONDS,
     DEFAULT_EXPIRY_PURGE_DAYS,
@@ -253,6 +254,7 @@ def test_optional_values_default_when_unset():
     assert settings.expiry_purge_days == DEFAULT_EXPIRY_PURGE_DAYS
     assert settings.place_search_url == DEFAULT_PLACE_SEARCH_URL
     assert settings.place_search_bounds is None
+    assert settings.campus_buildings_dir == DEFAULT_CAMPUS_BUILDINGS_DIR
 
 
 @pytest.mark.parametrize("value", ["", "   "])
@@ -523,6 +525,7 @@ def test_every_variable_name_constant_is_a_field_alias():
         "SERVICE_DID",
         "PLACE_SEARCH_URL",
         "PLACE_SEARCH_BOUNDS",
+        "CAMPUS_BUILDINGS_DIR",
     }
 
 
@@ -561,3 +564,16 @@ def test_problem_without_a_value_error_uses_the_pydantic_message():
         config._describe_problem(error_details, {"api_host": "API_HOST"})
         == "API_HOST: Input should be a valid string"
     )
+
+
+def test_campus_building_lists_default_to_the_shipped_folder():
+    shipped_folder = Path(DEFAULT_CAMPUS_BUILDINGS_DIR)
+    assert shipped_folder.is_dir()
+    assert shipped_folder == Path(config.__file__).resolve().parent.joinpath(
+        "places", "campus_buildings"
+    )
+
+
+def test_campus_building_lists_can_come_from_another_folder():
+    settings = load_settings(env_with(CAMPUS_BUILDINGS_DIR="/srv/campuses"))
+    assert settings.campus_buildings_dir == "/srv/campuses"

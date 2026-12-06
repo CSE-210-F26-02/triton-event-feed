@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS cursors (
     name TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+-- Campus buildings by the code written before a room number ("WLH" in
+-- "WLH 2005"), loaded at startup from the building lists in
+-- CAMPUS_BUILDINGS_DIR (one file per campus; campus is the file's name).
+CREATE TABLE IF NOT EXISTS campus_buildings (
+    campus TEXT NOT NULL,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    PRIMARY KEY (campus, code)
+);
 CREATE TABLE IF NOT EXISTS propagation_metrics (
     event_uri TEXT NOT NULL,
     cid TEXT NOT NULL,

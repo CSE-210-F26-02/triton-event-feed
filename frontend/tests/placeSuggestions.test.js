@@ -141,6 +141,16 @@ describe("isLongEnoughToSearch", () => {
 });
 
 describe("the Location name box", () => {
+  it("tells the host how much to type, and that classrooms work too", () => {
+    const composeForm = attachedComposeForm();
+    const hintId = composeForm.elements.locationName
+      .getAttribute("aria-describedby")
+      .split(" ")[0];
+    const hint = composeForm.querySelector(`#${hintId}`).textContent;
+    expect(hint).toContain(`${MIN_PLACE_QUERY_LENGTH} or more characters`);
+    expect(hint).toContain("WLH 2005");
+  });
+
   it("is a combobox with its suggestion list right under it", () => {
     const composeForm = attachedComposeForm();
     const locationNameInput = composeForm.elements.locationName;

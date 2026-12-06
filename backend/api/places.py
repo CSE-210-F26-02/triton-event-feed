@@ -1,7 +1,9 @@
 """
 GET /api/places?q=: places in the deployment's area (the campus) whose name
 matches what a host typed, with their map position, for the compose form's
-"Location name" suggestions. The search itself is places/place_search.py.
+"Location name" suggestions. Campus building codes and room numbers ("WLH
+2005") are understood too. Which places are offered is decided in
+places/campus_place_search.py; the map search is places/place_search.py.
 """
 
 from __future__ import annotations
@@ -13,14 +15,16 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from api.deps import get_app_settings
+from api.deps import get_app_settings, get_campus_building_directory
 from config import Settings
+from places.campus_place_search import suggest_campus_places
 from places.place_search import (
     PlaceSearchError,
     PlaceSuggestion,
     place_search_headers,
     search_places,
 )
+from store.base import CampusBuildingDirectory
 
 router = APIRouter(prefix="/api")
 
@@ -78,14 +82,19 @@ async def list_places(
     ],
     settings: Annotated[Settings, Depends(get_app_settings)],
     client: Annotated[httpx.AsyncClient, Depends(get_place_search_client)],
+    directory: Annotated[
+        CampusBuildingDirectory, Depends(get_campus_building_directory)
+    ],
 ) -> list[PlaceSuggestion]:
     """
-    Suggest places in the deployment's area whose name matches ?q=.
+    Suggest places in the deployment's area whose name matches ?q=, and
+    classrooms written as a building code and a room ("WLH 2005").
 
     :param typed_query: ?q=, what the host typed (untrusted).
     :param settings: the backend settings: where to search, and in which
         area.
     :param client: the HTTP client that asks the place search service.
+    :param directory: the campus buildings, by code and name.
     :returns: the matching places, best match first (empty when none match).
     :raises HTTPException: 422 when q is too short once trimmed, 503 when
         place search is off (PLACE_SEARCH_BOUNDS unset), 502 when the place
@@ -102,8 +111,13 @@ async def list_places(
             status.HTTP_503_SERVICE_UNAVAILABLE, PLACE_SEARCH_OFF_DETAIL
         )
     try:
-        return await search_places(
-            client, settings.place_search_url, bounds, query
+        return await suggest_campus_places(
+            query,
+            bounds,
+            directory,
+            lambda text: search_places(
+                client, settings.place_search_url, bounds, text
+            ),
         )
     except (httpx.HTTPError, PlaceSearchError) as error:
         logger.warning(f"Place search failed: {error}")
