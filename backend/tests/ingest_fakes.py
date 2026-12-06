@@ -140,15 +140,16 @@ class FakeStore:
         return self.groups.pop(uri, None) is not None
 
     def list_group_records(
-        self, author_did: str | None = None
+        self, author_did: str | None = None, limit: int | None = None
     ) -> list[IndexedGroup]:
         """
         Return the stored groups, optionally only one account's.
 
         :param author_did: only groups created by this account, or None.
+        :param limit: return at most this many (None: no limit).
         :returns: the groups, ordered by name, then AT URI.
         """
-        return sorted(
+        groups = sorted(
             (
                 group
                 for group in self.groups.values()
@@ -156,6 +157,7 @@ class FakeStore:
             ),
             key=lambda group: (group.record.name, group.uri),
         )
+        return groups if limit is None else groups[:limit]
 
     def group_names(self, group_uris: list[str]) -> dict[str, str]:
         """
