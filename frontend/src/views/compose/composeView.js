@@ -27,7 +27,12 @@ import {
 } from "../../records/eventOwnership.js";
 import { wireDeleteConfirmation } from "../deleteConfirmation.js";
 import { guardUnsavedChanges } from "../unsavedChangesGuard.js";
-import { buildForm, readForm } from "./composeForm.js";
+import {
+  buildForm,
+  fillGroupChoices,
+  readForm,
+  readGroupReference,
+} from "./composeForm.js";
 import { editBaseFor, validateForm } from "./composeValidation.js";
 import {
   createLiveValidation,
@@ -57,6 +62,7 @@ const COORDINATE_DECIMAL_PLACES = 6;
 const BACKGROUND_TASK_NAMES = Object.freeze({
   save: "Saving the event",
   delete: "Deleting the event",
+  groups: "Loading your groups",
 });
 
 /** Prefix of the toast shown when deleting fails. */
@@ -67,6 +73,8 @@ const DELETE_FAILED_PREFIX = "Could not delete: ";
  * @typedef {object} ComposeContext
  * @property {HTMLDialogElement} dialog - the compose dialog
  * @property {() => object|null} getWriter - the logged-in account's writer, or null
+ * @property {(authorDid: string) => Promise<object[]>} [listOwnGroups] - the groups an
+ *   account created (#17), offered in the group choice
  * @property {{request(): Promise<{lat: number, lng: number}>}} [geo] - device location
  * @property {(saved: object) => void} [onSaved] - called with the saved event
  * @property {(uri: string) => void} [onDeleted] - called with the deleted event's uri
@@ -138,7 +146,10 @@ export async function submitComposeForm(context, formState) {
   const { form, event, status, writeState, guard } = formState;
   form.querySelector("[data-action=retry]")?.remove();
   const values = readForm(form);
-  const { record, errors } = validateForm(values, editBaseFor(event));
+  const { record, errors } = validateForm(values, {
+    ...editBaseFor(event),
+    group: readGroupReference(form),
+  });
   showErrors(form, errors);
   if (Object.keys(errors).length) return;
   const writer = writerAllowedToSave(context, formState);
@@ -258,6 +269,25 @@ function createComposeFormState(context, event) {
 }
 
 /**
+ * Offer the writer's own groups in the form's group choice once they have loaded. The
+ * form keeps working without them ("None" and the event's current group stay offered).
+ * @param {ComposeContext} context - the dialog's dependencies
+ * @param {HTMLFormElement} form - the compose form
+ * @returns {Promise<void>} - resolves once the choices are filled (or loading failed)
+ */
+export async function loadGroupChoices(context, form) {
+  const writerDid = context.getWriter()?.did;
+  if (!writerDid || typeof context.listOwnGroups !== "function") return;
+  try {
+    const ownGroups = await context.listOwnGroups(writerDid);
+    if (Array.isArray(ownGroups)) fillGroupChoices(form, ownGroups);
+  } catch {
+    // The groups are optional: without them the form offers "None" and the event's
+    // current group only.
+  }
+}
+
+/**
  * Open the form for a new event, or pre-filled to edit one. Does nothing while the
  * dialog is already open (so a second click cannot wipe a draft).
  * @param {ComposeContext} context - the dialog's dependencies
@@ -269,6 +299,10 @@ export function openComposeForm(context, event = null) {
   const formState = createComposeFormState(context, event);
   wireLiveValidation(formState.form, formState.liveValidation);
   wireFormActions(context, formState);
+  runInBackground(
+    loadGroupChoices(context, formState.form),
+    BACKGROUND_TASK_NAMES.groups,
+  );
   context.dialog.replaceChildren(
     createElementTree(
       "h2",
@@ -283,6 +317,7 @@ export function openComposeForm(context, event = null) {
 /**
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
+ *   listOwnGroups?: (authorDid: string) => Promise<object[]>,
  *   onSaved?: (saved: {uri: string, cid?: string, record: object, isNew: boolean}) => void,
  *   onDeleted?: (uri: string) => void,
  *   toast?: (message: string, options?: object) => void,
@@ -296,6 +331,7 @@ export function openComposeForm(context, event = null) {
 export function createComposeView({
   getWriter,
   geo,
+  listOwnGroups,
   onSaved,
   onDeleted,
   toast = () => {},
@@ -309,6 +345,7 @@ export function createComposeView({
     dialog,
     getWriter,
     geo,
+    listOwnGroups,
     onSaved,
     onDeleted,
     toast: toast ?? (() => {}),

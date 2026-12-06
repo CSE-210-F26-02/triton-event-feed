@@ -1,6 +1,7 @@
 /**
  * The account area of the page header: who is logged in, and the buttons that go with
- * it (Log in / Log out, My subscriptions, Create event, and a "Demo mode" badge).
+ * it (Log in / Log out, My subscriptions, New group, Create event, and a "Demo mode"
+ * badge).
  *
  * It only draws; what each button does is passed in, so this view knows nothing about
  * login methods, the router or the compose form.
@@ -16,7 +17,8 @@ const DEMO_MODE_TITLE = "Posts go to the local dev index only";
  * @property {{did: string, handle?: string|null}|null} account - the logged-in
  *   account, or null when logged out
  * @property {boolean} isDemoMode - true when logged-out users can post to the dev index
- * @property {boolean} canPost - true when "Create event" should be offered
+ * @property {boolean} canPost - true when "New group" and "Create event" should be
+ *   offered
  */
 
 /**
@@ -24,6 +26,7 @@ const DEMO_MODE_TITLE = "Posts go to the local dev index only";
  * @property {() => void} onLogin - opens the login dialog
  * @property {() => (void|Promise<void>)} onLogout - logs the account out
  * @property {() => void} onCompose - opens the "Create event" form
+ * @property {() => void} onCreateGroup - opens the "New group" form (#17)
  * @property {() => void} onOpenSubscriptions - opens the My subscriptions page (#19)
  */
 
@@ -96,6 +99,9 @@ export function accountHeaderItems(state, actions) {
     : loggedOutItems(state.isDemoMode, actions);
   if (state.canPost)
     items.push(
+      headerButton("New group", "button", actions.onCreateGroup, {
+        dataset: { action: "new-group" },
+      }),
       headerButton("Create event", "button button--primary", actions.onCompose),
     );
   return items;

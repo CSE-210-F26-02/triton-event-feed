@@ -138,6 +138,20 @@ def check_listener_hashtag_is_not_blank(record: dict[str, Any]) -> list[str]:
     return []
 
 
+def check_group_name_is_not_blank(record: dict[str, Any]) -> list[str]:
+    """
+    Check that a group's name has text once trimmed, so a name of only
+    spaces (which no list or page could show) is refused.
+
+    :param record: a group record that passed its lexicon.
+    :returns: one message when the name is only whitespace.
+    """
+    name = record.get("name")
+    if isinstance(name, str) and not name.strip():
+        return ["name must contain more than spaces"]
+    return []
+
+
 def check_subscription_subject_is_an_event(
     record: dict[str, Any],
 ) -> list[str]:

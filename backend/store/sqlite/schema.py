@@ -52,6 +52,19 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS updates_event ON updates (event_uri);
+-- One row per app.communitymap.group record (uri is the record's AT URI);
+-- name is copied out of the record so lists can be ordered by it.
+CREATE TABLE IF NOT EXISTS groups (
+    uri TEXT PRIMARY KEY,
+    cid TEXT,
+    author_did TEXT NOT NULL,
+    author_handle TEXT,
+    name TEXT NOT NULL,
+    record TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS groups_author ON groups (author_did, name);
 CREATE TABLE IF NOT EXISTS listeners (
     uri TEXT PRIMARY KEY,
     author_did TEXT NOT NULL,

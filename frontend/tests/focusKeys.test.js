@@ -3,6 +3,7 @@ import {
   FOCUS_KEY_PREFIXES,
   LOAD_MORE_FOCUS_KEY,
   openEventFocusKey,
+  openGroupFocusKey,
   readFocusedKey,
   restoreFocusByKey,
   subscribeFocusKey,
@@ -30,10 +31,12 @@ describe("focus key builders", () => {
   it("start each key with its kind's prefix", () => {
     expect(FOCUS_KEY_PREFIXES).toEqual({
       openEvent: "open",
+      openGroup: "group",
       tagFilter: "tag",
       subscribe: "subscribe",
     });
     expect(openEventFocusKey(EVENT_URI)).toBe(`open:${EVENT_URI}`);
+    expect(openGroupFocusKey(EVENT_URI)).toBe(`group:${EVENT_URI}`);
     expect(tagFilterFocusKey(EVENT_URI, "music")).toBe(
       `tag:${EVENT_URI}:music`,
     );

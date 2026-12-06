@@ -36,6 +36,8 @@ const TOAST_REGION_SELECTOR = "#toasts";
  *   an event: {uri, cid, record, isNew}
  * @property {import('./signal.js').Signal<string>} eventDeleted - the compose form
  *   deleted the event with this AT URI
+ * @property {import('./signal.js').Signal<object>} groupCreated - the group form saved
+ *   a new group (#17): {uri, cid, record}
  */
 
 /**
@@ -73,6 +75,7 @@ export const createAppSignals = () => ({
   notificationReceived: createSignal(),
   eventSaved: createSignal(),
   eventDeleted: createSignal(),
+  groupCreated: createSignal(),
 });
 
 /**

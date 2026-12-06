@@ -16,7 +16,13 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import ingest.jetstream
-from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
+from atproto_ids import (
+    EVENT_NSID,
+    GROUP_NSID,
+    LISTENER_NSID,
+    POST_NSID,
+    SUBSCRIPTION_NSID,
+)
 from ingest.cursor import CursorSaver, resume_cursor
 from ingest.jetstream import (
     JetstreamClient,
@@ -508,6 +514,7 @@ async def test_events_stream_also_follows_subscription_records() -> None:
     assert events_urls
     assert query(events_urls[0])["wantedCollections"] == [
         EVENT_NSID,
+        GROUP_NSID,
         LISTENER_NSID,
         SUBSCRIPTION_NSID,
     ]

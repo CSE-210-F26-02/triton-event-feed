@@ -239,18 +239,25 @@ class SqliteEventIndex(SqliteRole):
 
         :param now: the current time; events that have ended are not counted.
         :returns: one Count per group (value: the group record's AT URI,
-            label: the name to show), most used first.
+            label: the group's name, or its record key while the group
+            record is not indexed), most used first.
         """
-        counts = self._counts(
-            "SELECT group_uri AS value, COUNT(*) AS n FROM events"
-            " WHERE ends_at >= ? AND group_uri IS NOT NULL"
-            " AND group_uri != ''"
-            " GROUP BY group_uri ORDER BY n DESC, value",
-            now,
+        rows = self.database.fetch_all(
+            "SELECT events.group_uri AS value, COUNT(*) AS n,"
+            " groups.name AS name FROM events"
+            " LEFT JOIN groups ON groups.uri = events.group_uri"
+            " WHERE events.ends_at >= ? AND events.group_uri IS NOT NULL"
+            " AND events.group_uri != ''"
+            " GROUP BY events.group_uri ORDER BY n DESC, value",
+            (to_iso(now),),
         )
         return [
-            count.model_copy(update={"label": group_label(count.value)})
-            for count in counts
+            Count(
+                value=columns["value"],
+                count=columns["n"],
+                label=columns["name"] or group_label(columns["value"]),
+            )
+            for columns in map(dict, rows)
         ]
 
     def _counts(self, sql: str, now: datetime) -> list[Count]:

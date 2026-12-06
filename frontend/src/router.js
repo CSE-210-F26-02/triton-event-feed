@@ -5,24 +5,40 @@
  * record type is always EVENT_NSID, so the event's full address (its AT URI,
  * at://<DID>/<type>/<record key>) can be rebuilt from the hash alone. Terms:
  * docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
+ * Group pages (#17) work the same way: `#/group/<creator DID>/<record key>`, with the
+ * record type GROUP_NSID.
  * `#/subscriptions` is the signed-in user's "My subscriptions" page (#19).
  * Hashes that are not routes (e.g. the "#main" skip link) are ignored.
  * @module router
  */
 import { buildAtUri, parseAtUri } from "./records/recordIdentifiers.js";
 import { EVENT_NSID } from "./lexicon/eventSchema.js";
+import { GROUP_NSID } from "./lexicon/groupSchema.js";
 
 /** Prefix shared by all event routes. */
 export const EVENT_ROUTE_PREFIX = "#/event/";
+
+/** Prefix shared by all group page routes (#17). */
+export const GROUP_ROUTE_PREFIX = "#/group/";
 
 /** Hash of the "My subscriptions" page (#19). */
 export const SUBSCRIPTIONS_ROUTE = "#/subscriptions";
 
 /**
  * @typedef {{view: "list"} | {view: "event", uri: string|null} |
- *   {view: "subscriptions"}} Route
- * `uri: null` means the hash looked like an event route but could not be parsed.
+ *   {view: "group", uri: string|null} | {view: "subscriptions"}} Route
+ * `uri: null` means the hash looked like an event or group route but could not be
+ * parsed.
  */
+
+/**
+ * The routes that show one record, by view: their hash prefix and their record type.
+ * @type {Readonly<Record<"event"|"group", {prefix: string, collection: string}>>}
+ */
+const RECORD_ROUTES = Object.freeze({
+  event: { prefix: EVENT_ROUTE_PREFIX, collection: EVENT_NSID },
+  group: { prefix: GROUP_ROUTE_PREFIX, collection: GROUP_NSID },
+});
 
 /**
  * Encode one path segment, keeping ":" readable (DIDs are full of them).
@@ -46,14 +62,48 @@ function decodeSegment(segment) {
 }
 
 /**
+ * Build the hash of a page that shows one record.
+ * @param {string} recordUri - the record's AT URI
+ * @param {{prefix: string, collection: string}} recordRoute - a RECORD_ROUTES entry
+ * @returns {string|null} - the hash, or null when the URI is not of that record type
+ */
+function recordHash(recordUri, { prefix, collection }) {
+  const parsed = parseAtUri(recordUri);
+  if (!parsed || parsed.collection !== collection) return null;
+  return `${prefix}${encodeSegment(parsed.repoDid)}/${encodeSegment(parsed.recordKey)}`;
+}
+
+/**
  * Build the hash for an event's detail page.
  * @param {string} eventUri at:// URI of an EVENT_NSID record
  * @returns {string|null} e.g. "#/event/did:plc:abc/3kabc", or null for non-event URIs
  */
-export function eventHash(eventUri) {
-  const parsed = parseAtUri(eventUri);
-  if (!parsed || parsed.collection !== EVENT_NSID) return null;
-  return `${EVENT_ROUTE_PREFIX}${encodeSegment(parsed.repoDid)}/${encodeSegment(parsed.recordKey)}`;
+export const eventHash = (eventUri) =>
+  recordHash(eventUri, RECORD_ROUTES.event);
+
+/**
+ * Build the hash for a group's page (#17).
+ * @param {string} groupUri at:// URI of a GROUP_NSID record
+ * @returns {string|null} e.g. "#/group/did:plc:abc/3kabc", or null for non-group URIs
+ */
+export const groupHash = (groupUri) =>
+  recordHash(groupUri, RECORD_ROUTES.group);
+
+/**
+ * Parse the part of a record route after its prefix ("<DID>/<record key>").
+ * @param {string} path - the hash without its route prefix
+ * @param {"event"|"group"} view - which record page the hash is for
+ * @returns {Route} - the route, with `uri: null` when the path is malformed
+ */
+function parseRecordPath(path, view) {
+  const segments = path.split("/");
+  if (segments.length !== 2) return { view, uri: null };
+  const [repoDid, recordKey] = segments.map(decodeSegment);
+  const looksValid =
+    repoDid?.startsWith("did:") && recordKey && !/[/?#\s]/.test(recordKey);
+  if (!looksValid) return { view, uri: null };
+  const { collection } = RECORD_ROUTES[view];
+  return { view, uri: buildAtUri(repoDid, collection, recordKey) };
 }
 
 /**
@@ -64,14 +114,10 @@ export function eventHash(eventUri) {
 export function parseHash(hash = "") {
   if (hash === "" || hash === "#" || hash === "#/") return { view: "list" };
   if (hash === SUBSCRIPTIONS_ROUTE) return { view: "subscriptions" };
-  if (!hash.startsWith(EVENT_ROUTE_PREFIX)) return null;
-  const segments = hash.slice(EVENT_ROUTE_PREFIX.length).split("/");
-  if (segments.length !== 2) return { view: "event", uri: null };
-  const [repoDid, recordKey] = segments.map(decodeSegment);
-  const looksValid =
-    repoDid?.startsWith("did:") && recordKey && !/[/?#\s]/.test(recordKey);
-  if (!looksValid) return { view: "event", uri: null };
-  return { view: "event", uri: buildAtUri(repoDid, EVENT_NSID, recordKey) };
+  for (const [view, { prefix }] of Object.entries(RECORD_ROUTES))
+    if (hash.startsWith(prefix))
+      return parseRecordPath(hash.slice(prefix.length), view);
+  return null;
 }
 
 /**
@@ -95,7 +141,8 @@ export function shareUrl(eventUri, location = globalThis.location) {
  * created before the function that shows a route, which needs those views.
  * @param {{win?: Window}} [dependencies] - the browser window (injected for tests)
  * @returns {{start(onChange: (route: Route) => void): void, openEvent(uri: string): void,
- *   openSubscriptions(): void, home(): void, current(): Route}} - the router
+ *   openGroup(uri: string): void, openSubscriptions(): void, home(): void,
+ *   current(): Route}} - the router
  */
 export function createRouter({ win: browserWindow = globalThis.window } = {}) {
   let route = { view: "list" };
@@ -107,6 +154,17 @@ export function createRouter({ win: browserWindow = globalThis.window } = {}) {
     if (!nextRoute) return;
     route = nextRoute;
     onChange(route);
+  };
+
+  /**
+   * Navigate to a hash; re-sync when already there, so the page reloads its content.
+   * @param {string|null} hash - the route's hash (null: not a route, a no-op)
+   * @returns {void}
+   */
+  const navigateTo = (hash) => {
+    if (hash && browserWindow.location.hash !== hash)
+      browserWindow.location.hash = hash;
+    else if (hash) sync();
   };
 
   return {
@@ -123,16 +181,19 @@ export function createRouter({ win: browserWindow = globalThis.window } = {}) {
      * @returns {void}
      */
     openEvent(uri) {
-      const hash = eventHash(uri);
-      if (hash && browserWindow.location.hash !== hash)
-        browserWindow.location.hash = hash;
-      else if (hash) sync();
+      navigateTo(eventHash(uri));
+    },
+    /**
+     * Navigate to a group's page (a no-op for URIs that are not groups).
+     * @param {string} uri - the group record's AT URI
+     * @returns {void}
+     */
+    openGroup(uri) {
+      navigateTo(groupHash(uri));
     },
     /** Navigate to "My subscriptions" (re-syncs when already there). */
     openSubscriptions() {
-      if (browserWindow.location.hash !== SUBSCRIPTIONS_ROUTE)
-        browserWindow.location.hash = SUBSCRIPTIONS_ROUTE;
-      else sync();
+      navigateTo(SUBSCRIPTIONS_ROUTE);
     },
     /** Navigate back to the list/map, leaving a clean URL (no trailing "#"). */
     home() {

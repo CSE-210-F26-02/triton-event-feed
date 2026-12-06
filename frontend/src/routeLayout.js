@@ -1,6 +1,7 @@
 /**
  * Shows the right pane for the current route: the map (list route), one event's detail
- * pane, or My subscriptions. Only one of the three is visible at a time.
+ * pane, a group's page (#17), or My subscriptions. Only one of them is visible at a
+ * time.
  * @module routeLayout
  */
 import { runInBackground } from "./util.js";
@@ -9,6 +10,7 @@ import { runInBackground } from "./util.js";
 export const LAYOUT_VIEW = Object.freeze({
   list: "map",
   event: "detail",
+  group: "group",
   subscriptions: "subscriptions",
 });
 
@@ -17,13 +19,14 @@ const LAYOUT_SELECTOR = ".events-layout";
 const PANE_SELECTORS = Object.freeze({
   list: "#panel-map",
   event: "#panel-detail",
+  group: "#panel-group",
   subscriptions: "#panel-subscriptions",
 });
 
 /**
  * Show the pane for one view and hide the others.
  * @param {Document} pageDocument - the page
- * @param {"list"|"event"|"subscriptions"} view - the view to show
+ * @param {"list"|"event"|"group"|"subscriptions"} view - the view to show
  * @returns {void}
  */
 function showPane(pageDocument, view) {
@@ -35,14 +38,16 @@ function showPane(pageDocument, view) {
 /**
  * Create the route layout.
  * @param {{detail: {open(uri: string|null): Promise<void>, close(): void},
+ *   groupPage: {open(uri: string|null): Promise<void>, close(): void},
  *   subscriptionsPage: {open(): Promise<void>, close(): void},
- *   onListShown: () => void, pageDocument?: Document}} dependencies - the two panes
+ *   onListShown: () => void, pageDocument?: Document}} dependencies - the three panes
  *   that load content when shown, and what to do when the map becomes visible again
  *   (redraw, so Leaflet re-measures its container)
  * @returns {{apply(route: import('./router.js').Route): void}} - apply shows a route
  */
 export function createRouteLayout({
   detail,
+  groupPage,
   subscriptionsPage,
   onListShown,
   pageDocument = globalThis.document,
@@ -54,6 +59,9 @@ export function createRouteLayout({
       if (view === "event")
         runInBackground(detail.open(route.uri), "Opening the event");
       else detail.close();
+      if (view === "group")
+        runInBackground(groupPage.open(route.uri), "Opening the group");
+      else groupPage.close();
       if (view === "subscriptions")
         runInBackground(subscriptionsPage.open(), "Opening My subscriptions");
       else subscriptionsPage.close();

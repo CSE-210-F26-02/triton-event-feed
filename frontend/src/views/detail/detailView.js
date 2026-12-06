@@ -40,7 +40,7 @@ import {
  *   findEvent?: (uri: string) => object|null, canEdit?: (event: object) => boolean,
  *   isSubscribed?: (uri: string) => boolean, onToggleSubscribe?: (event: object) => void,
  *   onEdit?: (event: object) => void, onDelete?: (event: object) => void, onClose?: () => void,
- *   onCopyLink?: (uri: string) => void,
+ *   onCopyLink?: (uri: string) => void, onOpenGroup?: (groupUri: string) => void,
  *   onCopyCoordinates?: (coordinatesText: string) => void,
  *   onDownloadIcs?: (event: object, pageUrl: string|null) => void,
  *   pageUrlFor?: (eventUri: string) => string|null,
@@ -177,6 +177,7 @@ function showEvent(pane, { event, stale, focus }) {
     now: dependencies.now(),
     onClose: dependencies.onClose,
     onCopyLink: dependencies.onCopyLink,
+    onOpenGroup: dependencies.onOpenGroup,
     ...actionOptionsFor(dependencies, event),
   });
   mountContent(pane, article, { focus });

@@ -22,8 +22,8 @@ from typing import NamedTuple
 EVENT_NSID = "app.communitymap.event"
 LISTENER_NSID = "app.communitymap.listener"
 SUBSCRIPTION_NSID = "app.communitymap.subscription"
-# The record type an event's group points at; its lexicon is still to come
-# (#17), so for now only its address (and so its record key) is known.
+# A named collection of events, such as a campus club (#17); an event's
+# group field points at one of these records.
 GROUP_NSID = "app.communitymap.group"
 POST_NSID = "app.bsky.feed.post"
 
@@ -98,6 +98,25 @@ def parse_at_uri(value: object) -> AtUri | None:
         return None
     did, collection, record_key = match.groups()
     return AtUri(did=did, collection=collection, record_key=record_key)
+
+
+def is_own_group(group_uri: object, author_did: str) -> bool:
+    """
+    Check that a group link points at a group record of the given account.
+
+    Only a group's creator may add events to it, so an event's group must be
+    at://<the event author's DID>/app.communitymap.group/<key>.
+
+    :param group_uri: the event's group AT URI (untrusted, any type).
+    :param author_did: the DID of the event's author.
+    :returns: True when the group record belongs to author_did.
+    """
+    group_address = parse_at_uri(group_uri)
+    return (
+        group_address is not None
+        and group_address.did == author_did
+        and group_address.collection == GROUP_NSID
+    )
 
 
 def record_key_of(at_uri: str) -> str:

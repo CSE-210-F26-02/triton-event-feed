@@ -6,11 +6,11 @@
  * real backend (backend/api/): GET /api/events filters with stubs/eventQueryMatcher.js,
  * which fixtures/event-query/contract.json pins to the backend's rules.
  *
- * Its events are the samples of stubs/mockEventDefinitions.js with every saved change
- * applied: records saved in the fake PDS (stubs/mockPds.js) and commits posted to
- * POST /api/dev/records both reach stubs/mockIndexer.js, the stand-in for Jetstream and
- * the backend's indexer, so a created, edited or deleted event shows in the feed the
- * way it does for real.
+ * Its events and groups are the samples of stubs/mockEventDefinitions.js with every
+ * saved change applied: records saved in the fake PDS (stubs/mockPds.js) and commits
+ * posted to POST /api/dev/records both reach stubs/mockIndexer.js, the stand-in for
+ * Jetstream and the backend's indexer, so a created, edited or deleted event (or a new
+ * group) shows the way it does for real. The group routes live in stubs/mockGroups.js.
  *
  * One deliberate difference: with no ?after=, the backend hides events that have
  * ended, but the demo keeps listing its ended event (and counting it in /api/tags and
@@ -28,6 +28,13 @@ import {
   parseEventListQuery,
 } from "./eventQueryMatcher.js";
 import { MOCK_EVENT_DEFINITIONS } from "./mockEventDefinitions.js";
+import {
+  findGroupView,
+  listGroupRecordViews,
+  mockGroupReference,
+  mockGroups,
+  withGroupNames,
+} from "./mockGroups.js";
 import { createMockIndex } from "./mockIndexer.js";
 import {
   HTTP_STATUS,
@@ -62,11 +69,15 @@ const DEV_RECORD_BODY_DETAIL =
 /** GET /api/event's 404 detail, as the backend words it (backend/api/events.py). */
 const EVENT_NOT_FOUND_DETAIL = "event not found";
 
+/** GET /api/group's 404 detail, as the backend words it (backend/api/groups.py). */
+const GROUP_NOT_FOUND_DETAIL = "group not found";
+
 /** GET /api/config, shaped like the real backend's (backend/api/meta.py). */
 const MOCK_APP_CONFIG = Object.freeze({
   devMode: true,
   jetstreamEnabled: false,
   eventNsid: EVENT_NSID,
+  groupNsid: GROUP_NSID,
   notificationsAudience: "did:web:localhost#triton_notifications",
   notificationsMethod: "app.communitymap.getNotifications",
 });
@@ -97,17 +108,6 @@ export function demoAccountDid(storage) {
   storageSet(storage, DEMO_DID_STORAGE_KEY, MOCK_DEMO_DID);
   return MOCK_DEMO_DID;
 }
-
-/**
- * Build a com.atproto.repo.strongRef to a mock group record (the lexicon's `group`).
- * @param {{ownerDid: string, recordKey: string}} groupDefinition - the group's owner
- *   and record key (the key is the group's label until group records exist, #17)
- * @returns {{uri: string, cid: string}} - the link to the group record
- */
-export const mockGroupReference = ({ ownerDid, recordKey }) => ({
-  uri: buildAtUri(ownerDid, GROUP_NSID, recordKey),
-  cid: MOCK_RECORD_CID,
-});
 
 /**
  * The fields every mock EventView shares (AppView metadata and defaults).
@@ -168,12 +168,11 @@ export function buildMockEvent(definition, { demoDid, nowMilliseconds }) {
   const hostDid = definition.hostedByDemoAccount
     ? demoDid
     : definition.authorDid;
+  const group = mockGroupReference(definition.groupRecordKey, demoDid);
   return {
     ...baseEventView(hostDid, definition.recordKey, nowMilliseconds),
     ...definition.recordFields,
-    ...(definition.group
-      ? { group: mockGroupReference(definition.group) }
-      : {}),
+    ...(group ? { group } : {}),
     ...timedEventFields(definition.timing, nowMilliseconds),
   };
 }
@@ -202,13 +201,14 @@ export function facetCounts(values) {
 
 /**
  * Count the events per group for /api/groups, shaped like the backend's: the value is
- * the group record's AT URI (what ?group= takes), the label the name to show.
- * @param {object[]} events - the EventViews
+ * the group record's AT URI (what ?group= takes), the label the name to show (the
+ * group's name, else its record key when the group record is not indexed).
+ * @param {object[]} events - the EventViews, with their groupName
  * @returns {{value: string, count: number, label: string}[]} - one entry per group
  */
 export function groupFacets(events) {
   const groups = events
-    .map((event) => describeGroup(event.group))
+    .map((event) => describeGroup(event.group, event.groupName))
     .filter(Boolean);
   const labelsByUri = new Map(groups.map(({ uri, label }) => [uri, label]));
   return facetCounts(groups.map(({ uri }) => uri)).map((facet) => ({
@@ -285,6 +285,19 @@ function getEventResponse(events, searchParameters) {
 }
 
 /**
+ * Answer GET /api/group: one group by its AT URI, with its event count.
+ * @param {{groups: object[], events: object[]}} current - every group and event now
+ * @param {URLSearchParams} searchParameters - the request's query string (?uri=)
+ * @returns {Response} - the group view, or a 404 with the backend's {detail} body
+ */
+function getGroupResponse({ groups, events }, searchParameters) {
+  const group = findGroupView(groups, events, searchParameters.get("uri"));
+  return group
+    ? respond(group)
+    : respond({ detail: GROUP_NOT_FOUND_DETAIL }, HTTP_STATUS.NOT_FOUND);
+}
+
+/**
  * Read a request's JSON body.
  * @param {RequestInit|undefined} requestInit - the request's options
  * @returns {object|null} - the body when it is a JSON object, otherwise null
@@ -319,12 +332,14 @@ function devRecordResponse(requestInit, index) {
 
 /**
  * The mock's answer for each /api/* path.
- * @param {() => object[]} currentEvents - lists every event, saved changes included
+ * @param {() => {events: object[], groups: object[]}} currentRecords - lists every
+ *   event (with its group name) and group, saved changes included
  * @param {ReturnType<typeof createMockIndex>} index - the fake indexer
  * @returns {Record<string, (searchParameters: URLSearchParams, requestInit?:
  *   RequestInit) => Response>} - the handlers, by path
  */
-function apiHandlers(currentEvents, index) {
+function apiHandlers(currentRecords, index) {
+  const currentEvents = () => currentRecords().events;
   return {
     "/api/config": () => respond(MOCK_APP_CONFIG),
     "/api/events": (searchParameters) =>
@@ -334,6 +349,13 @@ function apiHandlers(currentEvents, index) {
     "/api/tags": () =>
       respond(facetCounts(currentEvents().flatMap((event) => event.tags))),
     "/api/groups": () => respond(groupFacets(currentEvents())),
+    "/api/groups/records": (searchParameters) => {
+      const { groups, events } = currentRecords();
+      const authorDid = searchParameters.get("author");
+      return respond(listGroupRecordViews(groups, events, authorDid));
+    },
+    "/api/group": (searchParameters) =>
+      getGroupResponse(currentRecords(), searchParameters),
     "/api/notifications": () => respond([]),
     "/api/notifications/stream-ticket": () => respond(MOCK_STREAM_TICKET),
     "/api/dev/records": (_searchParameters, requestInit) =>
@@ -355,11 +377,19 @@ export function createMockFetch({
   now = Date.now,
   index = createMockIndex({ storage, now }),
 } = {}) {
-  const sampleEvents = mockEvents({
-    demoDid: demoAccountDid(storage),
-    nowMilliseconds: now(),
+  const demoDid = demoAccountDid(storage);
+  const nowMilliseconds = now();
+  const sampleEvents = mockEvents({ demoDid, nowMilliseconds });
+  const sampleGroups = mockGroups({
+    demoDid,
+    createdAt: hoursFrom(nowMilliseconds, -MOCK_EVENT_AGE_HOURS),
   });
-  const handlers = apiHandlers(() => index.eventsWith(sampleEvents), index);
+  const currentRecords = () => {
+    const groups = index.groupsWith(sampleGroups);
+    const events = withGroupNames(index.eventsWith(sampleEvents), groups);
+    return { groups, events };
+  };
+  const handlers = apiHandlers(currentRecords, index);
   return async (url, requestInit) => {
     const parsedUrl = new URL(url, globalThis.location.origin);
     const handler = handlers[parsedUrl.pathname];

@@ -1,0 +1,10 @@
+{
+  "description": "createdAt must be an AT Protocol datetime.",
+  "expectedErrorContains": "createdAt",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "UCSD Hiking Club",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "yesterday"
+  }
+}

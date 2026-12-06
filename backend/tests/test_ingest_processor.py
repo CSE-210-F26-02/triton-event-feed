@@ -9,7 +9,13 @@ from typing import Any
 
 import pytest
 
-from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
+from atproto_ids import (
+    EVENT_NSID,
+    GROUP_NSID,
+    LISTENER_NSID,
+    POST_NSID,
+    SUBSCRIPTION_NSID,
+)
 from ingest.diff import diff_events
 from ingest.hashtags import extract_hashtags
 from ingest.processor import (
@@ -80,6 +86,36 @@ def commit(
     if record is not None:
         body["record"] = record
     return {"did": did, "time_us": 1, "kind": "commit", "commit": body}
+
+
+GROUP_URI = f"at://{AUTHOR_DID}/{GROUP_NSID}/g1"
+
+
+def group_record(**overrides: Any) -> dict[str, Any]:
+    """
+    Build a valid group record's JSON, with fields replaced by overrides.
+
+    :param overrides: field values to replace, by camelCase name.
+    :returns: the record.
+    """
+    record: dict[str, Any] = {
+        "$type": GROUP_NSID,
+        "name": "Taco Lovers",
+        "description": "Tacos, weekly.",
+        "createdAt": "2026-11-11T00:00:00Z",
+    }
+    record.update(overrides)
+    return record
+
+
+def group_link(owner_did: str = AUTHOR_DID) -> dict[str, str]:
+    """
+    An event's group field pointing at a group record.
+
+    :param owner_did: the account that owns the group record.
+    :returns: the strongRef's JSON.
+    """
+    return {"uri": f"at://{owner_did}/{GROUP_NSID}/g1", "cid": "bafygroup"}
 
 
 def listener_record(
@@ -194,6 +230,7 @@ async def test_unknown_record_types_are_ignored(
 def test_every_record_type_has_a_handler(processor: CommitProcessor) -> None:
     assert set(processor.handlers) == {
         EVENT_NSID,
+        GROUP_NSID,
         LISTENER_NSID,
         SUBSCRIPTION_NSID,
         POST_NSID,
@@ -339,6 +376,92 @@ def test_diff_events_location_details() -> None:
     )
     assert diff_events(old_record, new_record) == ["Location details updated"]
     assert diff_events(old_record, old_record) == []
+
+
+# ---- groups ---------------------------------------------------------------
+
+
+async def test_create_group_indexes_it_with_its_creators_handle(
+    store: FakeStore, notifier: FakeNotifier
+) -> None:
+    resolver = FakeResolver({AUTHOR_DID: "alice.test"})
+    processor = CommitProcessor(
+        store, notifier, handle_resolver=resolver, clock=lambda: FIXED_NOW
+    )
+    await processor.handle(commit(GROUP_NSID, "create", "g1", group_record()))
+    group = store.get_group(GROUP_URI)
+    assert group is not None
+    assert group.record.name == "Taco Lovers"
+    assert group.author_did == AUTHOR_DID
+    assert group.author_handle == "alice.test"
+    assert group.indexed_at == FIXED_NOW
+
+
+async def test_update_group_keeps_its_first_indexed_time_and_handle(
+    store: FakeStore, notifier: FakeNotifier
+) -> None:
+    times = iter([FIXED_NOW, utc_datetime(2026, 11, 11, 13)])
+    resolver = FakeResolver({AUTHOR_DID: "alice.test"})
+    processor = CommitProcessor(
+        store, notifier, handle_resolver=resolver, clock=lambda: next(times)
+    )
+    await processor.handle(commit(GROUP_NSID, "create", "g1", group_record()))
+    renamed = group_record(name="Taco Fans")
+    await processor.handle(commit(GROUP_NSID, "update", "g1", renamed))
+    group = store.get_group(GROUP_URI)
+    assert group is not None
+    assert group.record.name == "Taco Fans"
+    assert group.indexed_at == FIXED_NOW
+    assert group.updated_at == utc_datetime(2026, 11, 11, 13)
+    assert resolver.calls == [AUTHOR_DID]  # the stored handle is reused
+
+
+async def test_delete_group_removes_it(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await processor.handle(commit(GROUP_NSID, "create", "g1", group_record()))
+    await processor.handle(commit(GROUP_NSID, "delete", "g1"))
+    assert store.groups == {}
+
+
+async def test_invalid_group_is_skipped(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    await processor.handle(
+        commit(GROUP_NSID, "create", "g1", group_record(name="   "))
+    )
+    await processor.handle(commit(GROUP_NSID, "create", "g2", {}))
+    assert store.groups == {}
+
+
+async def test_an_event_keeps_a_group_its_author_owns(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    record = event_record(group=group_link(AUTHOR_DID))
+    await processor.handle(commit(EVENT_NSID, "create", "ev1", record))
+    event = store.get_event(EVENT_URI)
+    assert event is not None and event.record.group is not None
+    assert event.record.group.uri == group_link()["uri"]
+
+
+async def test_an_event_cannot_join_someone_elses_group(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    record = event_record(group=group_link(OTHER))
+    await processor.handle(commit(EVENT_NSID, "create", "ev1", record))
+    event = store.get_event(EVENT_URI)
+    assert event is not None  # still indexed, just without the group
+    assert event.record.group is None
+
+
+async def test_an_event_group_must_point_at_a_group_record(
+    processor: CommitProcessor, store: FakeStore
+) -> None:
+    not_a_group = {"uri": EVENT_URI, "cid": "bafygroup"}
+    record = event_record(group=not_a_group)
+    await processor.handle(commit(EVENT_NSID, "create", "ev1", record))
+    event = store.get_event(EVENT_URI)
+    assert event is not None and event.record.group is None
 
 
 # ---- listeners ------------------------------------------------------------

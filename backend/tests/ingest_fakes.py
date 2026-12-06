@@ -17,6 +17,7 @@ from models import (
     EventQuery,
     EventUpdate,
     IndexedEvent,
+    IndexedGroup,
     Listener,
     Notification,
     NotificationKind,
@@ -34,10 +35,11 @@ class FakeStore:
 
     def __init__(self) -> None:
         """
-        Start with no events, listeners, subscriptions, cursors or
+        Start with no events, groups, listeners, subscriptions, cursors or
         propagation samples.
         """
         self.events: dict[str, IndexedEvent] = {}
+        self.groups: dict[str, IndexedGroup] = {}
         self.updates: list[EventUpdate] = []
         self.listeners: dict[str, Listener] = {}
         self.cursors: dict[str, int] = {}
@@ -101,6 +103,74 @@ class FakeStore:
         return [
             update for update in self.updates if update.event_uri == event_uri
         ]
+
+    # groups
+    def upsert_group(self, group: IndexedGroup) -> UpsertResult:
+        """
+        Insert or replace a group; report whether anything changed.
+
+        :param group: the group to store.
+        :returns: "created", "updated" or "unchanged".
+        """
+        previous_group = self.groups.get(group.uri)
+        if previous_group is not None and (
+            previous_group.cid == group.cid
+            and previous_group.record == group.record
+        ):
+            return "unchanged"
+        self.groups[group.uri] = group
+        return "created" if previous_group is None else "updated"
+
+    def get_group(self, uri: str) -> IndexedGroup | None:
+        """
+        Look up one group.
+
+        :param uri: the group record's AT URI.
+        :returns: the group, or None when it is not in the index.
+        """
+        return self.groups.get(uri)
+
+    def delete_group(self, uri: str) -> bool:
+        """
+        Delete a group.
+
+        :param uri: the group record's AT URI.
+        :returns: True when the group existed.
+        """
+        return self.groups.pop(uri, None) is not None
+
+    def list_group_records(
+        self, author_did: str | None = None, limit: int | None = None
+    ) -> list[IndexedGroup]:
+        """
+        Return the stored groups, optionally only one account's.
+
+        :param author_did: only groups created by this account, or None.
+        :param limit: return at most this many (None: no limit).
+        :returns: the groups, ordered by name, then AT URI.
+        """
+        groups = sorted(
+            (
+                group
+                for group in self.groups.values()
+                if author_did is None or group.author_did == author_did
+            ),
+            key=lambda group: (group.record.name, group.uri),
+        )
+        return groups if limit is None else groups[:limit]
+
+    def group_names(self, group_uris: list[str]) -> dict[str, str]:
+        """
+        Look up the names of several groups at once.
+
+        :param group_uris: the groups' AT URIs.
+        :returns: name by AT URI, for the stored groups.
+        """
+        return {
+            uri: self.groups[uri].record.name
+            for uri in group_uris
+            if uri in self.groups
+        }
 
     # listeners
     def upsert_listener(self, listener: Listener) -> None:

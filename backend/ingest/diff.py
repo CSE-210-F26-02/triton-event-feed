@@ -45,7 +45,9 @@ def _format_group(group: StrongRef | None) -> str:
     Name a group for a change message.
 
     :param group: the event's group link, or None.
-    :returns: its label (record key until #17), or "none".
+    :returns: its label (the group record's key: a change message is built
+        from the two records alone, without the group's indexed name), or
+        "none".
     """
     return group_label(group.uri) if group else _NO_VALUE
 
