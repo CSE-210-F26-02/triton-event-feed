@@ -5,6 +5,7 @@ GET /api/group) and for the group names the event routes add
 """
 
 from api.views import GroupView
+from models import MAX_PAGE_SIZE
 from tests.conftest import group_ref
 
 OTHER_DID = "did:plc:other"
@@ -35,6 +36,22 @@ def test_group_records_can_list_only_one_authors_groups(
     assert [group["uri"] for group in response.json()] == [
         group_ref("hikers", OTHER_DID).uri
     ]
+
+
+def test_group_records_are_capped_at_one_page(client, store, make_group):
+    for index in range(MAX_PAGE_SIZE + 1):
+        store.upsert_group(
+            make_group(f"g{index:03}", name=f"Group {index:03}")
+        )
+    everything = client.get("/api/groups/records").json()
+    assert len(everything) == MAX_PAGE_SIZE
+    assert everything[0]["name"] == "Group 000"
+    first_two = client.get("/api/groups/records", params={"limit": 2}).json()
+    assert [group["name"] for group in first_two] == ["Group 000", "Group 001"]
+    too_many = {"limit": MAX_PAGE_SIZE + 1}
+    assert (
+        client.get("/api/groups/records", params=too_many).status_code == 422
+    )
 
 
 def test_ended_events_do_not_count_towards_a_group(

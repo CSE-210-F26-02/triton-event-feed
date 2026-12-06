@@ -1,16 +1,12 @@
 /**
- * The main map's pins: which events get one, how each is labelled, its popup, and the
+ * The main map's pins: which events get one, how each is labelled and drawn, and the
  * clustering that merges nearby pins into one numbered pin (Leaflet.markercluster), so
  * pins never overlap and each stays a touch target big enough to tap (WCAG 2.5.8, at
  * least 24px).
  * @module views/map/mapMarkers
  */
-// The clustering plugin's styles are bundled into the main stylesheet: they are tiny
-// (under 2 KB), and as their own files, fetched only once this script had run, they
-// added a step to the chain of requests on every page load. Only the plugin's script
-// waits (see loadMarkerClustering), because it needs Leaflet to be loaded first.
-import "leaflet.markercluster/dist/MarkerCluster.css";
-import "leaflet.markercluster/dist/MarkerCluster.Default.css";
+// The clustering plugin's styles are imported by views/map/mapView.js (into the main
+// stylesheet); this module loads with Leaflet.
 import { createElementTree } from "../../dom.js";
 import { coordsOf } from "../../events/eventDistance.js";
 import { formatTimeWindow } from "../../events/eventFormat.js";
@@ -149,49 +145,86 @@ function replacePins(layer, pins) {
   else for (const pin of pins) layer.addLayer(pin);
 }
 
+/** A pin's size and the point of its tip, in pixels (the teardrop drawn in CSS, #13). */
+export const PIN_SIZE = Object.freeze([26, 32]);
+export const PIN_ANCHOR = Object.freeze([13, 30]);
+
+/** The pin's class, and the extra class of the selected event's (red) pin. */
+const PIN_CLASS = "event-map-pin";
+const SELECTED_PIN_CLASS = "event-map-pin--selected";
+
+/** Lifts the selected pin above the others. */
+const SELECTED_PIN_Z_OFFSET = 1000;
+
 /**
- * The popup of an event's pin: its name, time and place, and a Details button.
- * @param {MarkerInfo} markerInfo - from buildMarkers
- * @param {((uri: string) => void)|undefined} onOpen - opens the event's detail pane
- * @returns {HTMLElement} - the popup content
+ * The icon of an event's pin: a teardrop drawn in CSS, red for the selected event.
+ * @param {any} leaflet - the Leaflet library
+ * @param {boolean} isSelected - whether the pin is the open event's
+ * @returns {any} - a Leaflet divIcon
  */
-export function markerPopup(markerInfo, onOpen) {
-  return createElementTree(
-    "div",
-    null,
-    createElementTree("strong", null, markerInfo.title),
-    createElementTree("br"),
-    createElementTree("span", null, markerInfo.subtitle),
-    createElementTree("br"),
-    createElementTree(
-      "button",
-      {
-        type: "button",
-        class: "button",
-        onclick: () => onOpen?.(markerInfo.uri),
-      },
-      "Details",
-    ),
-  );
+export const pinIcon = (leaflet, isSelected) =>
+  leaflet.divIcon({
+    className: isSelected ? `${PIN_CLASS} ${SELECTED_PIN_CLASS}` : PIN_CLASS,
+    iconSize: [...PIN_SIZE],
+    iconAnchor: [...PIN_ANCHOR],
+  });
+
+/**
+ * Give a pin's element its accessible name. A divIcon is not an image, so Leaflet's
+ * `alt` does not reach it; Leaflet creates the element again whenever the pin comes
+ * back onto the map (out of a cluster) or its icon changes, so this runs each time.
+ * @param {any} pin - a Leaflet marker
+ * @returns {void}
+ */
+function labelPin(pin) {
+  pin.getElement?.()?.setAttribute("aria-label", pin.options.alt);
 }
 
 /**
- * Draw one pin per marker on the layer, each with its popup.
- * @param {{leaflet: any, layer: any, markers: MarkerInfo[],
- *   onOpen: ((uri: string) => void)|undefined}} drawing - the Leaflet library, the
- *   layer from createMarkerLayer, the markers from buildMarkers, and what Details does
+ * Show a pin as selected (red, above the others) or not.
+ * @param {any} leaflet - the Leaflet library
+ * @param {any} pin - a Leaflet marker from drawPins (nothing happens without one)
+ * @param {boolean} isSelected - whether it is the open event's pin
  * @returns {void}
  */
-export function drawPins({ leaflet, layer, markers, onOpen }) {
-  replacePins(
-    layer,
-    markers.map((markerInfo) =>
-      leaflet
-        .marker(
-          [markerInfo.lat, markerInfo.lng],
-          markerOptions(markerInfo.title),
-        )
-        .bindPopup(markerPopup(markerInfo, onOpen)),
-    ),
-  );
+export function markPin(leaflet, pin, isSelected) {
+  if (!pin) return;
+  pin.setIcon(pinIcon(leaflet, isSelected));
+  pin.setZIndexOffset(isSelected ? SELECTED_PIN_Z_OFFSET : 0);
+  labelPin(pin);
+}
+
+/**
+ * Draw one pin per marker on the layer. Pressing a pin opens its event (there are no
+ * popups: the event's details open beside the map, #13).
+ * @param {{leaflet: any, layer: any, markers: MarkerInfo[],
+ *   onOpen: ((uri: string) => void)|undefined, selectedUri?: string|null}} drawing -
+ *   the Leaflet library, the layer from createMarkerLayer, the markers from
+ *   buildMarkers, what pressing a pin does, and the open event (its pin is red)
+ * @returns {Map<string, any>} - the pins, by event URI
+ */
+export function drawPins({
+  leaflet,
+  layer,
+  markers,
+  onOpen,
+  selectedUri = null,
+}) {
+  const pins = new Map();
+  for (const markerInfo of markers) {
+    const isSelected = markerInfo.uri === selectedUri;
+    const options = markerOptions(markerInfo.title);
+    const pin = leaflet
+      .marker([markerInfo.lat, markerInfo.lng], {
+        ...options,
+        alt: `${options.alt}, ${markerInfo.subtitle}`,
+        icon: pinIcon(leaflet, isSelected),
+        zIndexOffset: isSelected ? SELECTED_PIN_Z_OFFSET : 0,
+      })
+      .on("add", () => labelPin(pin))
+      .on("click", () => onOpen?.(markerInfo.uri));
+    pins.set(markerInfo.uri, pin);
+  }
+  replacePins(layer, [...pins.values()]);
+  return pins;
 }

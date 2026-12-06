@@ -254,9 +254,21 @@ For each risk
 -   
   - Overture for map data (Ideally making it modular so users can also expand to use OpenStreetMap). Google Maps API gets expensive quickly.  We’re also trying to decentralize the platform. We do not have the resources to map out all the different places around the campus (and especially beyond).  That's a lot of work  
   - Leaflet, lightweight, performance-oriented open-source JS mapping library.  Again, developing a whole mapping lib is a project of its own with many peculiarities.  Use what's existing; it has many plugins if we need them, or we can even develop our own :)  
-  - Not sure if we want to use a frontend library framework; need to discuss this at the next meeting
+  - Frontend framework: decided, none (plain JavaScript modules built with Vite). See Section 6, D1.
 
 ## Section 6. Decisions and Questions:
 
 - Outline any core decisions made throughout the design and development process  
 - Outline questions we may have and answer as we go along 
+
+### D1. Frontend: no framework (plain JavaScript + Vite)
+
+- **Decision:** the frontend is plain JavaScript ES modules, built and served by Vite; no UI framework (React, Vue, Svelte, ...). Unit tests use Vitest with jsdom. The backend is Python (FastAPI) with SQLite.
+- **Why:** the app is a feed, a map (Leaflet, itself framework-free) and a few forms and dialogs, so a framework would add more weight to the first download than it saves in code, and the PRD's poor-WiFi requirement (4.4) favours a small page. Plain modules also keep the code readable to every team member without learning a framework first (maintainability, 4.4.1). The bundle size is enforced in CI (`frontend/build/bundleBudget.js`).
+- **Trade-off:** we write our own small view helpers (`frontend/src/dom.js`) and wire views by hand (`frontend/src/app.js`). Revisit if the UI grows past what that handles cleanly.
+
+### D2. End-to-end tests: Playwright with a seeded backend and fake AT Protocol servers (#1)
+
+- **Decision:** user stories are Playwright tests (`e2e/`), run on a desktop Chromium project and a mobile (Pixel 7) project, locally and in CI on every PR. They run against a seeded backend (`backend/seed.py`, test events), and the AT Protocol servers a login talks to (handle resolvers, PLC directory, PDS, OAuth server) are route-intercepted fakes (`e2e/tests/mockPasswordPds.js`, `e2e/tests/mockOAuthServer.js`) with test accounts, so no test ever reaches a real Bluesky account. When a story fails, CI uploads its trace and screenshots.
+- **Why not a local PDS (`@atproto/dev-env`, suggested in #1):** we tried it. It adds ~330 MB of dependencies and a native SQLite driver to every install and CI run, and it cannot run on Windows (it names folders after DIDs, which contain `:`), where part of the team develops. What it would check beyond the fakes is mostly Bluesky's own server code. The fakes answer the same XRPC calls with the same replies as a real PDS (including its errors: wrong password, unknown handle, unreachable server, expired token), run everywhere, and can show behaviour on demand that a real server can't (a server that is down, a token that expires mid-story).
+- **Trade-off:** if Bluesky's servers change a reply, the fakes don't notice. Revisit if a login or write breaks against real Bluesky while the stories pass.

@@ -62,7 +62,7 @@ The service worker never caches a request that carries an `Authorization` header
 |---|---|
 | Scripts | this site, and the exact Leaflet file (`VITE_LEAFLET_JS_URL`); no inline scripts, no `eval` |
 | Styles | this site, the exact Leaflet stylesheet, and the inlined app stylesheet by its hash |
-| Images | this site, `data:` (Leaflet's empty tile), Leaflet's `images/` folder, the tile server |
+| Images | this site, `data:` (Leaflet's empty tile), Leaflet's `images/` folder, the tile server, and any `https:` address: the logged-in user's avatar is served by their own account server |
 | Connections | this site and any `https:` address: Bluesky login talks to the user's own account server, which can be anywhere |
 | Nothing | plugins (`object-src 'none'`); `<base>` and forms stay on this site |
 
@@ -72,15 +72,23 @@ Backend layout: `api/` (HTTP endpoints), `store/` (database), `ingest/` (Jetstre
 
 Tests: `cd backend && ../.venv/bin/pytest` · `cd frontend && npm ci && npm test` (CI also runs `ruff check`, `ruff format --check`, `pyright -p ..`, `npm run lint` and `npm run format-check`)
 
-Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 34,000 bytes) or the service worker (`dist/sw.js`, 4,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
+Bundle-size budget: after `npm run build`, CI runs `npm run check-bundle-budget` in `frontend/`, which fails when the first download grows past its gzip budget: the main chunk (`dist/assets/index-*.js`, 35,000 bytes) or the service worker (`dist/sw.js`, 4,500 bytes). First lazy-load what the first paint does not need. If the first download really has to grow, raise the constant in `frontend/build/bundleBudget.js` in its own commit that says why, and update its test.
 
-User-story tests (Playwright; starts its own seeded server on :8100):
+User-story tests (Playwright). `serve.sh` builds the frontend and starts its own seeded backend on :8100 (`backend/seed.py`); the stories that log in answer the AT Protocol servers (handle resolvers, PLC directory, PDS, OAuth server) with route-intercepted fakes (`e2e/tests/mockPasswordPds.js`, `e2e/tests/mockOAuthServer.js`), so tests never touch a real Bluesky account:
 ```bash
-cd e2e && npm ci && npm run install-browsers && npm test
+cp backend/.env.example backend/.env    # once
+cp frontend/.env.example frontend/.env  # once
+cd e2e && npm ci && npm run install-browsers
+npm run test:e2e      # every story, desktop + mobile
+npm run test:smoke    # just the smoke test
+npm run report        # open the HTML report (traces, screenshots) after a failure
 ```
+
+In CI the same tests run on every pull request; when one fails, CI goes red and the HTML report and `e2e/test-results` (traces and screenshots) are uploaded as the `playwright-report` artifact. To check that this still works, run the CI workflow by hand (Actions → CI → Run workflow) with **Force the smoke test to fail** ticked: it sets `E2E_FORCE_SMOKE_FAILURE=1`, the smoke test fails on purpose, and the run turns red with the trace attached. Locally: `E2E_FORCE_SMOKE_FAILURE=1 npm run test:smoke`. To test poor WiFi, call `throttle(page)` from `e2e/tests/network.js` (Chrome DevTools' Slow 3G numbers) before `page.goto`.
 
 | User story | Spec |
 |---|---|
+| Smoke: the app shell renders and the feed loads, also on slow 3G (desktop + mobile) | `e2e/tests/smoke.spec.js` |
 | Student discovers and filters events (desktop + mobile) | `e2e/tests/discover.spec.js` |
 | Last-minute Larry: moves location, attendees notified live; edits time and place (details, feed, map); only the host sees Edit/Delete; deletes after an in-page confirmation, or cancels | `e2e/tests/last-minute-larry.spec.js` |
 | Host Henry: Bluesky hashtag post syncs to the event | `e2e/tests/host-henry.spec.js` |
@@ -89,6 +97,7 @@ cd e2e && npm ci && npm run install-browsers && npm test
 | Events expire gracefully | `e2e/tests/expiry.spec.js` |
 | Poor WiFi: cached feed while offline | `e2e/tests/offline.spec.js` |
 | Log in with Bluesky (OAuth): approve, deny, tabs, silent token refresh | `e2e/tests/oauth-login.spec.js` (fake authorization server: `e2e/tests/mockOAuthServer.js`) |
+| Log in with a Bluesky app password: handle and avatar in the header, password never stored, "Dev login" notice, settings link, wrong password, unknown handle, server down, stays logged in after a reload, log out, then Create event and Subscribe ask to log in | `e2e/tests/app-password-login.spec.js` (fake account servers: `e2e/tests/mockPasswordPds.js`) |
 | Publish an event and subscribe to it before it is indexed | `e2e/tests/publish-and-subscribe.spec.js` |
 | Small phones (280px and 320px wide): every button fits, nothing scrolls sideways | `e2e/tests/mobile-layout.spec.js` |
 | Security: the page breaks no rule of its policy (feed, map, forms, demo, Bluesky login); a tampered map library is refused | `e2e/tests/security.spec.js` |

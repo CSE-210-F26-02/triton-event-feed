@@ -334,8 +334,8 @@ export function openComposeForm(context, event = null) {
  *   confirmImpl?: (message: string) => boolean}} dependencies - `onSaved` gets the
  *   written record's address (uri) and fingerprint (cid), the record itself and whether
  *   it is a new event, so the app can show it before it is indexed. `api` (the
- *   AppView client) is asked for places to suggest for the location name. `confirmImpl` asks before discarding
- *   unsaved changes (deleting asks in the page).
+ *   AppView client) is asked for places to suggest for the location name.
+ *   `confirmImpl` asks before discarding unsaved changes (deleting asks in the page).
  * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>,
  *   element: HTMLDialogElement}} - the compose view: opens the form, deletes an event
  */

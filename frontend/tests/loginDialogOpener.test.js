@@ -60,6 +60,20 @@ describe("createLoginDialogOpener", () => {
     expect(loginView.open).not.toHaveBeenCalled();
   });
 
+  it("still runs the request's own onLoggedIn after a saved login is found", async () => {
+    const { loginView, options } = fakes({
+      activeAfterLoad: { did: "did:plc:me" },
+    });
+    const calls = [];
+    options.onLoggedIn.mockImplementation(async () => calls.push("global"));
+    await createLoginDialogOpener(options).open({
+      reason: "Log in to create an event.",
+      onLoggedIn: async () => calls.push("request"),
+    });
+    expect(calls).toEqual(["global", "request"]);
+    expect(loginView.open).not.toHaveBeenCalled();
+  });
+
   it("reports a dialog that cannot load, and tries again on the next open", async () => {
     const { loginView, options } = fakes();
     const offline = new Error("offline");

@@ -49,7 +49,7 @@ export function eventDayKey(instant) {
  * @returns {{firstDay: string, lastDay: string}|null} - its first and last day keys, or
  *   null when its times are missing, unparseable, or end before they start
  */
-function eventDaySpan(event) {
+export function eventDaySpan(event) {
   const startMilliseconds = Date.parse(event?.startsAt);
   const endMilliseconds = event?.endsAt
     ? Date.parse(event.endsAt)

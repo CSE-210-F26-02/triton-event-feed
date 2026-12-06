@@ -4,6 +4,7 @@
 // (frontend/src/stubs/mockIndexer.js stands in for Jetstream plus the backend.)
 import { expect, test } from "@playwright/test";
 import {
+  backToList,
   card,
   createEvent,
   detailPane,
@@ -65,8 +66,10 @@ test("a logged-in host's new event is in the feed after a reload, and gone once 
   await page.reload();
   const detail = detailPane(page);
   await expect(detail).toContainText(name);
+  await backToList(page);
   await expect(card(page, name)).toBeVisible();
 
+  await card(page, name).getByRole("button", { name }).click();
   await detail.getByRole("button", { name: "Delete" }).click();
   await detail.getByRole("button", { name: "Confirm delete" }).click();
   await expect(card(page, name)).toHaveCount(0);

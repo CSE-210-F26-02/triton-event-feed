@@ -31,21 +31,26 @@ describe("renderToolbar", () => {
     const buttons = buttonsByText(
       renderToolbar({ onClose, onCopyLink }, EVENT_URI),
     );
-    buttons["← Back to map"].click();
+    buttons["← Back"].click();
     buttons["Copy link"].click();
     expect(onClose).toHaveBeenCalledOnce();
     expect(onCopyLink).toHaveBeenCalledWith(EVENT_URI);
     expect(Object.keys(buttonsByText(renderToolbar({ onCopyLink })))).toEqual([
-      "← Back to map",
+      "← Back",
     ]);
     expect(Object.keys(buttonsByText(renderToolbar({}, EVENT_URI)))).toEqual([
-      "← Back to map",
+      "← Back",
     ]);
+  });
+
+  it("names the Back button without its arrow, for screen readers", () => {
+    const back = buttonsByText(renderToolbar())["← Back"];
+    expect(back.querySelector('[aria-hidden="true"]').textContent).toBe("← ");
   });
 
   it("survives no handlers at all", () => {
     expect(() =>
-      buttonsByText(renderToolbar())["← Back to map"].click(),
+      buttonsByText(renderToolbar())["← Back"].click(),
     ).not.toThrow();
   });
 });

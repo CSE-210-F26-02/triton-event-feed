@@ -181,3 +181,20 @@ describe("renderCard", () => {
     expect(card.textContent).not.toMatch(/0$/);
   });
 });
+
+describe("renderCard clicks (#13)", () => {
+  it("opens the event from anywhere on the card except its own controls", () => {
+    const onOpen = vi.fn();
+    const event = sampleEvent();
+    const card = renderCard(event, { onOpen, now: BEFORE_EVENT });
+    document.body.replaceChildren(card);
+    card.querySelector(".card__time, p").click();
+    expect(onOpen).toHaveBeenCalledWith(event.uri);
+    onOpen.mockClear();
+    const control = document.createElement("button");
+    card.append(control);
+    control.click();
+    expect(onOpen).not.toHaveBeenCalled();
+    document.body.replaceChildren();
+  });
+});

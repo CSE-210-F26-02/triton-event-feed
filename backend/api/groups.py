@@ -26,6 +26,7 @@ from api.views import GroupView, group_view
 from atproto_ids import MAX_DID_LENGTH
 from config import Settings
 from domain.event_lifecycle import visible_cutoff
+from models import MAX_PAGE_SIZE
 from store.base import EventStore
 from utils.clock import Clock
 from utils.http_cache import (
@@ -69,10 +70,13 @@ def list_group_records(
     settings: SettingsDep,
     clock: ClockDep,
     author: Annotated[str | None, Query(max_length=MAX_DID_LENGTH)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = MAX_PAGE_SIZE,
 ) -> Response:
     """
     Return the indexed groups, optionally only one account's (the compose
     form offers the user's own groups: only those can hold their events).
+    At most `limit` groups are returned (MAX_PAGE_SIZE at most), so a single
+    request cannot ask for unbounded work however many groups are indexed.
 
     :param request: the incoming HTTP request (for its If-None-Match
         header).
@@ -80,10 +84,11 @@ def list_group_records(
     :param settings: the validated backend settings.
     :param clock: returns the current time.
     :param author: ?author=, only groups created by this account (DID).
+    :param limit: ?limit=, the most groups to return.
     :returns: [GroupView, ...] ordered by name, with an ETag.
     """
     counts = visible_event_counts(store, settings, clock)
-    groups = store.list_group_records(author_did=author or None)
+    groups = store.list_group_records(author_did=author or None, limit=limit)
     return cached_json_response(
         request,
         [group_view(group, counts.get(group.uri, 0)) for group in groups],

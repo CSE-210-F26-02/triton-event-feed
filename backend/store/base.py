@@ -212,13 +212,14 @@ class GroupIndex(Protocol):
 
     @abstractmethod
     def list_group_records(
-        self, author_did: str | None = None
+        self, author_did: str | None = None, limit: int | None = None
     ) -> list[IndexedGroup]:
         """
         Return the indexed groups, optionally only one account's.
 
         :param author_did: only groups created by this account, or None for
             every group.
+        :param limit: return at most this many (None: no limit).
         :returns: the groups, ordered by name, then AT URI.
         """
         pass

@@ -42,6 +42,12 @@ const DID_WEB_DOCUMENT_FILE_NAME = "did.json";
 /** The XRPC query a handle resolver answers. */
 const RESOLVE_HANDLE_PATH = "/xrpc/com.atproto.identity.resolveHandle";
 
+/**
+ * Message of the error thrown when an account's DID document names no PDS. Exported so
+ * the app-password login (loginFailures.js) can tell this failure apart from the others.
+ */
+export const NO_PDS_IN_DID_DOCUMENT_MESSAGE = "No PDS found in DID document";
+
 /** A handle may be typed with a leading "@" (as Bluesky shows it); it is not part of it. */
 const HANDLE_MENTION_PREFIX = /^@/;
 
@@ -207,6 +213,6 @@ export async function findAccountPds(services, loginName) {
     didDocumentUrl(accountDid, plcBase),
   );
   const pdsUrl = pdsUrlFromDidDocument(didDocument);
-  if (!pdsUrl) throw new Error("No PDS found in DID document");
+  if (!pdsUrl) throw new Error(NO_PDS_IN_DID_DOCUMENT_MESSAGE);
   return pdsUrl;
 }

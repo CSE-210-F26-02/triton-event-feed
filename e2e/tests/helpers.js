@@ -32,6 +32,17 @@ export const detailPane = (page) =>
   page.getByRole("region", { name: "Event details" });
 
 /**
+ * Close the open event with its Back button. While an event is open its details take
+ * the event list's place (#13), so the list shows again only after this.
+ * @param {import('@playwright/test').Page} page - a page showing an event's details
+ * @returns {Promise<void>} - resolves once the list is back
+ */
+export async function backToList(page) {
+  await detailPane(page).getByRole("button", { name: "Back" }).click();
+  await page.locator("#list").waitFor();
+}
+
+/**
  * Open the feed and wait until it has rendered at least one card.
  * @param {import('@playwright/test').Page} page - the app page
  * @returns {Promise<void>} - resolves once the first card is in the page
@@ -126,7 +137,8 @@ export async function fillPosition(form, position = CAMPUS_POSITION) {
  * PDS accepts any password, so no Bluesky account is needed.
  * @param {import('@playwright/test').Page} page - the app page
  * @param {string} handle - the handle to log in as, e.g. "host.test"
- * @returns {Promise<void>} - resolves once the "Create event" button is offered
+ * @returns {Promise<void>} - resolves once the header offers "Log out" (Create event is
+ *   offered either way: logged out, it asks to log in)
  */
 export async function logInWithAppPassword(page, handle) {
   await page.getByRole("button", { name: "Log in" }).click();
@@ -137,7 +149,8 @@ export async function logInWithAppPassword(page, handle) {
   await panel.locator("input[type=password]").fill("any-app-password");
   await panel.getByRole("button", { name: "Log in" }).click();
   await page
-    .getByRole("button", { name: "Create event", exact: true })
+    .locator("#account")
+    .getByRole("button", { name: "Log out" })
     .waitFor();
 }
 
@@ -148,7 +161,7 @@ export async function logInWithAppPassword(page, handle) {
  * @param {{name: string, location: string, tags?: string, hashtag?: string,
  *   position?: {lat: string, lng: string}}} event - what to type: the name, place name,
  *   comma-separated tags, Bluesky hashtag, and map position (default: CAMPUS_POSITION)
- * @returns {Promise<void>} - resolves once the event's card is in the feed
+ * @returns {Promise<void>} - resolves once the new event's details show
  */
 export async function createEvent(
   page,
@@ -164,7 +177,7 @@ export async function createEvent(
   if (tags) await dialog.getByLabel("Tags").fill(tags);
   if (hashtag) await dialog.getByLabel(/Bluesky hashtag/).fill(hashtag);
   await dialog.getByRole("button", { name: "Create event" }).click();
-  await card(page, name).waitFor();
+  await detailPane(page).getByRole("heading", { name }).waitFor();
 }
 
 /**

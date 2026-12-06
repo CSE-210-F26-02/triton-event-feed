@@ -1,6 +1,7 @@
 // Story (Last-minute Larry): he moves his party to a new spot; subscribed attendees hear about it fast.
 import { test, expect } from "@playwright/test";
 import {
+  backToList,
   card,
   createEvent,
   detailPane,
@@ -30,16 +31,15 @@ const composeForm = (page) =>
   page.getByRole("dialog").filter({ has: page.getByLabel("Location name") });
 
 /**
- * Leave the detail pane, narrow the feed to one event and find its map pin (searching
- * first, so the pin is not hidden in a cluster of nearby events).
- * @param {import('@playwright/test').Page} page - a page showing the event's detail pane
+ * Narrow the feed to one event and find its map pin (searching first, so the pin is
+ * not hidden in a cluster of nearby events).
+ * @param {import('@playwright/test').Page} page - a page showing the event list
  * @param {string} name - the event's (unique) name
  * @returns {Promise<import('@playwright/test').Locator>} - the visible pin
  */
 async function showOnMap(page, name) {
-  await detailPane(page).getByRole("button", { name: "← Back to map" }).click();
   await page.getByPlaceholder("Search events").fill(name);
-  const marker = page.locator(`.leaflet-marker-icon[title="${name}"]`);
+  const marker = page.locator(`#map .leaflet-marker-icon[title="${name}"]`);
   await expect(marker).toBeVisible({ timeout: MAP_TIMEOUT_MS });
   return marker;
 }
@@ -130,17 +130,19 @@ test("Larry edits the time and place, and details, feed and map all show the cha
   const movedStart = await detailTime.getAttribute("datetime");
 
   // Feed: the card shows the same new place and start time.
+  await backToList(page);
   await expect(card(page, name)).toContainText("Kellogg Park");
   await expect(card(page, name).locator("time")).toHaveAttribute(
     "datetime",
     movedStart,
   );
 
-  // Map: the pin's popup shows the new place.
-  await (await showOnMap(page, name)).click();
-  await expect(page.locator(".leaflet-popup-content")).toContainText(
-    "Kellogg Park",
-  );
+  // Map: the pin's name (what screen readers hear) has the new place, and pressing
+  // the pin opens the event there.
+  const marker = await showOnMap(page, name);
+  await expect(marker).toHaveAttribute("aria-label", /Kellogg Park/);
+  await marker.click();
+  await expect(detailPane(page)).toContainText("Kellogg Park");
 });
 
 test("another account sees no Edit or Delete on Larry's event (#9)", async ({
@@ -182,12 +184,9 @@ test("Larry confirms a delete from the map, and the event leaves the feed and th
     position: MISSION_BAY_POSITION,
   });
 
+  await backToList(page);
   const marker = await showOnMap(page, name);
   await marker.click();
-  await page
-    .locator(".leaflet-popup-content")
-    .getByRole("button", { name: "Details" })
-    .click();
   await detailPane(page).getByRole("button", { name: "Delete" }).click();
   await detailPane(page)
     .getByRole("button", { name: "Confirm delete" })
@@ -215,6 +214,7 @@ test("Larry can cancel a delete, and the event stays (#9)", async ({
   await detail.getByRole("button", { name: "Cancel" }).click();
   await expect(detail.getByRole("alertdialog")).toBeHidden();
   await expect(detail.getByRole("button", { name: "Edit" })).toBeVisible();
+  await backToList(page);
   await expect(card(page, name)).toBeVisible();
 
   // Nothing was deleted on the server either.

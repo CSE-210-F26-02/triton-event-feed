@@ -39,6 +39,10 @@ import {
   createDeferredView,
 } from "./deferredView.js";
 import { copyCoordinates } from "./events/directions.js";
+import {
+  readDateSelection,
+  writeDateSelection,
+} from "./events/dateQuickPicks.js";
 import { copyEventLink } from "./events/eventLinks.js";
 import { createLoginDialogOpener } from "./login/loginDialogOpener.js";
 import { forgetLegacyLoginTokens } from "./login/savedLoginHints.js";
@@ -46,12 +50,14 @@ import { mockOptions } from "./mockMode.js";
 import { createRouteLayout } from "./routeLayout.js";
 import { notificationsTarget, requestServiceAuthToken } from "./serviceAuth.js";
 import { configOrReport } from "./startupProblems.js";
+import { initializeTheme } from "./theme.js";
 import { createNotifications } from "./subscriptions/liveNotifications.js";
 import { createSubscriptionController } from "./subscriptions/subscriptionController.js";
 import { createSubscriptions } from "./subscriptions/subscriptionStore.js";
-import { runInBackground } from "./util.js";
+import { createLazyLoader, runInBackground } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
+import { createDateQuickPicks } from "./views/dateQuickPicks.js";
 import { createDeferredDetailView } from "./views/detail/deferredDetailView.js";
 import { createFilterBar } from "./views/filterBar.js";
 import {
@@ -60,10 +66,15 @@ import {
 } from "./views/group/deferredGroupPageView.js";
 import { createListView } from "./views/list/listView.js";
 import { createMapView } from "./views/map/mapView.js";
-import { createSubscriptionsView } from "./views/subscriptionsView.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
+
+/** Login reason shown when pressing Create event while nobody can post (#3). */
+export const LOGIN_TO_POST_REASON = "Log in to create an event.";
+
+/** Id of the app-password login method: its sessions get the "Dev login" badge. */
+const APP_PASSWORD_METHOD_ID = "app-password";
 
 /** The element whose presence means "this is the app page"; main.js starts the app there. */
 export const APP_ROOT_SELECTOR = "#list";
@@ -75,9 +86,11 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
   subscriptions: "#panel-subscriptions",
   filterBar: "#filters",
   dateFilter: "#event-date-filter",
+  quickPicks: "#date-quick-picks",
   list: APP_ROOT_SELECTOR,
   map: "#map",
   account: "#account",
+  themeToggle: "#theme-toggle",
 });
 
 /**
@@ -86,7 +99,8 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
 
 /**
  * The login dialog, as the views use it.
- * @typedef {{open(request?: {reason?: string}): Promise<void>}} LoginDialog
+ * @typedef {{open(request?: {reason?: string,
+ *   onLoggedIn?: () => (void|Promise<void>)}): Promise<void>}} LoginDialog
  */
 
 /**
@@ -109,14 +123,16 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
  *   (#17, loaded on first use)
  * @property {{open(): Promise<void>}} groupForm - the "New group" form (loaded on
  *   first use)
- * @property {ReturnType<typeof createSubscriptionsView>} subscriptionsPage - My
- *   subscriptions
+ * @property {{open(): Promise<void>, refresh(): Promise<void>, close(): void}}
+ *   subscriptionsPage - My subscriptions (loaded the first time it opens)
  */
 
 /**
  * @typedef {object} ListViews
  * @property {ReturnType<typeof createFilterBar>} filterBar - the filters
  * @property {ReturnType<typeof createDateFilter>} datePicker - the date filter
+ * @property {ReturnType<typeof createDateQuickPicks>} quickPicks - the quick date
+ *   buttons
  * @property {ReturnType<typeof createListView>} listView - the event list
  * @property {ReturnType<typeof createMapView>} map - the map
  */
@@ -246,6 +262,38 @@ function createComposePane({ api, geo, toast, signals, writers }, groupPage) {
     methodNames: ["open", "remove"],
     onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
   });
+}
+
+/**
+ * Build My subscriptions (#19), loaded the first time it opens: the first screen is the
+ * event list and map, so the page's code stays out of the first download. Until then
+ * there is nothing to refresh or close.
+ * @param {AppServices} services - from createServices
+ * @param {import('./views/subscriptionsView.js').SubscriptionsViewDependencies}
+ *   dependencies - the page's services and callbacks
+ * @returns {EventPanes["subscriptionsPage"]} - the page's stand-in
+ */
+function createSubscriptionsPane({ toast }, dependencies) {
+  const root = findElement(VIEW_ROOT_SELECTORS.subscriptions);
+  let page = null;
+  const loadPage = createLazyLoader(async () => {
+    const { createSubscriptionsView } =
+      await import("./views/subscriptionsView.js");
+    page = createSubscriptionsView(root, dependencies);
+    return page;
+  });
+  return {
+    async open() {
+      try {
+        await (await loadPage()).open();
+      } catch (error) {
+        toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" });
+        throw error;
+      }
+    },
+    refresh: async () => page?.refresh(),
+    close: () => page?.close(),
+  };
 }
 
 /**
@@ -383,21 +431,34 @@ function createPanes(services, { subscribing }, login) {
   const compose = createComposePane(services, groupPage);
   const groupForm = createGroupFormPane(services);
   const detail = createDetailPane(services, subscribing, compose);
-  const subscriptionsPage = createSubscriptionsView(
-    findElement(VIEW_ROOT_SELECTORS.subscriptions),
-    {
-      api,
-      findEvent: events.findEvent,
-      getSubscribed: () => store.get().subscribed,
-      isLoggedIn: () => Boolean(loginMethods.active),
-      onLogin: () => login.open({ reason: LOGIN_FOR_SUBSCRIPTIONS_REASON }),
-      onClose: () => router.home(),
-      onOpen: (uri) => router.openEvent(uri),
-      onToggleSubscribe: (event) => subscribing.toggle(event),
-      onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
-    },
-  );
+  const subscriptionsPage = createSubscriptionsPane(services, {
+    api,
+    findEvent: events.findEvent,
+    getSubscribed: () => store.get().subscribed,
+    isLoggedIn: () => Boolean(loginMethods.active),
+    onLogin: () => login.open({ reason: LOGIN_FOR_SUBSCRIPTIONS_REASON }),
+    onClose: () => router.home(),
+    onOpen: (uri) => router.openEvent(uri),
+    onToggleSubscribe: (event) => subscribing.toggle(event),
+    onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
+  });
   return { compose, groupForm, detail, groupPage, subscriptionsPage };
+}
+
+/**
+ * Keep the applied date filter in the page address (?date=…, #13), so a reload or a
+ * shared link shows the same days. The rest of the address (the #/event route) stays.
+ * @param {object|null} dateFilter - the applied date selection, or null for none
+ * @returns {void}
+ */
+function keepDateFilterInAddress(dateFilter) {
+  const address = new URL(globalThis.location.href);
+  writeDateSelection(address.searchParams, dateFilter);
+  globalThis.history.replaceState(
+    globalThis.history.state,
+    "",
+    `${address.pathname}${address.search}${address.hash}`,
+  );
 }
 
 /**
@@ -406,30 +467,104 @@ function createPanes(services, { subscribing }, login) {
  * @returns {ListViews} - the views
  */
 function createListViews({ appConfig, geo, store, router, events }) {
+  const listRoot = findElement(VIEW_ROOT_SELECTORS.list);
+  // A date filter in the address (a reload or a shared link) applies from the start.
+  store.set({
+    dateFilter: readDateSelection(
+      new URLSearchParams(globalThis.location.search),
+    ),
+  });
   const filterBar = createFilterBar(
     findElement(VIEW_ROOT_SELECTORS.filterBar),
     {
-      onChange: events.changeFilters,
+      onChange: (patch) => {
+        // A new search starts at the top of the list (#13).
+        if ("searchText" in patch) listRoot.scrollTop = 0;
+        return events.changeFilters(patch);
+      },
       geoSupported: geo.supported,
     },
   );
+  const applyDateFilter = (dateFilter) => {
+    keepDateFilterInAddress(dateFilter);
+    listRoot.scrollTop = 0;
+    store.set({ dateFilter });
+    runInBackground(events.loadEvents(), "Reloading events");
+  };
   const datePicker = createDateFilter(
     findElement(VIEW_ROOT_SELECTORS.dateFilter),
     {
-      onChange: (dateFilter) => {
-        store.set({ dateFilter });
-        runInBackground(events.loadEvents(), "Reloading events");
-      },
+      onChange: applyDateFilter,
+      // The dots on days with events; on failure, the days of the listed events.
+      loadMonthEvents: (firstDay, nextMonthDay) =>
+        events
+          .loadMonthEvents(firstDay, nextMonthDay)
+          .catch(() => store.get().events),
     },
   );
-  const listView = createListView(findElement(VIEW_ROOT_SELECTORS.list), {
+  const quickPicks = createDateQuickPicks(
+    findElement(VIEW_ROOT_SELECTORS.quickPicks),
+    { onChange: applyDateFilter },
+  );
+  const listView = createListView(listRoot, {
     onLoadMore: () => events.loadEvents({ append: true }),
   });
   const map = createMapView(findElement(VIEW_ROOT_SELECTORS.map), {
     config: appConfig.map,
     onOpen: (uri) => router.openEvent(uri),
   });
-  return { filterBar, datePicker, listView, map };
+  return { filterBar, datePicker, quickPicks, listView, map };
+}
+
+/**
+ * The header's avatar lookups. The lookup code (login/accountAvatar.js) loads the first
+ * time someone is logged in, so it stays out of the page's first download.
+ * @param {import('./login/accountServerDiscovery.js').DiscoveryServices} atproto - where
+ *   to look avatars up
+ * @param {() => void} onFound - what to do once an avatar is found (redraw the header)
+ * @returns {{avatarFor(did: string|null|undefined): (string|null)}} - the avatar URL
+ *   when already known, else null (and the lookup starts)
+ */
+function createHeaderAvatars(atproto, onFound) {
+  let cache = null;
+  const loadCache = createLazyLoader(async () => {
+    const { createAvatarCache } = await import("./login/accountAvatar.js");
+    cache = createAvatarCache({ services: atproto, onFound });
+    return cache;
+  });
+  return {
+    avatarFor(did) {
+      if (!did) return null;
+      if (cache) return cache.avatarFor(did);
+      runInBackground(
+        loadCache().then((loaded) => loaded.avatarFor(did)),
+        "Loading the avatar",
+      );
+      return null;
+    },
+  };
+}
+
+/**
+ * Create event: open the form when the visitor can post (logged in, or demo mode);
+ * otherwise ask them to log in, then open it (#3: writing needs a login).
+ * @param {{writers: AppServices["writers"]}} services - who can post
+ * @param {LoginDialog} login - the login dialog
+ * @param {EventPanes["compose"]} compose - the compose form
+ * @returns {void}
+ */
+function composeOrLogIn({ writers }, login, compose) {
+  if (writers.current()) {
+    runInBackground(compose.open(), "Opening the event form");
+    return;
+  }
+  runInBackground(
+    login.open({
+      reason: LOGIN_TO_POST_REASON,
+      onLoggedIn: () => compose.open(),
+    }),
+    "Opening the login dialog",
+  );
 }
 
 /**
@@ -440,26 +575,32 @@ function createListViews({ appConfig, geo, store, router, events }) {
  * @param {Pick<EventPanes, "compose"|"groupForm">} forms - the compose and group forms
  * @returns {{render(): void}} - the header view
  */
-function createHeader(
-  { loginMethods, writers, router, signals },
-  login,
-  { compose, groupForm },
-) {
-  return createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
-    getState: () => ({
-      account: loginMethods.active,
-      isDemoMode: writers.isDemoMode,
-      canPost: Boolean(writers.current()),
-    }),
+function createHeader(services, login, { compose, groupForm }) {
+  const { loginMethods, writers, router, signals, atproto } = services;
+  let header = null;
+  const avatars = createHeaderAvatars(atproto, () => header?.render());
+  header = createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
+    themeToggle: findElement(VIEW_ROOT_SELECTORS.themeToggle),
+    getState: () => {
+      const account = loginMethods.active;
+      return {
+        account,
+        avatarUrl: avatars.avatarFor(account?.did),
+        isDevLogin: account?.id === APP_PASSWORD_METHOD_ID,
+        isDemoMode: writers.isDemoMode,
+        canPost: Boolean(writers.current()),
+      };
+    },
     onLogin: () => login.open(),
     onLogout: async () => {
       await loginMethods.active?.logout();
       await signals.session.emit({ loggedIn: false });
     },
-    onCompose: () => compose.open(),
+    onCompose: () => composeOrLogIn(services, login, compose),
     onCreateGroup: () => groupForm.open(),
     onOpenSubscriptions: () => router.openSubscriptions(),
   });
+  return header;
 }
 
 /**
@@ -485,7 +626,12 @@ function buildApp(services) {
     detail: panes.detail,
     groupPage: panes.groupPage,
     subscriptionsPage: panes.subscriptionsPage,
-    onListShown: render,
+    onListShown: (closedUri) => {
+      render();
+      // Back from an event: the map flies from its pin back to all of them (#13).
+      if (closedUri) listViews.map.restoreOverview();
+    },
+    onEventShown: (uri) => listViews.map.focusEvent(uri),
   });
   const app = { services, subscriptionServices, ...panes, header, render };
   connectSignals({ ...app, routeLayout });
@@ -503,6 +649,7 @@ function buildApp(services) {
  * @returns {Promise<void>} - resolves once the app is running (or showed why not)
  */
 export async function start({ config, mockConfig, createOAuthProvider } = {}) {
+  initializeTheme({ toggle: findElement(VIEW_ROOT_SELECTORS.themeToggle) });
   forgetLegacyLoginTokens();
   const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
   if (!appConfig) return;

@@ -16,6 +16,13 @@
  */
 const SKIPPED_SELECTOR = ".leaflet-pane, [aria-hidden='true']";
 
+/**
+ * Boxes drawn in the top layer (an open pop-over or modal dialog): they float over the
+ * page, placed against the window, so they are not inside the box that holds them in
+ * the page and are not paired with it. Their own contents still are.
+ */
+const TOP_LAYER_SELECTOR = ":popover-open, dialog:modal";
+
 /** A child counts as sitting in a corner when it is at most this far in (px) on both axes. */
 const CORNER_REACH = 40;
 
@@ -59,10 +66,11 @@ const START_EDGES = new Set(["left", "top"]);
  * ancestor. Boxes that scroll past the ancestor's corner (a scrolling list) are left
  * out: they only pass through the corner. Runs through page.evaluate, so it uses
  * nothing from outside its own body.
- * @param {{skippedSelector: string}} options - boxes to leave out
+ * @param {{skippedSelector: string, topLayerSelector: string}} options - boxes to
+ *   leave out, and boxes drawn in the top layer (paired only with their contents)
  * @returns {{outer: MeasuredBox, inner: MeasuredBox}[]} - every pair, as plain data
  */
-function collectRoundedPairs({ skippedSelector }) {
+function collectRoundedPairs({ skippedSelector, topLayerSelector }) {
   const cornerNames = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"];
   const measure = (element) => {
     const style = getComputedStyle(element);
@@ -96,6 +104,7 @@ function collectRoundedPairs({ skippedSelector }) {
   const pairs = [];
   for (const child of document.querySelectorAll("body *")) {
     if (child.closest(skippedSelector) || !isShownAndRounded(child)) continue;
+    if (child.matches(topLayerSelector)) continue;
     let ancestor = child.parentElement;
     while (ancestor && !isShownAndRounded(ancestor))
       ancestor = ancestor.parentElement;
@@ -203,6 +212,7 @@ export const unevenCorners = (pairs) => [
 export async function unevenCornersOn(page) {
   const measuredPairs = await page.evaluate(collectRoundedPairs, {
     skippedSelector: SKIPPED_SELECTOR,
+    topLayerSelector: TOP_LAYER_SELECTOR,
   });
   return unevenCorners(
     measuredPairs.map(({ outer, inner }) => ({

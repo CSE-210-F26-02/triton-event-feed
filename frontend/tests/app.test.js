@@ -15,7 +15,7 @@ import { PENDING_EVENT_NOTICE } from "../src/views/detail/detailArticle.js";
 import { DELETE_CONFIRMATION_ACTIONS } from "../src/views/deleteConfirmation.js";
 import { closeDialog } from "../src/dom.js";
 
-const { start } = await import("../src/app.js");
+const { start, LOGIN_TO_POST_REASON } = await import("../src/app.js");
 const { INDEXER_RECONCILE_DELAY_MS } = await import("../src/appConnections.js");
 const { pendingEventView, upsertEvent, keepPending } =
   await import("../src/events/eventList.js");
@@ -79,6 +79,7 @@ describe("app (smoke)", () => {
         return this;
       },
       invalidateSize: vi.fn(),
+      getSize: () => ({ x: 800, y: 600 }),
       fitBounds: vi.fn(),
     };
     const layer = {
@@ -89,7 +90,7 @@ describe("app (smoke)", () => {
       addLayer: vi.fn(),
     };
     const marker = {
-      bindPopup() {
+      on() {
         return this;
       },
       addTo() {
@@ -101,6 +102,7 @@ describe("app (smoke)", () => {
       tileLayer: vi.fn(() => ({ addTo() {} })),
       layerGroup: vi.fn(() => layer),
       marker: vi.fn(() => marker),
+      divIcon: vi.fn((options) => options),
     };
     vi.stubGlobal("L", leaflet);
     const fetchMock = vi.fn(async (url) =>
@@ -188,6 +190,12 @@ describe("app (smoke)", () => {
       return jsonResponse(routes(url) ?? [], 200);
     });
     document.querySelector(".date-filter__trigger").click();
+    // The calendar's code loads on the first press.
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector(`[data-date="${todayKey}"]`),
+      ).not.toBeNull(),
+    );
     document.querySelector(`[data-date="${todayKey}"]`).click();
     [...document.querySelectorAll("#event-date-picker button")]
       .find((button) => button.textContent === "Apply")
@@ -203,10 +211,13 @@ describe("app (smoke)", () => {
     expect(document.querySelector("#list").textContent).not.toContain(
       "Other day event",
     );
-    expect(leaflet.marker).toHaveBeenLastCalledWith([32.8797, -117.2362], {
-      title: "Selected day event",
-      alt: "Map pin: Selected day event",
-    });
+    expect(leaflet.marker).toHaveBeenLastCalledWith(
+      [32.8797, -117.2362],
+      expect.objectContaining({
+        title: "Selected day event",
+        alt: expect.stringMatching(/^Map pin: Selected day event, /),
+      }),
+    );
   });
 
   it("loads the next page of events when Load more is clicked", async () => {
@@ -243,12 +254,14 @@ describe("app (smoke)", () => {
     const detailPanel = document.querySelector("#panel-detail");
     expect(detailPanel.hidden).toBe(true);
 
-    // Card click → detail replaces the map, URL is shareable.
+    // Card click → the detail takes the list's place, beside the map (#13), and the
+    // URL is shareable.
     document.querySelector("#list article .card__title button").click();
     await flush();
     await flush();
     expect(location.hash).toBe("#/event/did:plc:abc/3kabc");
-    expect(mapPanel.hidden).toBe(true);
+    expect(mapPanel.hidden).toBe(false);
+    expect(document.querySelector("#list").hidden).toBe(true);
     expect(detailPanel.hidden).toBe(false);
     expect(detailPanel.querySelector("#detail-title").textContent).toBe(
       "Taco Tuesday",
@@ -424,15 +437,29 @@ async function bootApp(
     addTo() {
       return this;
     },
-    bindPopup() {
+    on() {
       return this;
     },
+    getLatLng() {
+      return [0, 0];
+    },
+    getZoom() {
+      return 15;
+    },
+    setIcon() {},
+    setZIndexOffset() {},
+    getElement() {},
+    flyTo() {},
+    flyToBounds() {},
     setView() {
       return this;
     },
     clearLayers() {},
     addLayer() {},
     invalidateSize() {},
+    getSize() {
+      return { x: 800, y: 600 };
+    },
     fitBounds() {},
     remove() {},
   });
@@ -441,6 +468,7 @@ async function bootApp(
     tileLayer: vi.fn(fakeLayer),
     layerGroup: vi.fn(fakeLayer),
     marker: vi.fn(fakeLayer),
+    divIcon: vi.fn((options) => options),
   });
   const fetchMock = vi.fn(async (url, requestInit) => {
     const overrideResponse = extraRoute(url);
@@ -803,6 +831,30 @@ function fakeAuthProvider({
 
 /** Text of the header's account area. */
 const accountText = () => document.querySelector("#account").textContent;
+
+describe("Create event needs a login (#3)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("outside demo mode, a logged-out Create event asks to log in instead of opening the form", async () => {
+    await bootApp((url) =>
+      url.split("?")[0] === "/api/config"
+        ? jsonResponse({ ...routes(url), devMode: false })
+        : null,
+    );
+    expect(accountText()).not.toContain("Demo mode");
+    [...document.querySelectorAll("#account button")]
+      .find((button) => button.textContent === "Create event")
+      .click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("#login-reason")?.textContent).toBe(
+        LOGIN_TO_POST_REASON,
+      ),
+    );
+    expect(
+      document.querySelector("form.compose:not([data-login-method])"),
+    ).toBeNull();
+  });
+});
 
 describe("Log in with Bluesky (OAuth, #4) in the app", () => {
   afterEach(() => {

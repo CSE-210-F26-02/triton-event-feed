@@ -34,15 +34,13 @@ const MAIN_CHUNK_FILE_NAME = /^index-[\w-]+\.js$/;
 
 /**
  * Largest gzip size of the main chunk, in bytes. It was 31,405 bytes when the budget
- * was added: about 1.6 kB (5%) of room for small features, while an accidental eager
- * import of even the smaller lazy views (detail or compose, about 5.6 kB each) fails.
- * Raised from 33,000 to 34,000 when the compose form's place suggestions brought the
- * main chunk to 32,997 bytes (its share is the API client's getJson and one line in
- * app.js; the suggestions themselves load with the form). Lighthouse's performance
- * score and load timings were checked to be unchanged by that feature. About 1 kB of
- * room again, still far below the size of an accidentally eager lazy view.
+ * was added (33,000). Raised to 35,000 when groups (#17), the login avatar and badge
+ * (#3) and the map and date UI (#13) landed together at 33,902 bytes, after My
+ * subscriptions and the calendar, suggestion list and map camera became lazy: about
+ * 1.1 kB of room for small features, while an accidental eager import of even the
+ * smaller lazy views (detail or compose, about 5.6 kB each) still fails.
  */
-export const MAIN_CHUNK_GZIP_BUDGET_BYTES = 34_000;
+export const MAIN_CHUNK_GZIP_BUDGET_BYTES = 35_000;
 
 /**
  * Largest gzip size of dist/sw.js, in bytes. It was 3,924 bytes when the budget was

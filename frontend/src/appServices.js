@@ -55,6 +55,9 @@ const TOAST_REGION_SELECTOR = "#toasts";
  *   logged-in account, or the dev-mode demo writer)
  * @property {ReturnType<typeof createEventsController>} events - loads, filters and
  *   updates the listed events
+ * @property {import('./login/accountServerDiscovery.js').DiscoveryServices} atproto -
+ *   the identity services and fetch for public account lookups (the header's avatar);
+ *   in ?mock mode the fetch is the fake PDS
  */
 
 /**
@@ -140,5 +143,10 @@ export function createServices(setup) {
     loginMethods,
     writers,
     events,
+    atproto: {
+      fetchImpl: (...fetchArguments) => fetch(...fetchArguments),
+      ...appConfig.atproto,
+      ...mockSetup.atproto,
+    },
   };
 }

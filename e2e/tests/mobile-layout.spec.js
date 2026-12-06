@@ -104,7 +104,10 @@ for (const width of PHONE_WIDTHS) {
       .locator("input[type=password]")
       .fill("any-app-password");
     await passwordPanel.getByRole("button", { name: "Log in" }).click();
-    await page.getByRole("button", { name: "Create event" }).waitFor();
+    await page
+      .locator("#account")
+      .getByRole("button", { name: "Log out" })
+      .waitFor();
     await check("feed, logged in with a long handle");
 
     await page

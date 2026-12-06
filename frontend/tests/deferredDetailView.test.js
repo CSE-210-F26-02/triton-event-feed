@@ -144,7 +144,7 @@ describe("createDeferredDetailView", () => {
     expect(title.textContent).toBe("Could not load this event");
     expect(document.activeElement).toBe(title);
     [...root.querySelectorAll("button")]
-      .find((button) => button.textContent === "← Back to map")
+      .find((button) => button.textContent === "← Back")
       .click();
     expect(options.onClose).toHaveBeenCalledOnce();
     [...root.querySelectorAll("button")]

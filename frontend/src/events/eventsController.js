@@ -10,6 +10,7 @@
 import { eventQueryDateRange, filterEventsByDate } from "./eventDays.js";
 import { sortByDistance } from "./eventDistance.js";
 import { buildEventQuery } from "./eventQuery.js";
+import { matchesSearchChoice } from "./searchChoice.js";
 import {
   dedupeEvents,
   keepPending,
@@ -24,8 +25,23 @@ export const OFFLINE_NO_EVENTS_MESSAGE =
 export const LOAD_EVENTS_FAILED_MESSAGE =
   "Could not load events. Please try again.";
 
+/** Events per request when the calendar looks up a month (the AppView's maximum). */
+const CALENDAR_PAGE_SIZE = 100;
+
 /** Filters whose change needs a new request (the others only re-sort or re-filter). */
-const SERVER_SIDE_FILTER_KEYS = ["tags", "group", "searchText", "sort"];
+const SERVER_SIDE_FILTER_KEYS = [
+  "tags",
+  "group",
+  "searchText",
+  "searchChoice",
+  "sort",
+];
+
+/**
+ * Picked search suggestions (#13) the AppView cannot match exactly: the text search
+ * also finds other events, so every page is fetched and only the exact matches kept.
+ */
+const CLIENT_MATCHED_CHOICE_TYPES = new Set(["event", "place"]);
 
 /** Notification kinds after which the event is gone from the index. */
 const REMOVED_NOTIFICATION_KINDS = new Set(["deleted", "expired"]);
@@ -90,11 +106,18 @@ function pageRequestFor(context, append, isCurrent) {
  * @param {EventPages} page - the pages so far (updated in place)
  * @param {{data: {events: object[], cursor?: string|null}, stale?: boolean,
  *   savedAt?: number|null}} response - one page from api.listEvents
+ * @param {import('./searchChoice.js').SearchChoice|null|undefined} searchChoice - a
+ *   picked search suggestion: only its exact matches are kept
  * @returns {void}
  */
-function addResponseToPages(page, response) {
-  page.events = dedupeEvents([...page.events, ...response.data.events]);
+function addResponseToPages(page, response, searchChoice) {
+  const matching = response.data.events.filter((event) =>
+    matchesSearchChoice(event, searchChoice),
+  );
+  page.events = dedupeEvents([...page.events, ...matching]);
   page.cursor = response.data.cursor ?? null;
+  // A picked event is one event: once it is found there is nothing more to load.
+  if (searchChoice?.type === "event" && page.events.length) page.cursor = null;
   page.stale ||= response.stale;
   page.savedAt = response.savedAt ?? page.savedAt;
 }
@@ -127,9 +150,23 @@ const fetchEventPage = (context, start, cursor) =>
   );
 
 /**
- * Fetch one page, or every page while a date filter is on: the server narrows the list
- * to the selection's overall time range, and the exact days are then filtered on the
- * client (filterEventsByDate), so every page of that range is needed.
+ * Whether a load keeps fetching pages after this one: while a date filter is on (the
+ * server narrows the list to the selection's overall time range, and the exact days are
+ * filtered on the client), or while a picked event or place is matched on the client.
+ * @param {PageRequest} start - the load
+ * @param {EventPages} page - the pages so far
+ * @returns {boolean} - true when the next page is needed
+ */
+function needsMorePages(start, page) {
+  if (!page.cursor) return false;
+  return Boolean(
+    start.dateFilter ||
+    CLIENT_MATCHED_CHOICE_TYPES.has(start.filters.searchChoice?.type),
+  );
+}
+
+/**
+ * Fetch one page, or every page the filters need (see needsMorePages).
  * @param {EventsContext} context - the controller's dependencies
  * @param {PageRequest} start - what to ask for, where to start, and whether this load
  *   still counts
@@ -159,9 +196,9 @@ async function fetchEventPages(context, start) {
         : null;
     }
     if (!start.isCurrent()) return null;
-    addResponseToPages(page, response);
+    addResponseToPages(page, response, start.filters.searchChoice);
     pagesFetched += 1;
-    if (!start.dateFilter || !page.cursor) break;
+    if (!needsMorePages(start, page)) break;
     if (seenCursors.has(page.cursor)) throw new Error("Repeated event cursor");
     seenCursors.add(page.cursor);
   } while (page.cursor);
@@ -269,6 +306,10 @@ async function loadFacets({ api, store }) {
 async function changeFilters(context, patch) {
   const { store, geo, toast } = context;
   const filters = { ...store.get().filters, ...patch };
+  // A picked club suggestion and the Group menu both choose a club: a new choice in
+  // the menu replaces the picked one (else the list would need both, and be empty).
+  if ("group" in patch && filters.searchChoice?.type === "club")
+    Object.assign(filters, { searchChoice: null, searchText: "" });
   if (patch.nearMe && !geo.position) {
     store.set({ locating: true });
     try {
@@ -288,16 +329,57 @@ async function changeFilters(context, patch) {
 }
 
 /**
- * The listed events after the date filter, nearest first when "near me" is on.
+ * The listed events after the date filter and a picked search suggestion, nearest first
+ * when "near me" is on.
  * @param {EventsContext} context - the controller's dependencies
  * @returns {object[]} - the events to show
  */
 function visibleEvents({ store, geo }) {
   const { events, filters, dateFilter } = store.get();
-  const matching = filterEventsByDate(events, dateFilter);
+  const matching = filterEventsByDate(events, dateFilter).filter((event) =>
+    matchesSearchChoice(event, filters.searchChoice),
+  );
   return filters.nearMe && geo.position
     ? sortByDistance(matching, geo.position)
     : matching;
+}
+
+/**
+ * The events of one calendar month with the current filters, for the calendar's dots on
+ * days with events (#13). Every page is fetched; a repeated cursor ends the list.
+ * @param {EventsContext} context - the controller's dependencies
+ * @param {string} firstDay - the month's first day, e.g. "2026-12-01"
+ * @param {string} nextMonthDay - the next month's first day, e.g. "2027-01-01"
+ * @returns {Promise<object[]>} - the month's events that match the filters
+ * @throws {Error} when the API fails
+ */
+async function loadMonthEvents({ api, store, now }, firstDay, nextMonthDay) {
+  const { filters } = store.get();
+  const month = {
+    mode: "range",
+    dates: [],
+    start: firstDay,
+    end: nextMonthDay,
+  };
+  const dateRange = eventQueryDateRange(month, now());
+  const events = [];
+  const seenCursors = new Set();
+  let cursor = null;
+  do {
+    seenCursors.add(cursor);
+    const { data } = await api.listEvents(
+      buildEventQuery(filters, {
+        cursor,
+        dateRange,
+        limit: CALENDAR_PAGE_SIZE,
+      }),
+    );
+    events.push(...data.events);
+    cursor = data.cursor ?? null;
+  } while (cursor && !seenCursors.has(cursor));
+  return events.filter((event) =>
+    matchesSearchChoice(event, filters.searchChoice),
+  );
 }
 
 /**
@@ -332,6 +414,7 @@ async function applyNotification({ api, store }, notification) {
  * @returns {{loadEvents(options?: {append?: boolean}): Promise<void>,
  *   loadFacets(): Promise<void>, changeFilters(patch: object): Promise<void>,
  *   visibleEvents(): object[], findEvent(uri: string): object|null,
+ *   loadMonthEvents(firstDay: string, nextMonthDay: string): Promise<object[]>,
  *   applyNotification(notification: object): Promise<void>,
  *   removeEvent(uri: string): void}} - the controller
  */
@@ -348,6 +431,8 @@ export function createEventsController({
     loadFacets: () => loadFacets(context),
     changeFilters: (patch) => changeFilters(context, patch),
     visibleEvents: () => visibleEvents(context),
+    loadMonthEvents: (firstDay, nextMonthDay) =>
+      loadMonthEvents(context, firstDay, nextMonthDay),
     findEvent: (uri) =>
       store.get().events.find((event) => event.uri === uri) ?? null,
     applyNotification: (notification) =>

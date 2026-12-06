@@ -126,24 +126,26 @@ class SqliteGroupIndex(SqliteRole):
             return cursor.rowcount > 0
 
     def list_group_records(
-        self, author_did: str | None = None
+        self, author_did: str | None = None, limit: int | None = None
     ) -> list[IndexedGroup]:
         """
         Return the indexed groups, optionally only one account's.
 
         :param author_did: only groups created by this account, or None for
             every group.
+        :param limit: return at most this many (None: no limit).
         :returns: the groups, ordered by name, then AT URI.
         """
-        if author_did is None:
-            rows = self.database.fetch_all(
-                "SELECT * FROM groups" + GROUP_ORDER_SQL
-            )
-        else:
-            rows = self.database.fetch_all(
-                "SELECT * FROM groups WHERE author_did = ?" + GROUP_ORDER_SQL,
-                (author_did,),
-            )
+        sql = "SELECT * FROM groups"
+        parameters: list[object] = []
+        if author_did is not None:
+            sql += " WHERE author_did = ?"
+            parameters.append(author_did)
+        sql += GROUP_ORDER_SQL
+        if limit is not None:
+            sql += " LIMIT ?"
+            parameters.append(limit)
+        rows = self.database.fetch_all(sql, tuple(parameters))
         return [row_to_group(row) for row in rows]
 
     def group_names(self, group_uris: list[str]) -> dict[str, str]:

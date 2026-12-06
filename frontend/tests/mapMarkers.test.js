@@ -5,9 +5,10 @@ import {
   clusterIcon,
   createMarkerLayer,
   drawPins,
+  markPin,
   markerOptions,
-  markerPopup,
   markersFingerprint,
+  pinIcon,
 } from "../src/views/map/mapMarkers.js";
 import { sampleEvent } from "./helpers.js";
 
@@ -21,19 +22,27 @@ const MARKER = Object.freeze({
 });
 
 /**
- * A minimal Leaflet stand-in: markers remember their popup content.
+ * A minimal Leaflet stand-in: markers remember their event handlers and icon.
  * @returns {object} - the fake library
  */
 function fakeLeaflet() {
   return {
-    marker: vi.fn((position, options) => ({
-      position,
-      options,
-      bindPopup(content) {
-        this.popup = content;
-        return this;
-      },
-    })),
+    marker: vi.fn((position, options) => {
+      const pin = {
+        position,
+        options,
+        handlers: {},
+        element: document.createElement("div"),
+        on: (name, handler) => {
+          pin.handlers[name] = handler;
+          return pin;
+        },
+        getElement: () => pin.element,
+        setIcon: vi.fn((icon) => (pin.options.icon = icon)),
+        setZIndexOffset: vi.fn(),
+      };
+      return pin;
+    }),
     layerGroup: vi.fn(() => ({ clearLayers: vi.fn(), addLayer: vi.fn() })),
     divIcon: vi.fn((options) => options),
     point: vi.fn((width, height) => [width, height]),
@@ -95,44 +104,85 @@ describe("markersFingerprint", () => {
   });
 });
 
-describe("markerPopup", () => {
-  it("shows the name and time, and Details opens the event", () => {
-    const onOpen = vi.fn();
-    const popup = markerPopup(MARKER, onOpen);
-    expect(popup.querySelector("strong").textContent).toBe(MARKER.title);
-    expect(popup.querySelector("span").textContent).toBe(MARKER.subtitle);
-    popup.querySelector("button").click();
-    expect(onOpen).toHaveBeenCalledWith(MARKER.uri);
-    expect(() =>
-      markerPopup(MARKER, undefined).querySelector("button").click(),
-    ).not.toThrow();
+describe("pins", () => {
+  it("draws a CSS pin, red for the selected event", () => {
+    const leaflet = fakeLeaflet();
+    expect(pinIcon(leaflet, false)).toMatchObject({
+      className: "event-map-pin",
+      iconSize: [26, 32],
+      iconAnchor: [13, 30],
+    });
+    expect(pinIcon(leaflet, true).className).toBe(
+      "event-map-pin event-map-pin--selected",
+    );
+  });
+
+  it("marks a pin selected or not, keeping its accessible name", () => {
+    const leaflet = fakeLeaflet();
+    const layer = { clearLayers: vi.fn(), addLayers: vi.fn() };
+    const pins = drawPins({ leaflet, layer, markers: [MARKER] });
+    const pin = pins.get(MARKER.uri);
+    markPin(leaflet, pin, true);
+    expect(pin.options.icon.className).toContain("event-map-pin--selected");
+    expect(pin.setZIndexOffset).toHaveBeenLastCalledWith(1000);
+    expect(pin.element.getAttribute("aria-label")).toBe(
+      `${MARKER_LABEL_PREFIX}${MARKER.title}, ${MARKER.subtitle}`,
+    );
+    markPin(leaflet, pin, false);
+    expect(pin.options.icon.className).toBe("event-map-pin");
+    expect(pin.setZIndexOffset).toHaveBeenLastCalledWith(0);
+    expect(() => markPin(leaflet, undefined, true)).not.toThrow();
   });
 });
 
 describe("drawPins", () => {
-  it("refills a clustering layer in one call", () => {
+  it("refills a clustering layer in one call, and a pin opens its event", () => {
     const leaflet = fakeLeaflet();
     const layer = { clearLayers: vi.fn(), addLayers: vi.fn() };
-    drawPins({ leaflet, layer, markers: [MARKER], onOpen: vi.fn() });
+    const onOpen = vi.fn();
+    const pins = drawPins({ leaflet, layer, markers: [MARKER], onOpen });
     expect(layer.clearLayers).toHaveBeenCalledOnce();
-    const [pins] = layer.addLayers.mock.calls[0];
-    expect(pins).toHaveLength(1);
-    expect(pins[0].position).toEqual([MARKER.lat, MARKER.lng]);
-    expect(pins[0].options).toEqual(markerOptions(MARKER.title));
-    expect(pins[0].popup.querySelector("strong").textContent).toBe(
-      MARKER.title,
-    );
+    const [drawn] = layer.addLayers.mock.calls[0];
+    expect(drawn).toEqual([pins.get(MARKER.uri)]);
+    const [pin] = drawn;
+    expect(pin.position).toEqual([MARKER.lat, MARKER.lng]);
+    expect(pin.options).toMatchObject({
+      title: MARKER.title,
+      alt: `${markerOptions(MARKER.title).alt}, ${MARKER.subtitle}`,
+      zIndexOffset: 0,
+    });
+    // Leaflet makes the pin's element when it is added to the map.
+    pin.handlers.add();
+    expect(pin.element.getAttribute("aria-label")).toBe(pin.options.alt);
+    pin.handlers.click();
+    expect(onOpen).toHaveBeenCalledWith(MARKER.uri);
+  });
+
+  it("draws the selected event's pin red, on top", () => {
+    const leaflet = fakeLeaflet();
+    const layer = { clearLayers: vi.fn(), addLayers: vi.fn() };
+    const pins = drawPins({
+      leaflet,
+      layer,
+      markers: [MARKER],
+      selectedUri: MARKER.uri,
+    });
+    expect(pins.get(MARKER.uri).options).toMatchObject({
+      icon: { className: "event-map-pin event-map-pin--selected" },
+      zIndexOffset: 1000,
+    });
   });
 
   it("adds pins one by one to a plain layer", () => {
     const leaflet = fakeLeaflet();
     const layer = { clearLayers: vi.fn(), addLayer: vi.fn() };
-    drawPins({
+    const pins = drawPins({
       leaflet,
       layer,
       markers: [MARKER, { ...MARKER, uri: "at://other" }],
       onOpen: undefined,
     });
     expect(layer.addLayer).toHaveBeenCalledTimes(2);
+    expect(() => pins.get("at://other").handlers.click()).not.toThrow();
   });
 });
