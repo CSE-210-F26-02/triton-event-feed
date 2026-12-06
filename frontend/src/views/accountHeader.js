@@ -104,15 +104,38 @@ export function accountHeaderItems(state, actions) {
 /**
  * Create the account header view.
  * @param {Element} root - the header element to fill (#account)
- * @param {{getState: () => AccountHeaderState} & AccountHeaderActions} dependencies -
- *   where the current state comes from, and what the buttons do
+ * @param {{getState: () => AccountHeaderState, themeToggle?: HTMLElement|null} &
+ *   AccountHeaderActions} dependencies - where the current state comes from, the theme
+ *   button to keep in the area (#13), and what the buttons do
  * @returns {{render(): void}} - render redraws the area for the current state
  */
-export function createAccountHeader(root, { getState, ...actions }) {
+export function createAccountHeader(
+  root,
+  { getState, themeToggle = null, ...actions },
+) {
   if (!root) throw new TypeError("createAccountHeader needs a root element");
   return {
     render() {
-      root.replaceChildren(...accountHeaderItems(getState(), actions));
+      root.replaceChildren(
+        ...withThemeToggle(
+          accountHeaderItems(getState(), actions),
+          themeToggle,
+        ),
+      );
     },
   };
+}
+
+/**
+ * Put the theme button (#13) among the header items: after the account name and badges,
+ * before the first button, as the redesign places it.
+ * @param {HTMLElement[]} items - the account items, from accountHeaderItems
+ * @param {HTMLElement|null} themeToggle - the theme button, when the page has one
+ * @returns {HTMLElement[]} - the items with the theme button in place
+ */
+export function withThemeToggle(items, themeToggle) {
+  if (!themeToggle) return items;
+  const firstButton = items.findIndex((item) => item.tagName === "BUTTON");
+  const position = firstButton === -1 ? items.length : firstButton;
+  return [...items.slice(0, position), themeToggle, ...items.slice(position)];
 }

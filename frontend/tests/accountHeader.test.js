@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   accountHeaderItems,
   createAccountHeader,
+  withThemeToggle,
 } from "../src/views/accountHeader.js";
 
 /**
@@ -88,5 +89,32 @@ describe("accountHeader", () => {
     expect(() =>
       createAccountHeader(null, { getState: () => ({}), ...mockActions() }),
     ).toThrow(TypeError);
+  });
+
+  it("keeps the theme button after the account name, before the first button (#13)", () => {
+    const root = document.createElement("div");
+    const themeToggle = document.createElement("button");
+    themeToggle.id = "theme-toggle";
+    const header = createAccountHeader(root, {
+      ...mockActions(),
+      themeToggle,
+      getState: () => ({
+        account: { did: "did:plc:host", handle: "host.test" },
+        isDemoMode: false,
+      }),
+    });
+    header.render();
+    header.render();
+    const order = [...root.children].map((item) => item.id || item.textContent);
+    expect(order[0]).toBe("@host.test");
+    expect(order[1]).toBe("theme-toggle");
+    expect(root.querySelectorAll("#theme-toggle")).toHaveLength(1);
+  });
+
+  it("puts the theme button last when no item is a button", () => {
+    const badge = document.createElement("span");
+    const themeToggle = document.createElement("button");
+    expect(withThemeToggle([badge], themeToggle)).toEqual([badge, themeToggle]);
+    expect(withThemeToggle([badge], null)).toEqual([badge]);
   });
 });

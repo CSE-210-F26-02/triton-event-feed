@@ -46,6 +46,7 @@ import { mockOptions } from "./mockMode.js";
 import { createRouteLayout } from "./routeLayout.js";
 import { notificationsTarget, requestServiceAuthToken } from "./serviceAuth.js";
 import { configOrReport } from "./startupProblems.js";
+import { initializeTheme } from "./theme.js";
 import { createNotifications } from "./subscriptions/liveNotifications.js";
 import { createSubscriptionController } from "./subscriptions/subscriptionController.js";
 import { createSubscriptions } from "./subscriptions/subscriptionStore.js";
@@ -73,6 +74,7 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
   list: APP_ROOT_SELECTOR,
   map: "#map",
   account: "#account",
+  themeToggle: "#theme-toggle",
 });
 
 /**
@@ -353,6 +355,7 @@ function createHeader(
   compose,
 ) {
   return createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
+    themeToggle: findElement(VIEW_ROOT_SELECTORS.themeToggle),
     getState: () => ({
       account: loginMethods.active,
       isDemoMode: writers.isDemoMode,
@@ -407,6 +410,7 @@ function buildApp(services) {
  * @returns {Promise<void>} - resolves once the app is running (or showed why not)
  */
 export async function start({ config, mockConfig, createOAuthProvider } = {}) {
+  initializeTheme({ toggle: findElement(VIEW_ROOT_SELECTORS.themeToggle) });
   forgetLegacyLoginTokens();
   const appConfig = config ?? configOrReport(() => loadConfig(import.meta.env));
   if (!appConfig) return;
