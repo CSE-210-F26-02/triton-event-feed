@@ -54,6 +54,10 @@ import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
 import { createDeferredDetailView } from "./views/detail/deferredDetailView.js";
 import { createFilterBar } from "./views/filterBar.js";
+import {
+  addCreatedGroups,
+  createDeferredGroupPageView,
+} from "./views/group/deferredGroupPageView.js";
 import { createListView } from "./views/list/listView.js";
 import { createMapView } from "./views/map/mapView.js";
 import { createSubscriptionsView } from "./views/subscriptionsView.js";
@@ -67,6 +71,7 @@ export const APP_ROOT_SELECTOR = "#list";
 /** The page elements the views are drawn in (index.html). */
 const VIEW_ROOT_SELECTORS = Object.freeze({
   detail: "#panel-detail",
+  group: "#panel-group",
   subscriptions: "#panel-subscriptions",
   filterBar: "#filters",
   dateFilter: "#event-date-filter",
@@ -100,6 +105,10 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
  *   Promise<void>}} compose - the compose form (loaded on first use)
  * @property {ReturnType<typeof createDeferredDetailView>} detail - the event detail
  *   pane (loaded on first use)
+ * @property {ReturnType<typeof createDeferredGroupPageView>} groupPage - a group's page
+ *   (#17, loaded on first use)
+ * @property {{open(): Promise<void>}} groupForm - the "New group" form (loaded on
+ *   first use)
  * @property {ReturnType<typeof createSubscriptionsView>} subscriptionsPage - My
  *   subscriptions
  */
@@ -120,6 +129,7 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
  *   notifications
  * @property {EventPanes["compose"]} compose - the compose form
  * @property {EventPanes["detail"]} detail - the event detail pane
+ * @property {EventPanes["groupPage"]} groupPage - a group's page
  * @property {EventPanes["subscriptionsPage"]} subscriptionsPage - My subscriptions
  * @property {{render(): void}} header - the account header
  * @property {() => void} render - redraws every view from the state
@@ -205,9 +215,11 @@ function createSubscriptionServices(services, login) {
 /**
  * Build the compose form, loaded the first time it opens.
  * @param {AppServices} services - from createServices
+ * @param {EventPanes["groupPage"]} groupPage - knows the groups just created here,
+ *   offered before the AppView has indexed them
  * @returns {EventPanes["compose"]} - the compose form's stand-in
  */
-function createComposePane({ geo, toast, signals, writers }) {
+function createComposePane({ api, geo, toast, signals, writers }, groupPage) {
   return createDeferredView({
     loadView: async () => {
       const { createComposeView } =
@@ -215,6 +227,11 @@ function createComposePane({ geo, toast, signals, writers }) {
       return createComposeView({
         getWriter: writers.current,
         geo,
+        listOwnGroups: async (authorDid) =>
+          addCreatedGroups(
+            (await api.listGroupRecords(authorDid)).data,
+            groupPage.createdGroupsBy(authorDid),
+          ),
         toast,
         onSaved: (savedEvent) =>
           runInBackground(
@@ -227,6 +244,76 @@ function createComposePane({ geo, toast, signals, writers }) {
     },
     methodNames: ["open", "remove"],
     onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
+  });
+}
+
+/**
+ * Build the "New group" form (#17), loaded the first time it opens.
+ * @param {AppServices} services - from createServices
+ * @returns {EventPanes["groupForm"]} - the group form's stand-in
+ */
+function createGroupFormPane({ toast, signals, writers }) {
+  return createDeferredView({
+    loadView: async () => {
+      const { createGroupFormView } =
+        await import("./views/group/groupFormView.js");
+      return createGroupFormView({
+        getWriter: writers.current,
+        onCreated: (createdGroup) =>
+          runInBackground(
+            signals.groupCreated.emit(createdGroup),
+            "Showing the group",
+          ),
+      });
+    },
+    methodNames: ["open"],
+    onLoadFailed: () => toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
+  });
+}
+
+/**
+ * Leave the page the user is on for the event list, filtered by one more tag (pressing
+ * a tag chip on a group's page).
+ * @param {AppServices} services - from createServices
+ * @param {string} tag - the tag pressed
+ * @returns {void}
+ */
+function showTagInEventList({ store, router, events }, tag) {
+  const activeTags = store.get().filters.tags;
+  router.home();
+  if (!activeTags.includes(tag))
+    runInBackground(
+      events.changeFilters({ tags: [...activeTags, tag] }),
+      "Filtering by tag",
+    );
+}
+
+/**
+ * Build a group's page (#17): the group and its upcoming events, loaded the first time
+ * a group opens.
+ * @param {AppServices} services - from createServices
+ * @param {SubscriptionServices["subscribing"]} subscribing - for the Subscribe buttons
+ * @returns {EventPanes["groupPage"]} - the group page's stand-in
+ */
+function createGroupPane(services, subscribing) {
+  const paneRoot = findElement(VIEW_ROOT_SELECTORS.group);
+  return createDeferredGroupPageView({
+    root: paneRoot,
+    loadGroupPageView: async (createdGroups) => {
+      const { createGroupPageView } =
+        await import("./views/group/groupPageView.js");
+      return createGroupPageView(paneRoot, {
+        api: services.api,
+        createdGroups,
+        getSubscribed: () => services.store.get().subscribed,
+        onClose: () => services.router.home(),
+        onOpen: (uri) => services.router.openEvent(uri),
+        onTagClick: (tag) => showTagInEventList(services, tag),
+        onToggleSubscribe: (event) => subscribing.toggle(event),
+      });
+    },
+    onLoadFailed: () =>
+      services.toast(VIEW_UNAVAILABLE_MESSAGE, { kind: "error" }),
   });
 }
 
@@ -248,6 +335,7 @@ const detailDependencies = (services, subscribing, compose) => ({
   onEdit: (event) => compose.open(event),
   onDelete: (event) => compose.remove(event),
   onClose: () => services.router.home(),
+  onOpenGroup: (groupUri) => services.router.openGroup(groupUri),
   onCopyLink: (uri) => copyEventLink(uri, { toast: services.toast }),
   onCopyCoordinates: (coordinatesText) =>
     runInBackground(
@@ -281,7 +369,8 @@ function createDetailPane(services, subscribing, compose) {
 }
 
 /**
- * Build the event panes and dialogs: compose form, detail pane, My subscriptions.
+ * Build the event panes and dialogs: compose form, group form, detail pane, group page,
+ * My subscriptions.
  * @param {AppServices} services - from createServices
  * @param {SubscriptionServices} subscriptionServices - for the Subscribe buttons
  * @param {LoginDialog} login - the login dialog
@@ -289,7 +378,9 @@ function createDetailPane(services, subscribing, compose) {
  */
 function createPanes(services, { subscribing }, login) {
   const { api, store, router, events, loginMethods } = services;
-  const compose = createComposePane(services);
+  const groupPage = createGroupPane(services, subscribing);
+  const compose = createComposePane(services, groupPage);
+  const groupForm = createGroupFormPane(services);
   const detail = createDetailPane(services, subscribing, compose);
   const subscriptionsPage = createSubscriptionsView(
     findElement(VIEW_ROOT_SELECTORS.subscriptions),
@@ -305,7 +396,7 @@ function createPanes(services, { subscribing }, login) {
       onUnsubscribe: (uri) => subscribing.unsubscribe(uri),
     },
   );
-  return { compose, detail, subscriptionsPage };
+  return { compose, groupForm, detail, groupPage, subscriptionsPage };
 }
 
 /**
@@ -341,16 +432,17 @@ function createListViews({ appConfig, geo, store, router, events }) {
 }
 
 /**
- * Build the account header (who is logged in, Log in / Log out, Create event).
+ * Build the account header (who is logged in, Log in / Log out, New group, Create
+ * event).
  * @param {AppServices} services - from createServices
  * @param {LoginDialog} login - the login dialog
- * @param {EventPanes["compose"]} compose - the compose form
+ * @param {Pick<EventPanes, "compose"|"groupForm">} forms - the compose and group forms
  * @returns {{render(): void}} - the header view
  */
 function createHeader(
   { loginMethods, writers, router, signals },
   login,
-  compose,
+  { compose, groupForm },
 ) {
   return createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
     getState: () => ({
@@ -364,6 +456,7 @@ function createHeader(
       await signals.session.emit({ loggedIn: false });
     },
     onCompose: () => compose.open(),
+    onCreateGroup: () => groupForm.open(),
     onOpenSubscriptions: () => router.openSubscriptions(),
   });
 }
@@ -378,16 +471,18 @@ function buildApp(services) {
   const subscriptionServices = createSubscriptionServices(services, login);
   const panes = createPanes(services, subscriptionServices, login);
   const listViews = createListViews(services);
-  const header = createHeader(services, login, panes.compose);
+  const header = createHeader(services, login, panes);
   const render = createAppRenderer({
     store: services.store,
     events: services.events,
     views: { ...listViews, ...panes },
     openEvent: (uri) => services.router.openEvent(uri),
+    openGroup: (groupUri) => services.router.openGroup(groupUri),
     toggleSubscribe: (event) => subscriptionServices.subscribing.toggle(event),
   });
   const routeLayout = createRouteLayout({
     detail: panes.detail,
+    groupPage: panes.groupPage,
     subscriptionsPage: panes.subscriptionsPage,
     onListShown: render,
   });

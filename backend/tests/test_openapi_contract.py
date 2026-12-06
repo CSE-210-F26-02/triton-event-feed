@@ -57,6 +57,12 @@ def success_schema(openapi_document: dict, path: str, method: str) -> dict:
             {"items": {"$ref": "#/components/schemas/Count"}},
         ),
         (
+            "/api/groups/records",
+            "get",
+            {"items": {"$ref": "#/components/schemas/GroupView"}},
+        ),
+        ("/api/group", "get", {"$ref": "#/components/schemas/GroupView"}),
+        (
             "/api/notifications",
             "get",
             {"items": {"$ref": "#/components/schemas/Notification"}},
@@ -82,6 +88,7 @@ def test_the_event_schemas_list_the_flat_wire_keys(openapi_document):
         "uri", "cid", "authorDid", "authorHandle", "source", "sourceUrl",
         "indexedAt", "updatedAt", "name", "description", "startsAt",
         "endsAt", "location", "tags", "group", "createdAt", "status",
+        "groupName",
     } == event_keys  # fmt: skip
     assert schemas["EventView"]["properties"]["status"]["enum"] == [
         "upcoming", "live", "ending_soon", "ended",

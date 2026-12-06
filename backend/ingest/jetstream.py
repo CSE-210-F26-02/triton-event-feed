@@ -15,7 +15,8 @@ re-sends that stream as simple JSON over a WebSocket and lets us filter it:
 
 We open two filtered connections:
 
-  * "events": every account's event, listener and subscription records.
+  * "events": every account's event, group, listener and subscription
+    records.
   * "posts": Bluesky posts (app.bsky.feed.post), but only from hosts that
     have a listener (store.listener_dids()). It only runs while there are
     listeners and restarts whenever that set of hosts changes, so we never
@@ -45,7 +46,13 @@ from urllib.parse import urlencode
 
 import websockets
 
-from atproto_ids import EVENT_NSID, LISTENER_NSID, POST_NSID, SUBSCRIPTION_NSID
+from atproto_ids import (
+    EVENT_NSID,
+    GROUP_NSID,
+    LISTENER_NSID,
+    POST_NSID,
+    SUBSCRIPTION_NSID,
+)
 from ingest.commit import MessageHandler
 from ingest.cursor import CursorSaver, resume_cursor
 from ingest.listener_signal import ListenerChangeSignal
@@ -174,7 +181,12 @@ class JetstreamClient:
             streams.create_task(
                 self.run_stream(
                     self.cursor_name,
-                    [EVENT_NSID, LISTENER_NSID, SUBSCRIPTION_NSID],
+                    [
+                        EVENT_NSID,
+                        GROUP_NSID,
+                        LISTENER_NSID,
+                        SUBSCRIPTION_NSID,
+                    ],
                     [],
                 )
             )

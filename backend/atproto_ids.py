@@ -22,8 +22,8 @@ from typing import NamedTuple
 EVENT_NSID = "app.communitymap.event"
 LISTENER_NSID = "app.communitymap.listener"
 SUBSCRIPTION_NSID = "app.communitymap.subscription"
-# The record type an event's group points at; its lexicon is still to come
-# (#17), so for now only its address (and so its record key) is known.
+# A named collection of events, such as a campus club (#17); an event's
+# group field points at one of these records.
 GROUP_NSID = "app.communitymap.group"
 POST_NSID = "app.bsky.feed.post"
 

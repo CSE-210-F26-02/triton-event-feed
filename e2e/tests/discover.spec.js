@@ -28,11 +28,11 @@ test.describe("Student discovers events", () => {
 
   // The group filter is applied by the backend (?group=), and in ?mock mode by the
   // in-browser stand-in (frontend/src/stubs/mockApi.js), which must filter the same way.
-  // A group is a link to a group record; until group records exist (#17) its label is
-  // the record's key, e.g. "acm-at-ucsd". The option's value is the record's address.
+  // A group is a link to a group record (#17); its label is the group's name, e.g.
+  // "ACM at UCSD". The option's value is the record's address.
   for (const { path, group } of [
-    { path: "/", group: "acm-at-ucsd" },
-    { path: "/?mock", group: "rec-club" },
+    { path: "/", group: "ACM at UCSD" },
+    { path: "/?mock", group: "Sunset Rec Club" },
   ]) {
     test(`choosing a group shows only that group's events (${path})`, async ({
       page,

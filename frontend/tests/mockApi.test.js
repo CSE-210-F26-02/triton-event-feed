@@ -88,7 +88,8 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
     }
     const groups = await getJson(mockFetch, "/api/groups");
     const labels = groups.body.map((facet) => facet.label);
-    expect(labels).toContain("triton-eats");
+    // Each mock group has a group record, so its facet shows the group's name.
+    expect(labels).toContain("Triton Eats");
     expect(labels.every((label) => typeof label === "string")).toBe(true);
   });
 
@@ -97,7 +98,7 @@ describe("stubs/mockApi (the ?mock demo data, also usable by future e2e tests)",
     expect(groups.body).toContainEqual({
       value: REC_CLUB_GROUP_URI,
       count: 1,
-      label: "rec-club",
+      label: "Sunset Rec Club",
     });
     for (const facet of groups.body)
       expect(facet.value).toMatch(
@@ -321,7 +322,8 @@ describe("stubs/mockApi builders", () => {
       location: tacoTuesday.recordFields.location,
       tags: ["food", "free", "social"],
       group: {
-        uri: "at://did:plc:mockeats0000000/app.communitymap.group/triton-eats",
+        // Triton Eats is the demo account's own group, like the event.
+        uri: "at://did:plc:demo-test/app.communitymap.group/triton-eats",
         cid: MOCK_RECORD_CID,
       },
       updates: [

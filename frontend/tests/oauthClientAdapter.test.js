@@ -63,10 +63,11 @@ const deniedConsent = () =>
   );
 
 describe("auth client id and scope", () => {
-  it("asks only for login, this app's three record types, and notification proofs", () => {
+  it("asks only for login, this app's four record types, and notification proofs", () => {
     expect(OAUTH_SCOPE.split(" ").sort()).toEqual([
       "atproto",
       "repo:app.communitymap.event",
+      "repo:app.communitymap.group",
       "repo:app.communitymap.listener",
       "repo:app.communitymap.subscription",
       "rpc:app.communitymap.getNotifications?aud=*",

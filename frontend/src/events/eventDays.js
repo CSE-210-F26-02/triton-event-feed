@@ -8,7 +8,7 @@
  * date selection itself (which days are picked) is events/dateSelection.js.
  * @module events/eventDays
  */
-import { SELECTION_MODES } from "./dateSelection.js";
+import { compareDayKeys, SELECTION_MODES } from "./dateSelection.js";
 import { EVENT_DISPLAY_TIME_ZONE, localInputToIso } from "./eventTimeZones.js";
 
 /** A day key: four-digit year, month and day, e.g. "2026-11-21". */
@@ -121,7 +121,7 @@ export function selectionDaySpan(selection) {
   if (!selection || typeof selection !== "object") return null;
   const selectedDays = selectedDayWindows(selection).flat();
   if (!selectedDays.length || !selectedDays.every(isDayKey)) return null;
-  const sortedDays = [...selectedDays].sort();
+  const sortedDays = [...selectedDays].sort(compareDayKeys);
   return { firstDay: sortedDays[0], lastDay: sortedDays.at(-1) };
 }
 

@@ -12,6 +12,7 @@
  */
 import { Lexicons } from "@atproto/lexicon";
 import eventLexicon from "../../../lexicons/app/communitymap/event.json";
+import groupLexicon from "../../../lexicons/app/communitymap/group.json";
 import subscriptionLexicon from "../../../lexicons/app/communitymap/subscription.json";
 
 /**
@@ -36,15 +37,16 @@ const strongRefLexicon = {
   },
 };
 
-/** Registry used by validateEvent.js and validateSubscription.js. */
+/** Registry used by validateEvent.js, validateGroup.js and validateSubscription.js. */
 export const lexicons = new Lexicons([
   eventLexicon,
+  groupLexicon,
   subscriptionLexicon,
   strongRefLexicon,
 ]);
 
 /** The raw lexicon documents, for code that reads limits or required fields. */
-export { eventLexicon, subscriptionLexicon };
+export { eventLexicon, groupLexicon, subscriptionLexicon };
 
 /**
  * @typedef {object} ValidationIssue

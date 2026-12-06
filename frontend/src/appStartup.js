@@ -204,5 +204,7 @@ export async function runStartup(app, conditions = detectStartupConditions()) {
     firstEventsLoad,
   );
   showRestoredLogin(app, conditions, returnTo);
-  registerServiceWorker();
+  // Not awaited: offline support must not hold up startup, and the call never
+  // rejects (it catches its own failures).
+  void registerServiceWorker();
 }

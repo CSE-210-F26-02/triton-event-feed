@@ -1,8 +1,8 @@
 /**
  * The create / edit event form's elements: one labelled field per event property (each
- * with its hint and error slot), the time zone picker, the description counter, and the
- * footer with the status lines and buttons. Building only; checking the values is done by
- * views/compose/composeValidation.js.
+ * with its hint and error slot), the time zone picker, the description counter, the
+ * group choice (#17), and the footer with the status lines and buttons. Building only;
+ * checking the values is done by views/compose/composeValidation.js.
  * @module views/compose/composeForm
  */
 import { createElementTree } from "../../dom.js";
@@ -12,6 +12,7 @@ import {
   isoToLocalInput,
 } from "../../events/eventTimeZones.js";
 import { EVENT_LIMITS, countGraphemes } from "../../lexicon/eventSchema.js";
+import { describeGroup } from "../../lexicon/eventView.js";
 import { LISTENER_LIMITS } from "../../lexicon/listenerSchema.js";
 import { buildDeleteConfirmation } from "../deleteConfirmation.js";
 
@@ -26,9 +27,16 @@ export const COMPOSE_FIELDS = Object.freeze([
   "address",
   "lat",
   "lng",
+  "group",
   "tags",
   "hashtag",
 ]);
+
+/** The group choice's label for "no group" (its value is ""). */
+export const NO_GROUP_LABEL = "None";
+
+/** Help shown under the group choice. */
+const GROUP_HINT = "Only groups you created are offered.";
 
 /** Starts the id of every element of the form (fields, hints, error slots). */
 const COMPOSE_ID_PREFIX = "compose-";
@@ -298,6 +306,95 @@ function buildCoordinateFields(eventLocation) {
 }
 
 /**
+ * One option of the group choice. Its value is the group record's AT URI, and its
+ * data-cid the record version's fingerprint, together the event's `group` strongRef.
+ * @param {{uri: string, cid: string, label: string}} groupChoice - the group
+ * @param {boolean} selected - whether it is the chosen group
+ * @returns {HTMLOptionElement} - the option
+ */
+const buildGroupOption = ({ uri, cid, label }, selected) =>
+  createElementTree(
+    "option",
+    { value: uri, selected, dataset: { cid } },
+    label,
+  );
+
+/**
+ * The event's current group as a choice, or null when it has none.
+ * @param {object|null} event - the event being edited, or null
+ * @returns {{uri: string, cid: string, label: string}|null} - the current group
+ */
+function currentGroupChoice(event) {
+  const group = describeGroup(event?.group, event?.groupName);
+  if (!group || typeof event.group.cid !== "string") return null;
+  return { uri: group.uri, cid: event.group.cid, label: group.label };
+}
+
+/**
+ * The group choice: "None" and the event's current group, until fillGroupChoices adds
+ * the user's own groups once they have loaded.
+ * @param {object|null} event - the event being edited, or null
+ * @returns {HTMLElement} - the field
+ */
+function buildGroupField(event) {
+  const currentGroup = currentGroupChoice(event);
+  return field(
+    "group",
+    "Group (optional)",
+    createElementTree(
+      "select",
+      null,
+      createElementTree("option", { value: "" }, NO_GROUP_LABEL),
+      currentGroup && buildGroupOption(currentGroup, true),
+    ),
+    GROUP_HINT,
+  );
+}
+
+/**
+ * Offer the user's own groups in the group choice, keeping the chosen group (even when
+ * it is not one of theirs, so editing never changes it silently).
+ * @param {HTMLFormElement} form - the compose form
+ * @param {{uri: string, cid: string, name: string}[]} ownGroups - the user's groups
+ *   (GroupViews from GET /api/groups/records?author=)
+ * @returns {void}
+ */
+export function fillGroupChoices(form, ownGroups) {
+  const select = form.elements.group;
+  if (!select) return;
+  const chosenOption = select.selectedOptions[0];
+  const choices = ownGroups
+    .filter((group) => typeof group?.uri === "string")
+    .map((group) => ({ uri: group.uri, cid: group.cid, label: group.name }));
+  if (
+    chosenOption?.value &&
+    !choices.some((choice) => choice.uri === chosenOption.value)
+  )
+    choices.push({
+      uri: chosenOption.value,
+      cid: chosenOption.dataset.cid,
+      label: chosenOption.textContent,
+    });
+  select.replaceChildren(
+    createElementTree("option", { value: "" }, NO_GROUP_LABEL),
+    ...choices.map((choice) =>
+      buildGroupOption(choice, choice.uri === chosenOption?.value),
+    ),
+  );
+}
+
+/**
+ * The chosen group as the event record's `group` strongRef.
+ * @param {HTMLFormElement} form - the compose form
+ * @returns {{uri: string, cid: string}|null} - the link, or null for "None"
+ */
+export function readGroupReference(form) {
+  const chosenOption = form.elements.group?.selectedOptions?.[0];
+  if (!chosenOption?.value || !chosenOption.dataset.cid) return null;
+  return { uri: chosenOption.value, cid: chosenOption.dataset.cid };
+}
+
+/**
  * The tags and Bluesky hashtag fields.
  * @param {object|null} event - the event being edited, or null
  * @returns {HTMLElement[]} - the two fields
@@ -390,6 +487,7 @@ export function buildForm(event) {
     buildTimeZoneField(),
     buildTimeFieldsRow(event),
     ...buildLocationFields(event),
+    buildGroupField(event),
     ...buildTagFields(event),
     ...buildFormFooter(event),
   );

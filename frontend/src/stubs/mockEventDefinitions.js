@@ -1,11 +1,13 @@
 /**
- * TEST INFRASTRUCTURE (permanent): the events the `?mock` AppView (stubs/mockApi.js)
- * serves, as plain data. Times are hours from now, so the demo always has something
- * happening soon; mockApi.js turns each entry into an EventView.
+ * TEST INFRASTRUCTURE (permanent): the events and groups the `?mock` AppView
+ * (stubs/mockApi.js) serves, as plain data. Times are hours from now, so the demo always
+ * has something happening soon; mockApi.js turns each event entry into an EventView,
+ * and stubs/mockGroups.js each group entry into a group view.
  *
  * The set: one you host (edited, with announcements), one by someone else, one whose
  * record breaks the lexicon (no lat/lng, to preview the best-effort warning), and one
- * that has already ended. The e2e stories rely on these names, tags and groups.
+ * that has already ended. Three groups hold them; "you" own Triton Eats, so the compose
+ * form offers it. The e2e stories rely on these names, tags and groups.
  * @module stubs/mockEventDefinitions
  */
 
@@ -25,27 +27,76 @@
  * @property {string} recordKey - the event record's key
  * @property {boolean} [hostedByDemoAccount] - true: hosted by "you" (the demo DID)
  * @property {string} [authorDid] - the host's DID, when not the demo account
- * @property {{ownerDid: string, recordKey: string}} [group] - the group it belongs to
+ * @property {string} [groupRecordKey] - the record key of the MOCK_GROUP_DEFINITIONS
+ *   entry it belongs to (the group must be owned by the event's host, as the backend
+ *   drops a link to anyone else's group)
  * @property {object} recordFields - the EventView fields copied as they are (handle,
  *   name, description, location, tags, sourceUrl)
  * @property {MockEventTiming} timing - when it happens
  */
 
+/**
+ * One mock group (#17): a named collection of events, such as a campus club.
+ * @typedef {object} MockGroupDefinition
+ * @property {string} recordKey - the group record's key
+ * @property {boolean} [ownedByDemoAccount] - true: created by "you" (the demo DID)
+ * @property {string} [ownerDid] - the creator's DID, when not the demo account
+ * @property {string} ownerHandle - the creator's handle
+ * @property {string} name - the group's name
+ * @property {string} description - what the group is about
+ */
+
 /** DIDs of the made-up hosts and group owners. */
 const MOCK_ACM_DID = "did:plc:mockacm0000000";
 const MOCK_CLUB_DID = "did:plc:mockclub0000000";
-const MOCK_EATS_DID = "did:plc:mockeats0000000";
 
 /** The handle of the club hosting the last two events. */
 const MOCK_CLUB_HANDLE = "sunsetclub.bsky.social";
+/** The handle of the ACM chapter hosting Hack Night. */
+const MOCK_ACM_HANDLE = "acm.ucsd.edu";
+/** The demo account's handle in the mock events and groups. */
+const MOCK_DEMO_HANDLE = "you.demo.test";
+
+/** Record keys of the mock groups, which the events below point at. */
+const MOCK_GROUP_RECORD_KEYS = Object.freeze({
+  tritonEats: "triton-eats",
+  acm: "acm-at-ucsd",
+  recClub: "rec-club",
+});
+
+/** @type {readonly MockGroupDefinition[]} */
+export const MOCK_GROUP_DEFINITIONS = Object.freeze([
+  {
+    recordKey: MOCK_GROUP_RECORD_KEYS.tritonEats,
+    ownedByDemoAccount: true,
+    ownerHandle: MOCK_DEMO_HANDLE,
+    name: "Triton Eats",
+    description: "Free food around campus, posted as soon as we hear of it.",
+  },
+  {
+    recordKey: MOCK_GROUP_RECORD_KEYS.acm,
+    ownerDid: MOCK_ACM_DID,
+    ownerHandle: MOCK_ACM_HANDLE,
+    name: "ACM at UCSD",
+    description:
+      "The UC San Diego chapter of the Association for Computing Machinery.",
+  },
+  {
+    recordKey: MOCK_GROUP_RECORD_KEYS.recClub,
+    ownerDid: MOCK_CLUB_DID,
+    ownerHandle: MOCK_CLUB_HANDLE,
+    name: "Sunset Rec Club",
+    description: "Walks, yoga and other ways to get outside.",
+  },
+]);
 
 /** You host this one: edited an hour ago, with two announcements. */
 const TACO_TUESDAY = {
   recordKey: "mock-tacos",
   hostedByDemoAccount: true,
-  group: { ownerDid: MOCK_EATS_DID, recordKey: "triton-eats" },
+  groupRecordKey: MOCK_GROUP_RECORD_KEYS.tritonEats,
   recordFields: {
-    authorHandle: "you.demo.test",
+    authorHandle: MOCK_DEMO_HANDLE,
     name: "Taco Tuesday at Price Center",
     description:
       "Free tacos for the first 200 students!\nBring your student ID.\n\nVegetarian and vegan options available.",
@@ -76,9 +127,9 @@ const TACO_TUESDAY = {
 const HACK_NIGHT = {
   recordKey: "mock-hackathon",
   authorDid: MOCK_ACM_DID,
-  group: { ownerDid: MOCK_ACM_DID, recordKey: "acm-at-ucsd" },
+  groupRecordKey: MOCK_GROUP_RECORD_KEYS.acm,
   recordFields: {
-    authorHandle: "acm.ucsd.edu",
+    authorHandle: MOCK_ACM_HANDLE,
     name: "ACM Fall Hack Night",
     description: "Build something cool in 6 hours. Pizza provided.",
     location: {
@@ -112,7 +163,7 @@ const SUNSET_WALK = {
 const MORNING_YOGA = {
   recordKey: "mock-ended",
   authorDid: MOCK_CLUB_DID,
-  group: { ownerDid: MOCK_CLUB_DID, recordKey: "rec-club" },
+  groupRecordKey: MOCK_GROUP_RECORD_KEYS.recClub,
   recordFields: {
     authorHandle: MOCK_CLUB_HANDLE,
     name: "Morning Yoga (already ended)",

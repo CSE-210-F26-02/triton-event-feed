@@ -1,0 +1,62 @@
+# fly.toml app configuration file generated for triton-event-feed on 2026-12-04T11:20:48-08:00
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+# One machine, one volume: the backend keeps its SQLite index on the volume and runs
+# the Jetstream ingest in-process, so it must run as exactly one instance
+# (docs/projects/triton-event-feed/ADR/Single-Backend-Instance.md). After the first
+# deploy, make sure only one machine exists: `fly scale count 1`.
+#
+
+app = 'triton-event-feed'
+primary_region = 'lax'
+
+# The repo's Dockerfile builds the frontend and the backend into one image, and sets
+# the other production settings (IS_PROD, DATABASE_PATH=/data/..., JETSTREAM_ENABLED).
+[build]
+
+[env]
+  # The site's public address. "Log in with Bluesky" needs it (the OAuth client id is
+  # built from it), and the backend's own did:web identity comes from its host.
+  # Not a secret, so it lives here rather than in `fly secrets`. Change it if the site
+  # moves to a custom domain.
+  PRODUCTION_SITE_URL = 'https://triton-event-feed.fly.dev'
+
+# The SQLite event index (DATABASE_PATH=/data/communitymap.db), kept across deploys.
+[[mounts]]
+  source = 'data'
+  destination = '/data'
+  initial_size = '1gb'
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Never stop the machine when idle: it holds the Jetstream connection that indexes
+  # new events, and the live notification streams. A stopped machine indexes nothing.
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  # Every open page holds one live notification stream (Server-Sent Events), so allow
+  # far more open connections than Fly's default limit of 25 per machine.
+  [http_service.concurrency]
+    type = 'connections'
+    soft_limit = 400
+    hard_limit = 500
+
+  # Liveness: GET /api/health (backend/api/meta.py). Fly restarts the machine when it
+  # stops answering.
+  [[http_service.checks]]
+    grace_period = '20s'
+    interval = '30s'
+    method = 'GET'
+    timeout = '5s'
+    path = '/api/health'
+
+# One shared CPU and 512 MB is enough for one campus; raise memory if the logs show
+# the process being killed for running out of memory.
+[[vm]]
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1

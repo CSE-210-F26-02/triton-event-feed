@@ -47,6 +47,7 @@ describe("createAppSignals", () => {
       "notificationReceived",
       "eventSaved",
       "eventDeleted",
+      "groupCreated",
     ]);
     const onSession = vi.fn();
     signals.session.subscribe(onSession);

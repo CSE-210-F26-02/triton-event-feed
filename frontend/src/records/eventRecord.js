@@ -47,9 +47,9 @@ function buildLocation(input) {
 
 /**
  * Build an app.communitymap.event record from form-ish input. Optional empty fields are
- * omitted; lat/lng become strings; `createdAt` defaults to now. `group` is kept as given:
- * it is a link (strongRef) to a group record, which the form cannot create yet (#17), so
- * only an edited event passes its existing group through.
+ * omitted; lat/lng become strings; `createdAt` defaults to now. `group` is kept when it
+ * is a complete link (strongRef: uri and cid) to a group record (#17), the one chosen
+ * in the compose form.
  * @param {{name: string, description?: string, startsAt: string, endsAt: string,
  *   locationName?: string, address?: string, lat?: string|number, lng?: string|number,
  *   tags?: string|string[], group?: {uri: string, cid: string}|null,

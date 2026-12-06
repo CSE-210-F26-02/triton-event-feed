@@ -35,8 +35,8 @@ import { normalizeLoginIdentifier } from "./accountServerDiscovery.js";
 export const DEFAULT_HANDLE_RESOLVER = "https://bsky.social";
 
 /**
- * Only the permissions the app needs: "atproto" (log in) plus writing our own three
- * record types. Read from the client metadata template, the one place it is defined,
+ * Only the permissions the app needs: "atproto" (log in) plus writing our own four
+ * record types (event, group, listener, subscription). Read from the client metadata template, the one place it is defined,
  * which the backend also serves (GET /oauth-client-metadata.json).
  */
 export const OAUTH_SCOPE = clientMetadataTemplate.scope;
