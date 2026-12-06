@@ -39,6 +39,10 @@ import {
   createDeferredView,
 } from "./deferredView.js";
 import { copyCoordinates } from "./events/directions.js";
+import {
+  readDateSelection,
+  writeDateSelection,
+} from "./events/dateQuickPicks.js";
 import { copyEventLink } from "./events/eventLinks.js";
 import { createLoginDialogOpener } from "./login/loginDialogOpener.js";
 import { forgetLegacyLoginTokens } from "./login/savedLoginHints.js";
@@ -53,6 +57,7 @@ import { createSubscriptions } from "./subscriptions/subscriptionStore.js";
 import { runInBackground } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
+import { createDateQuickPicks } from "./views/dateQuickPicks.js";
 import { createDeferredDetailView } from "./views/detail/deferredDetailView.js";
 import { createFilterBar } from "./views/filterBar.js";
 import { createListView } from "./views/list/listView.js";
@@ -71,6 +76,7 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
   subscriptions: "#panel-subscriptions",
   filterBar: "#filters",
   dateFilter: "#event-date-filter",
+  quickPicks: "#date-quick-picks",
   list: APP_ROOT_SELECTOR,
   map: "#map",
   account: "#account",
@@ -110,6 +116,8 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
  * @typedef {object} ListViews
  * @property {ReturnType<typeof createFilterBar>} filterBar - the filters
  * @property {ReturnType<typeof createDateFilter>} datePicker - the date filter
+ * @property {ReturnType<typeof createDateQuickPicks>} quickPicks - the quick date
+ *   buttons
  * @property {ReturnType<typeof createListView>} listView - the event list
  * @property {ReturnType<typeof createMapView>} map - the map
  */
@@ -311,12 +319,34 @@ function createPanes(services, { subscribing }, login) {
 }
 
 /**
+ * Keep the applied date filter in the page address (?date=…, #13), so a reload or a
+ * shared link shows the same days. The rest of the address (the #/event route) stays.
+ * @param {object|null} dateFilter - the applied date selection, or null for none
+ * @returns {void}
+ */
+function keepDateFilterInAddress(dateFilter) {
+  const address = new URL(globalThis.location.href);
+  writeDateSelection(address.searchParams, dateFilter);
+  globalThis.history.replaceState(
+    globalThis.history.state,
+    "",
+    `${address.pathname}${address.search}${address.hash}`,
+  );
+}
+
+/**
  * Build the list-side views: filter bar, date filter, event list and map.
  * @param {AppServices} services - from createServices
  * @returns {ListViews} - the views
  */
 function createListViews({ appConfig, geo, store, router, events }) {
   const listRoot = findElement(VIEW_ROOT_SELECTORS.list);
+  // A date filter in the address (a reload or a shared link) applies from the start.
+  store.set({
+    dateFilter: readDateSelection(
+      new URLSearchParams(globalThis.location.search),
+    ),
+  });
   const filterBar = createFilterBar(
     findElement(VIEW_ROOT_SELECTORS.filterBar),
     {
@@ -328,14 +358,26 @@ function createListViews({ appConfig, geo, store, router, events }) {
       geoSupported: geo.supported,
     },
   );
+  const applyDateFilter = (dateFilter) => {
+    keepDateFilterInAddress(dateFilter);
+    listRoot.scrollTop = 0;
+    store.set({ dateFilter });
+    runInBackground(events.loadEvents(), "Reloading events");
+  };
   const datePicker = createDateFilter(
     findElement(VIEW_ROOT_SELECTORS.dateFilter),
     {
-      onChange: (dateFilter) => {
-        store.set({ dateFilter });
-        runInBackground(events.loadEvents(), "Reloading events");
-      },
+      onChange: applyDateFilter,
+      // The dots on days with events; on failure, the days of the listed events.
+      loadMonthEvents: (firstDay, nextMonthDay) =>
+        events
+          .loadMonthEvents(firstDay, nextMonthDay)
+          .catch(() => store.get().events),
     },
+  );
+  const quickPicks = createDateQuickPicks(
+    findElement(VIEW_ROOT_SELECTORS.quickPicks),
+    { onChange: applyDateFilter },
   );
   const listView = createListView(listRoot, {
     onLoadMore: () => events.loadEvents({ append: true }),
@@ -344,7 +386,7 @@ function createListViews({ appConfig, geo, store, router, events }) {
     config: appConfig.map,
     onOpen: (uri) => router.openEvent(uri),
   });
-  return { filterBar, datePicker, listView, map };
+  return { filterBar, datePicker, quickPicks, listView, map };
 }
 
 /**

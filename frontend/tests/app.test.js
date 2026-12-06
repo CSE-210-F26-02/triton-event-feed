@@ -188,6 +188,12 @@ describe("app (smoke)", () => {
       return jsonResponse(routes(url) ?? [], 200);
     });
     document.querySelector(".date-filter__trigger").click();
+    // The calendar's code loads on the first press.
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector(`[data-date="${todayKey}"]`),
+      ).not.toBeNull(),
+    );
     document.querySelector(`[data-date="${todayKey}"]`).click();
     [...document.querySelectorAll("#event-date-picker button")]
       .find((button) => button.textContent === "Apply")

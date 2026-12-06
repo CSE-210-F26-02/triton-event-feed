@@ -25,6 +25,9 @@ export const OFFLINE_NO_EVENTS_MESSAGE =
 export const LOAD_EVENTS_FAILED_MESSAGE =
   "Could not load events. Please try again.";
 
+/** Events per request when the calendar looks up a month (the AppView's maximum). */
+const CALENDAR_PAGE_SIZE = 100;
+
 /** Filters whose change needs a new request (the others only re-sort or re-filter). */
 const SERVER_SIDE_FILTER_KEYS = [
   "tags",
@@ -338,6 +341,44 @@ function visibleEvents({ store, geo }) {
 }
 
 /**
+ * The events of one calendar month with the current filters, for the calendar's dots on
+ * days with events (#13). Every page is fetched; a repeated cursor ends the list.
+ * @param {EventsContext} context - the controller's dependencies
+ * @param {string} firstDay - the month's first day, e.g. "2026-12-01"
+ * @param {string} nextMonthDay - the next month's first day, e.g. "2027-01-01"
+ * @returns {Promise<object[]>} - the month's events that match the filters
+ * @throws {Error} when the API fails
+ */
+async function loadMonthEvents({ api, store, now }, firstDay, nextMonthDay) {
+  const { filters } = store.get();
+  const month = {
+    mode: "range",
+    dates: [],
+    start: firstDay,
+    end: nextMonthDay,
+  };
+  const dateRange = eventQueryDateRange(month, now());
+  const events = [];
+  const seenCursors = new Set();
+  let cursor = null;
+  do {
+    seenCursors.add(cursor);
+    const { data } = await api.listEvents(
+      buildEventQuery(filters, {
+        cursor,
+        dateRange,
+        limit: CALENDAR_PAGE_SIZE,
+      }),
+    );
+    events.push(...data.events);
+    cursor = data.cursor ?? null;
+  } while (cursor && !seenCursors.has(cursor));
+  return events.filter((event) =>
+    matchesSearchChoice(event, filters.searchChoice),
+  );
+}
+
+/**
  * Update the list for a live notification: drop cancelled or expired events, and
  * re-fetch edited ones (the old copy stays when that fails).
  * @param {EventsContext} context - the controller's dependencies
@@ -369,6 +410,7 @@ async function applyNotification({ api, store }, notification) {
  * @returns {{loadEvents(options?: {append?: boolean}): Promise<void>,
  *   loadFacets(): Promise<void>, changeFilters(patch: object): Promise<void>,
  *   visibleEvents(): object[], findEvent(uri: string): object|null,
+ *   loadMonthEvents(firstDay: string, nextMonthDay: string): Promise<object[]>,
  *   applyNotification(notification: object): Promise<void>,
  *   removeEvent(uri: string): void}} - the controller
  */
@@ -385,6 +427,8 @@ export function createEventsController({
     loadFacets: () => loadFacets(context),
     changeFilters: (patch) => changeFilters(context, patch),
     visibleEvents: () => visibleEvents(context),
+    loadMonthEvents: (firstDay, nextMonthDay) =>
+      loadMonthEvents(context, firstDay, nextMonthDay),
     findEvent: (uri) =>
       store.get().events.find((event) => event.uri === uri) ?? null,
     applyNotification: (notification) =>

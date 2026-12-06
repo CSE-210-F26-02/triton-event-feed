@@ -607,3 +607,49 @@ describe("eventsController picked search suggestions (#13)", () => {
     await vi.waitFor(() => expect(api.listEvents).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("eventsController.loadMonthEvents (#13)", () => {
+  it("asks for the month's time range with the current filters, on every page", async () => {
+    const atTheVenue = {
+      ...eventAt(1),
+      location: { name: "Price Center" },
+    };
+    const elsewhere = { ...eventAt(2), location: { name: "Geisel" } };
+    const api = fakeApi([
+      { events: [atTheVenue], cursor: "a" },
+      { events: [elsewhere], cursor: null },
+    ]);
+    const searchChoice = {
+      type: "place",
+      value: "price center",
+      label: "Price Center",
+    };
+    const { controller, store } = setup(
+      api,
+      { filters: { ...EMPTY_FILTERS, tags: ["food"], searchChoice } },
+      () => new Date("2026-11-20T12:00:00-08:00"),
+    );
+    const events = await controller.loadMonthEvents("2026-12-01", "2027-01-01");
+    expect(events).toEqual([atTheVenue]);
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    for (const [params] of api.listEvents.mock.calls)
+      expect(params).toMatchObject({
+        tag: ["food"],
+        limit: 100,
+        after: "2026-12-01T08:00:00.000Z",
+      });
+    expect(api.listEvents.mock.calls[1][0].cursor).toBe("a");
+    expect(store.get().events).toEqual([]);
+  });
+
+  it("stops at a repeated cursor", async () => {
+    const api = fakeApi([
+      { events: [eventAt(1)], cursor: "same" },
+      { events: [eventAt(2)], cursor: "same" },
+    ]);
+    const { controller } = setup(api);
+    const events = await controller.loadMonthEvents("2026-12-01", "2027-01-01");
+    expect(api.listEvents).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([eventAt(1), eventAt(2)]);
+  });
+});

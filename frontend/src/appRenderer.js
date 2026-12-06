@@ -10,6 +10,8 @@ import { runInBackground } from "./util.js";
  * @typedef {object} RenderedViews
  * @property {{render(filters: object, options: object): void}} filterBar - the filters
  * @property {{render(dateFilter: object|null): void}} datePicker - the date filter
+ * @property {{render(dateFilter: object|null): void}} quickPicks - the quick date
+ *   buttons
  * @property {{render(options: object): void}} listView - the event list
  * @property {{show(events: object[]): Promise<void>}} map - the map markers
  * @property {{refreshActions(): void}} detail - the open event's buttons
@@ -44,6 +46,7 @@ export function createAppRenderer({
       nearMeBusy: state.locating,
     });
     views.datePicker.render(state.dateFilter);
+    views.quickPicks.render(state.dateFilter);
     views.listView.render({
       events: shownEvents,
       hasMore: Boolean(state.cursor),
