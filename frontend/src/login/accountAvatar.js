@@ -6,11 +6,12 @@
  * are public, so the picture is read from there with no login: find the PDS (the same
  * handle → DID → PDS lookups as the app-password login, accountServerDiscovery.js),
  * read the profile record, and point an <img> at the PDS's getBlob URL. This works the
- * same for every login method and for the local test PDS the e2e stories run against.
+ * same for every login method.
  * Any failure (no profile, no avatar, an unreachable PDS) means "no avatar": the header
  * then shows the handle's first letter instead.
  * @module login/accountAvatar
  */
+import { runInBackground } from "../util.js";
 import { getXrpcJson } from "../xrpc/xrpcRequests.js";
 import { findAccountPds } from "./accountServerDiscovery.js";
 
@@ -77,10 +78,13 @@ export function createAvatarCache({ services, onFound }) {
       if (found.has(did)) return found.get(did);
       if (!started.has(did)) {
         started.add(did);
-        findAvatarUrl(services, did).then((url) => {
-          found.set(did, url);
-          if (url) onFound();
-        });
+        runInBackground(
+          findAvatarUrl(services, did).then((url) => {
+            found.set(did, url);
+            if (url) onFound();
+          }),
+          "Loading the avatar",
+        );
       }
       return null;
     },

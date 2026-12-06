@@ -386,13 +386,16 @@ function createHeaderAvatars(atproto, onFound) {
  */
 function composeOrLogIn({ writers }, login, compose) {
   if (writers.current()) {
-    compose.open();
+    runInBackground(compose.open(), "Opening the event form");
     return;
   }
-  login.open({
-    reason: LOGIN_TO_POST_REASON,
-    onLoggedIn: () => compose.open(),
-  });
+  runInBackground(
+    login.open({
+      reason: LOGIN_TO_POST_REASON,
+      onLoggedIn: () => compose.open(),
+    }),
+    "Opening the login dialog",
+  );
 }
 
 /**
