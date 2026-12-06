@@ -12,9 +12,11 @@
       content="What's happening on campus right now: events from UCSD students and orgs."
     />
     <meta name="theme-color" content="#ffffff" />
-    <!-- Files in public/ keep their names in the build (the manifest names the icon). -->
+    <!-- Files in public/ keep their names in the build (the manifest names the icons).
+         iPhones ignore the manifest's icons and use apple-touch-icon on the home screen. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./styles.css" />
     <script type="module" src="./src/main.js"></script>
   </head>
