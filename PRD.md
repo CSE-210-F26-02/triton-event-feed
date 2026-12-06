@@ -254,9 +254,21 @@ For each risk
 -   
   - Overture for map data (Ideally making it modular so users can also expand to use OpenStreetMap). Google Maps API gets expensive quickly.  We’re also trying to decentralize the platform. We do not have the resources to map out all the different places around the campus (and especially beyond).  That's a lot of work  
   - Leaflet, lightweight, performance-oriented open-source JS mapping library.  Again, developing a whole mapping lib is a project of its own with many peculiarities.  Use what's existing; it has many plugins if we need them, or we can even develop our own :)  
-  - Not sure if we want to use a frontend library framework; need to discuss this at the next meeting
+  - Frontend framework: decided, none (plain JavaScript modules built with Vite). See Section 6, D1.
 
 ## Section 6. Decisions and Questions:
 
 - Outline any core decisions made throughout the design and development process  
 - Outline questions we may have and answer as we go along 
+
+### D1. Frontend: no framework (plain JavaScript + Vite)
+
+- **Decision:** the frontend is plain JavaScript ES modules, built and served by Vite; no UI framework (React, Vue, Svelte, ...). Unit tests use Vitest with jsdom. The backend is Python (FastAPI) with SQLite.
+- **Why:** the app is a feed, a map (Leaflet, itself framework-free) and a few forms and dialogs, so a framework would add more weight to the first download than it saves in code, and the PRD's poor-WiFi requirement (4.4) favours a small page. Plain modules also keep the code readable to every team member without learning a framework first (maintainability, 4.4.1). The bundle size is enforced in CI (`frontend/build/bundleBudget.js`).
+- **Trade-off:** we write our own small view helpers (`frontend/src/dom.js`) and wire views by hand (`frontend/src/app.js`). Revisit if the UI grows past what that handles cleanly.
+
+### D2. End-to-end tests: Playwright against a local AT Protocol network (#1)
+
+- **Decision:** user stories are Playwright tests (`e2e/`), run on a desktop Chromium project and a mobile (Pixel 7) project, locally and in CI on every PR. They run against a seeded backend and a **local AT Protocol network** from `@atproto/dev-env` (a real PLC directory and PDS, seeded with test accounts and events by `e2e/localPds/`), so no test ever reaches a real Bluesky account. When a story fails, CI uploads its trace and screenshots.
+- **Why:** testability is the top-ranked non-functional requirement (4.4.1), and logging in, writing records and reading profiles only mean something when checked against a real PDS. Playwright covers desktop and mobile viewports and can throttle the network (`e2e/tests/network.js`, Slow 3G) for the poor-WiFi requirement.
+- **Trade-offs:** the local PDS cannot run on Windows (it names folders after DIDs, which contain `:`), so Windows developers run those stories in WSL or rely on CI; there, a route-intercepted fake stands in for the login stories. Stories that need server behaviour a real PDS cannot be made to show on demand (an OAuth consent screen, an expired token) keep their route-intercepted fakes (`e2e/tests/mockOAuthServer.js`).
