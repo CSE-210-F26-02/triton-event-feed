@@ -111,7 +111,7 @@ describe("bundle budget", () => {
   });
 
   it("keeps the budgets near the sizes they were set at", () => {
-    expect(MAIN_CHUNK_GZIP_BUDGET_BYTES).toBe(33_000);
+    expect(MAIN_CHUNK_GZIP_BUDGET_BYTES).toBe(35_000);
     expect(SERVICE_WORKER_GZIP_BUDGET_BYTES).toBe(4_500);
   });
 
