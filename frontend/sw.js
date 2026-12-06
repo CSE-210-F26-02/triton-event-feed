@@ -172,7 +172,7 @@ async function networkFirstPage(request) {
   try {
     const response = await fetch(request);
     if (response.ok)
-      putInCacheBestEffort(SHELL_CACHE, request, response.clone());
+      void putInCacheBestEffort(SHELL_CACHE, request, response.clone());
     return response;
   } catch (error) {
     const cachedResponse =
@@ -193,7 +193,8 @@ async function networkFirst(request) {
   const cache = await caches.open(API_CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) putInCacheBestEffort(API_CACHE, request, response.clone());
+    if (response.ok)
+      void putInCacheBestEffort(API_CACHE, request, response.clone());
     return response;
   } catch (error) {
     const cachedResponse = await cache.match(request);
@@ -227,7 +228,8 @@ async function cacheFirst(request) {
   const cachedResponse = await caches.match(request, SHELL_MATCH_OPTIONS);
   if (cachedResponse) return cachedResponse;
   const response = await fetch(request);
-  if (response.ok) putInCacheBestEffort(SHELL_CACHE, request, response.clone());
+  if (response.ok)
+    void putInCacheBestEffort(SHELL_CACHE, request, response.clone());
   return response;
 }
 
