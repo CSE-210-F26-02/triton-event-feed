@@ -46,6 +46,11 @@ EXCLUDED_OSM_KEYS = ("highway",)
 PHOTON_EXCLUDE_PREFIX = "!"
 # Seconds to wait for Photon before the search counts as failed.
 PHOTON_TIMEOUT_SECONDS = 5.0
+# How this app names itself to Photon. Photon's public instance, like other
+# OpenStreetMap services, refuses requests that do not say which app sends
+# them: httpx's default User-Agent ("python-httpx/...") gets 403 Forbidden.
+PLACE_SEARCH_APP_NAME = "TritonEventFeed"
+USER_AGENT_HEADER = "User-Agent"
 
 # The parts of Photon's GeoJSON answer that are read.
 FEATURES_KEY = "features"
@@ -61,6 +66,31 @@ KIND_PROPERTY = "osm_value"
 # A Point's coordinates are [longitude, latitude].
 POINT_COORDINATE_COUNT = 2
 ADDRESS_PART_SEPARATOR = " "
+
+
+def place_search_user_agent(public_site_url: str | None) -> str:
+    """
+    The User-Agent sent to Photon: the app's name, and the site's address
+    when it has one, so Photon's operators know who sends the searches and
+    where to reach them (OpenStreetMap's usage policies ask for both).
+
+    :param public_site_url: the site's public address (PRODUCTION_SITE_URL),
+        or None (local development).
+    :returns: e.g. "TritonEventFeed (+https://events.example.edu)".
+    """
+    if not public_site_url:
+        return PLACE_SEARCH_APP_NAME
+    return f"{PLACE_SEARCH_APP_NAME} (+{public_site_url})"
+
+
+def place_search_headers(public_site_url: str | None) -> dict[str, str]:
+    """
+    The headers of every request to Photon.
+
+    :param public_site_url: the site's public address, or None.
+    :returns: the headers by name (the User-Agent).
+    """
+    return {USER_AGENT_HEADER: place_search_user_agent(public_site_url)}
 
 
 class PlaceSearchError(Exception):

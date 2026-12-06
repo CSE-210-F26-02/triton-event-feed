@@ -14,11 +14,15 @@ from models import BoundingBox
 from places.place_search import (
     MAX_PLACE_SUGGESTIONS,
     PHOTON_REQUESTED_RESULTS,
+    PLACE_SEARCH_APP_NAME,
+    USER_AGENT_HEADER,
     PlaceSearchError,
     PlaceSuggestion,
     is_inside,
     photon_query_parameters,
     place_from_feature,
+    place_search_headers,
+    place_search_user_agent,
     search_places,
     suggestions_from_answer,
 )
@@ -197,3 +201,22 @@ async def test_search_places_raises_on_an_answer_that_is_not_json():
     ) as client:
         with pytest.raises(PlaceSearchError):
             await search_places(client, SEARCH_URL, CAMPUS_BOUNDS, "rimac")
+
+
+@pytest.mark.parametrize("public_site_url", [None, ""])
+def test_user_agent_names_the_app_without_a_public_site(public_site_url):
+    assert place_search_user_agent(public_site_url) == PLACE_SEARCH_APP_NAME
+
+
+def test_user_agent_names_the_app_and_its_site():
+    assert (
+        place_search_user_agent("https://events.example.edu")
+        == "TritonEventFeed (+https://events.example.edu)"
+    )
+
+
+def test_headers_carry_the_user_agent():
+    headers = place_search_headers("https://events.example.edu")
+    assert headers == {
+        USER_AGENT_HEADER: "TritonEventFeed (+https://events.example.edu)"
+    }

@@ -18,6 +18,7 @@ from config import Settings
 from places.place_search import (
     PlaceSearchError,
     PlaceSuggestion,
+    place_search_headers,
     search_places,
 )
 
@@ -38,14 +39,19 @@ PLACE_QUERY_TOO_SHORT_DETAIL = (
 )
 
 
-async def get_place_search_client() -> AsyncGenerator[httpx.AsyncClient]:
+async def get_place_search_client(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> AsyncGenerator[httpx.AsyncClient]:
     """
-    Open an HTTP client for one place search, closing it afterwards. Tests
-    override this dependency with a client whose network is faked.
+    Open an HTTP client for one place search, closing it afterwards. It
+    names this app in its User-Agent, which Photon requires. Tests override
+    this dependency with a client whose network is faked.
 
+    :param settings: the backend settings (for the site's public address).
     :yields: the client.
     """
-    async with httpx.AsyncClient() as client:
+    headers = place_search_headers(settings.public_site_url)
+    async with httpx.AsyncClient(headers=headers) as client:
         yield client
 
 
