@@ -12,6 +12,9 @@
  * Unlike the `?mock` demo PDS (frontend/src/stubs/mockPds.js), which takes any
  * password, this one refuses a wrong app password and can be switched off, so the
  * failure messages can be checked too.
+ *
+ * The login stories run against the real local PDS (localPds/) where it runs; this
+ * fake stands in for it on Windows, where it does not (see passwordAccount.js).
  */
 
 /** The seeded test account. Its app password is test-only and unlocks nothing real. */
@@ -20,6 +23,27 @@ export const PASSWORD_ACCOUNT = Object.freeze({
   // A did:plc id is exactly 24 characters of base32 (a-z, 2-7).
   did: "did:plc:passwordtestaccounte2eab",
   appPassword: "e2e1-test-pass-word",
+  avatarCid: "bafkreie2eavatarpasswordaccount",
+});
+
+/** The account's profile picture: a 1×1 PNG. */
+const AVATAR_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** The account's profile record (app.bsky.actor.profile/self), naming its avatar. */
+const PROFILE_RECORD = Object.freeze({
+  uri: `at://${PASSWORD_ACCOUNT.did}/app.bsky.actor.profile/self`,
+  value: {
+    $type: "app.bsky.actor.profile",
+    avatar: {
+      $type: "blob",
+      ref: { $link: PASSWORD_ACCOUNT.avatarCid },
+      mimeType: "image/png",
+      size: AVATAR_PNG.length,
+    },
+  },
 });
 
 /** Both handle resolvers in frontend/.env.example (VITE_ATPROTO_HANDLE_RESOLVER_URLS). */
@@ -124,6 +148,19 @@ function answerResolveHandle(route) {
   );
 }
 
+/** The fake PDS's profile reads: the profile record and its avatar file. */
+const PROFILE_HANDLERS = Object.freeze({
+  "com.atproto.repo.getRecord": (_request, route) =>
+    fulfillJson(route, PROFILE_RECORD),
+  "com.atproto.sync.getBlob": (_request, route) =>
+    route.fulfill({
+      status: HTTP_STATUS.ok,
+      contentType: "image/png",
+      headers: CORS_HEADERS,
+      body: AVATAR_PNG,
+    }),
+});
+
 /**
  * The fake PDS's XRPC methods, each answering one call.
  * @param {{createSessionCalls: number, deletedSessions: number}} seen - what the fake
@@ -176,6 +213,7 @@ function pdsHandlers(seen) {
       }),
     "com.atproto.repo.listRecords": (_request, route) =>
       fulfillJson(route, { records: [] }),
+    ...PROFILE_HANDLERS,
   };
 }
 
@@ -221,9 +259,7 @@ export async function installMockPasswordPds(
     fulfillJson(route, DID_DOCUMENT),
   );
   await context.route(`${PDS_URL}/xrpc/**`, (route) =>
-    pdsDown
-      ? route.abort("connectionrefused")
-      : answerPdsCall(handlers, route),
+    pdsDown ? route.abort("connectionrefused") : answerPdsCall(handlers, route),
   );
   // Playwright tries the most recently added route first, so this must come last to
   // answer CORS preflights before the handlers above.
