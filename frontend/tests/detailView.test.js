@@ -529,6 +529,21 @@ describe("detailView.createDetailView", () => {
     expect(pinMaps).toHaveLength(pinMapCount);
   });
 
+  it("refreshActions keeps an open Get directions menu open", async () => {
+    const api = {
+      getEvent: async () => ({ data: sampleEvent(), stale: false }),
+    };
+    const { root, view } = setup({ api });
+    await view.open(sampleEvent().uri);
+    root.querySelector("button[data-slot=directions]").click();
+    view.refreshActions();
+    const trigger = root.querySelector("button[data-slot=directions]");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      root.querySelector(`#${trigger.getAttribute("aria-controls")}`).hidden,
+    ).toBe(false);
+  });
+
   it("close clears the pane and releases the pin map", async () => {
     const api = {
       getEvent: async () => ({ data: sampleEvent(), stale: false }),
