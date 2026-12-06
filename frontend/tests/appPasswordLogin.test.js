@@ -12,6 +12,7 @@ import {
 import {
   APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE,
   AppPasswordLogin,
+  DEV_LOGIN_NOTICE,
   PASSWORD_SESSION_EXPIRED_MESSAGE,
 } from "../src/login/appPasswordLogin.js";
 import { XrpcError } from "../src/xrpc/xrpcRequests.js";
@@ -787,5 +788,10 @@ describe("AppPasswordLogin: login failures say what to do (#3)", () => {
       (field) => field.name === "password",
     );
     expect(passwordField.hintLink.href).toBe(APP_PASSWORDS_SETTINGS_URL);
+  });
+
+  it("says app passwords are a temporary dev login until OAuth", () => {
+    expect(createLogin().form.notice).toBe(DEV_LOGIN_NOTICE);
+    expect(DEV_LOGIN_NOTICE).toMatch(/^Dev login: .*temporary.*OAuth/);
   });
 });

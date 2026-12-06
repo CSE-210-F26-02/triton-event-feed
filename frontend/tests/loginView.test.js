@@ -209,6 +209,26 @@ describe("loginView with one method (no tabs)", () => {
     );
   });
 
+  it("shows a method's notice above its fields (the app password's dev-login note)", () => {
+    const method = passwordMethod();
+    const noticeForm = { ...method.form, notice: "Dev login: temporary." };
+    const noticeMethod = new FakeLoginMethod({
+      id: "password",
+      form: noticeForm,
+    });
+    const view = createLoginView({ methods: [noticeMethod] });
+    view.open();
+    const notice = view.element.querySelector("form [role=note]");
+    expect(notice.textContent).toBe("Dev login: temporary.");
+    expect(notice.nextElementSibling.querySelector("input")).not.toBeNull();
+  });
+
+  it("shows no notice for a method without one", () => {
+    const view = createLoginView({ methods: [passwordMethod()] });
+    view.open();
+    expect(view.element.querySelector("[role=note]")).toBeNull();
+  });
+
   it("passes the typed values to method.login and the route to return to", async () => {
     const login = vi.fn(async () => ({}));
     const view = createLoginView({

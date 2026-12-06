@@ -338,6 +338,13 @@ function answerPdsReadCall(route, url) {
     });
   if (method === "com.atproto.repo.listRecords")
     return fulfillJson(route, { records: [] });
+  // The header reads the profile record for the avatar; this account has none.
+  if (method === "com.atproto.repo.getRecord")
+    return fulfillJson(
+      route,
+      { error: "RecordNotFound", message: "Could not locate record" },
+      { status: 400 },
+    );
   return null;
 }
 

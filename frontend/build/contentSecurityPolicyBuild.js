@@ -15,9 +15,10 @@
  *   - scripts and stylesheets: this site, and only the exact Leaflet files (which the
  *     page also checks with their integrity hashes, see src/subresourceIntegrity.js);
  *   - the inline stylesheet: only by its hash, so no other inline style can apply;
- *   - images: this site, Leaflet's image folder, the map tile server, and data:
- *     images (Leaflet cancels a tile's download by pointing it at a tiny built-in
- *     data: GIF; an image cannot run code);
+ *   - images: this site, Leaflet's image folder, the map tile server, data: images
+ *     (Leaflet cancels a tile's download by pointing it at a tiny built-in data: GIF),
+ *     and any https address, because the logged-in user's avatar is served by their
+ *     own account server (PDS), which can be anywhere (an image cannot run code);
  *   - connections: this site, plus any https address, because logging in with
  *     Bluesky talks to the user's own account server (PDS), which can be anywhere;
  *   - nothing else: no plugins (<object>), no <base> changes, forms only to this site.
@@ -37,7 +38,10 @@ export const CSP_ENV_KEYS = Object.freeze({
 /** CSP keywords. */
 const SELF = "'self'";
 const NONE = "'none'";
-/** Any https address (the user's account server, OAuth servers, handle resolvers). */
+/**
+ * Any https address (the user's account server and its avatar files, OAuth servers,
+ * handle resolvers).
+ */
 const ANY_HTTPS = "https:";
 /** Inline data: images (Leaflet's empty tile, L.Util.emptyImageUrl). */
 const DATA_IMAGES = "data:";
@@ -179,6 +183,7 @@ export function buildContentSecurityPolicy({ env, inlineStyleHashes }) {
       [
         SELF,
         DATA_IMAGES,
+        ANY_HTTPS,
         leafletImagesSource(leafletStylesheetUrl),
         tileServerSource(env?.[CSP_ENV_KEYS.tileUrl]),
       ],

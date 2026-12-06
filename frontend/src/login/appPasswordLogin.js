@@ -82,9 +82,17 @@ const SAVED_SESSION_FIELDS = Object.freeze([
   "pds",
 ]);
 
+/**
+ * The notice above the app-password form (#3): app passwords are a stopgap for
+ * development, kept until Bluesky login (OAuth) is the only way in.
+ */
+export const DEV_LOGIN_NOTICE =
+  "Dev login: app passwords are a temporary way to log in while we build Bluesky login (OAuth). Use the Bluesky tab when you can.";
+
 /** The login form: handle + app password. */
 const APP_PASSWORD_FORM = Object.freeze({
   tabLabel: "App password",
+  notice: DEV_LOGIN_NOTICE,
   fields: Object.freeze([
     Object.freeze({
       name: "handle",

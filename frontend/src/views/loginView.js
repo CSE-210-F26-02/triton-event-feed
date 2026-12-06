@@ -102,7 +102,8 @@ function renderField(methodId, field) {
 }
 
 /**
- * A login method's form: its fields, a status line, and submit + Cancel buttons.
+ * A login method's form: its notice (if any), its fields, a status line, and submit +
+ * Cancel buttons.
  * @param {import('../login/loginMethod.js').LoginMethod} method - the login method
  * @param {() => void} onCancel - closes the dialog
  * @returns {{form: HTMLFormElement, status: HTMLElement, submit: HTMLButtonElement}} -
@@ -118,9 +119,17 @@ function renderMethodForm(method, onCancel) {
     { type: "submit", class: "button button--gold" },
     method.form.submitLabel,
   );
+  const notice = method.form.notice
+    ? createElementTree(
+        "p",
+        { class: "notice", role: "note", dataset: { loginNotice: "" } },
+        method.form.notice,
+      )
+    : null;
   const form = createElementTree(
     "form",
     { class: "compose", dataset: { loginMethod: method.id } },
+    notice,
     method.form.fields.map((field) => renderField(method.id, field)),
     status,
     createElementTree(

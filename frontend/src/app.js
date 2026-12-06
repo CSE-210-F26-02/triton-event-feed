@@ -49,7 +49,7 @@ import { configOrReport } from "./startupProblems.js";
 import { createNotifications } from "./subscriptions/liveNotifications.js";
 import { createSubscriptionController } from "./subscriptions/subscriptionController.js";
 import { createSubscriptions } from "./subscriptions/subscriptionStore.js";
-import { runInBackground } from "./util.js";
+import { createLazyLoader, runInBackground } from "./util.js";
 import { createAccountHeader } from "./views/accountHeader.js";
 import { createDateFilter } from "./views/dateFilter.js";
 import { createDeferredDetailView } from "./views/detail/deferredDetailView.js";
@@ -60,6 +60,12 @@ import { createSubscriptionsView } from "./views/subscriptionsView.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
+
+/** Login reason shown when pressing Create event while nobody can post (#3). */
+export const LOGIN_TO_POST_REASON = "Log in to create an event.";
+
+/** Id of the app-password login method: its sessions get the "Dev login" badge. */
+const APP_PASSWORD_METHOD_ID = "app-password";
 
 /** The element whose presence means "this is the app page"; main.js starts the app there. */
 export const APP_ROOT_SELECTOR = "#list";
@@ -81,7 +87,8 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
 
 /**
  * The login dialog, as the views use it.
- * @typedef {{open(request?: {reason?: string}): Promise<void>}} LoginDialog
+ * @typedef {{open(request?: {reason?: string,
+ *   onLoggedIn?: () => (void|Promise<void>)}): Promise<void>}} LoginDialog
  */
 
 /**
@@ -341,31 +348,83 @@ function createListViews({ appConfig, geo, store, router, events }) {
 }
 
 /**
+ * The header's avatar lookups. The lookup code (login/accountAvatar.js) loads the first
+ * time someone is logged in, so it stays out of the page's first download.
+ * @param {import('./login/accountServerDiscovery.js').DiscoveryServices} atproto - where
+ *   to look avatars up
+ * @param {() => void} onFound - what to do once an avatar is found (redraw the header)
+ * @returns {{avatarFor(did: string|null|undefined): (string|null)}} - the avatar URL
+ *   when already known, else null (and the lookup starts)
+ */
+function createHeaderAvatars(atproto, onFound) {
+  let cache = null;
+  const loadCache = createLazyLoader(async () => {
+    const { createAvatarCache } = await import("./login/accountAvatar.js");
+    cache = createAvatarCache({ services: atproto, onFound });
+    return cache;
+  });
+  return {
+    avatarFor(did) {
+      if (!did) return null;
+      if (cache) return cache.avatarFor(did);
+      runInBackground(
+        loadCache().then((loaded) => loaded.avatarFor(did)),
+        "Loading the avatar",
+      );
+      return null;
+    },
+  };
+}
+
+/**
+ * Create event: open the form when the visitor can post (logged in, or demo mode);
+ * otherwise ask them to log in, then open it (#3: writing needs a login).
+ * @param {{writers: AppServices["writers"]}} services - who can post
+ * @param {LoginDialog} login - the login dialog
+ * @param {EventPanes["compose"]} compose - the compose form
+ * @returns {void}
+ */
+function composeOrLogIn({ writers }, login, compose) {
+  if (writers.current()) {
+    compose.open();
+    return;
+  }
+  login.open({
+    reason: LOGIN_TO_POST_REASON,
+    onLoggedIn: () => compose.open(),
+  });
+}
+
+/**
  * Build the account header (who is logged in, Log in / Log out, Create event).
  * @param {AppServices} services - from createServices
  * @param {LoginDialog} login - the login dialog
  * @param {EventPanes["compose"]} compose - the compose form
  * @returns {{render(): void}} - the header view
  */
-function createHeader(
-  { loginMethods, writers, router, signals },
-  login,
-  compose,
-) {
-  return createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
-    getState: () => ({
-      account: loginMethods.active,
-      isDemoMode: writers.isDemoMode,
-      canPost: Boolean(writers.current()),
-    }),
+function createHeader(services, login, compose) {
+  const { loginMethods, writers, router, signals, atproto } = services;
+  let header = null;
+  const avatars = createHeaderAvatars(atproto, () => header?.render());
+  header = createAccountHeader(findElement(VIEW_ROOT_SELECTORS.account), {
+    getState: () => {
+      const account = loginMethods.active;
+      return {
+        account,
+        avatarUrl: avatars.avatarFor(account?.did),
+        isDevLogin: account?.id === APP_PASSWORD_METHOD_ID,
+        isDemoMode: writers.isDemoMode,
+      };
+    },
     onLogin: () => login.open(),
     onLogout: async () => {
       await loginMethods.active?.logout();
       await signals.session.emit({ loggedIn: false });
     },
-    onCompose: () => compose.open(),
+    onCompose: () => composeOrLogIn(services, login, compose),
     onOpenSubscriptions: () => router.openSubscriptions(),
   });
+  return header;
 }
 
 /**
