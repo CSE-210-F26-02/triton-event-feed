@@ -36,6 +36,7 @@ import {
   withGroupNames,
 } from "./mockGroups.js";
 import { createMockIndex } from "./mockIndexer.js";
+import { searchMockPlaces } from "./mockPlaces.js";
 import {
   HTTP_STATUS,
   MILLISECONDS_PER_HOUR,
@@ -331,6 +332,19 @@ function devRecordResponse(requestInit, index) {
 }
 
 /**
+ * Answer GET /api/places: the sample places matching ?q= (stubs/mockPlaces.js), or the
+ * backend's 422 for a query too short to search.
+ * @param {URLSearchParams} searchParameters - the request's query string
+ * @returns {Response} - the matching places, or the 422
+ */
+function placesResponse(searchParameters) {
+  const { places, problem } = searchMockPlaces(searchParameters);
+  return places
+    ? respond(places)
+    : respond({ detail: problem }, HTTP_STATUS.UNPROCESSABLE_CONTENT);
+}
+
+/**
  * The mock's answer for each /api/* path.
  * @param {() => {events: object[], groups: object[]}} currentRecords - lists every
  *   event (with its group name) and group, saved changes included
@@ -356,6 +370,7 @@ function apiHandlers(currentRecords, index) {
     },
     "/api/group": (searchParameters) =>
       getGroupResponse(currentRecords(), searchParameters),
+    "/api/places": (searchParameters) => placesResponse(searchParameters),
     "/api/notifications": () => respond([]),
     "/api/notifications/stream-ticket": () => respond(MOCK_STREAM_TICKET),
     "/api/dev/records": (_searchParameters, requestInit) =>

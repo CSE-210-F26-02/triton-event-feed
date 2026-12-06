@@ -34,6 +34,7 @@ from api import (
     imports,
     meta,
     oauth,
+    places,
     service_identity,
     subscriptions,
 )
@@ -98,6 +99,7 @@ API_ROUTERS = (
     groups.router,
     subscriptions.router,
     imports.router,
+    places.router,
     dev.router,
     # Before the frontend mount, which would otherwise serve every path.
     oauth.router,

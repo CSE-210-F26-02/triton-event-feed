@@ -9,6 +9,7 @@ from config import (
     DEFAULT_EXPIRY_PURGE_DAYS,
     DEFAULT_ICAL_INTERVAL_SECONDS,
     DEFAULT_JETSTREAM_URL,
+    DEFAULT_PLACE_SEARCH_URL,
     Settings,
 )
 
@@ -31,6 +32,8 @@ BASE_TEST_SETTINGS = Settings(
     expiry_interval_seconds=DEFAULT_EXPIRY_INTERVAL_SECONDS,
     expiry_grace_seconds=DEFAULT_EXPIRY_GRACE_SECONDS,
     expiry_purge_days=DEFAULT_EXPIRY_PURGE_DAYS,
+    place_search_url=DEFAULT_PLACE_SEARCH_URL,
+    place_search_bounds=None,
 )
 
 

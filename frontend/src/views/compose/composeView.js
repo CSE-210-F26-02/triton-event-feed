@@ -34,6 +34,11 @@ import {
   readGroupReference,
 } from "./composeForm.js";
 import { editBaseFor, validateForm } from "./composeValidation.js";
+import { fillFormPosition } from "./formPosition.js";
+import {
+  createPlaceSearchRequest,
+  wirePlaceSuggestions,
+} from "./placeSuggestions.js";
 import {
   createLiveValidation,
   showErrors,
@@ -55,9 +60,6 @@ const COMPOSE_TITLES = Object.freeze({
   edit: "Edit event",
 });
 
-/** Digits after the decimal point kept from the device's location (about 10 cm). */
-const COORDINATE_DECIMAL_PLACES = 6;
-
 /** Descriptions of the background tasks, for runInBackground's error log. */
 const BACKGROUND_TASK_NAMES = Object.freeze({
   save: "Saving the event",
@@ -76,6 +78,9 @@ const DELETE_FAILED_PREFIX = "Could not delete: ";
  * @property {(authorDid: string) => Promise<object[]>} [listOwnGroups] - the groups an
  *   account created (#17), offered in the group choice
  * @property {{request(): Promise<{lat: number, lng: number}>}} [geo] - device location
+ * @property {(query: string) => Promise<unknown>} [searchPlaces] - places in the
+ *   campus whose name matches what was typed (GET /api/places), suggested for the
+ *   location name
  * @property {(saved: object) => void} [onSaved] - called with the saved event
  * @property {(uri: string) => void} [onDeleted] - called with the deleted event's uri
  * @property {(message: string, options?: object) => void} toast - shows a message
@@ -106,9 +111,7 @@ const DELETE_FAILED_PREFIX = "Could not delete: ";
 export async function fillDeviceLocation(form, status, geo) {
   if (typeof geo?.request !== "function") return;
   try {
-    const position = await geo.request();
-    form.elements.lat.value = position.lat.toFixed(COORDINATE_DECIMAL_PLACES);
-    form.elements.lng.value = position.lng.toFixed(COORDINATE_DECIMAL_PLACES);
+    fillFormPosition(form, await geo.request());
   } catch (error) {
     status.textContent = error?.message ?? String(error);
   }
@@ -216,7 +219,8 @@ function startSaving(context, formState) {
 }
 
 /**
- * Connect the form's submit, Cancel, "Use my location" and Delete buttons.
+ * Connect the form's submit, Cancel, "Use my location" and Delete buttons, and the
+ * location name's place suggestions.
  * @param {ComposeContext} context - the dialog's dependencies
  * @param {ComposeFormState} formState - the open form
  * @returns {void}
@@ -232,6 +236,11 @@ function wireFormActions(context, formState) {
     await fillDeviceLocation(form, status, context.geo);
     liveValidation.refresh();
   };
+  wirePlaceSuggestions({
+    form,
+    searchPlaces: context.searchPlaces,
+    onPlacePicked: () => liveValidation.refresh(),
+  });
   const deleteButton = form.querySelector("[data-action=delete]");
   if (deleteButton)
     wireDeleteConfirmation({
@@ -318,13 +327,15 @@ export function openComposeForm(context, event = null) {
  * Create the compose dialog controller.
  * @param {{getWriter: () => object|null, geo?: {request(): Promise<{lat: number, lng: number}>},
  *   listOwnGroups?: (authorDid: string) => Promise<object[]>,
+ *   api?: {getJson: (path: string, params?: object) => Promise<{data: unknown}>},
  *   onSaved?: (saved: {uri: string, cid?: string, record: object, isNew: boolean}) => void,
  *   onDeleted?: (uri: string) => void,
  *   toast?: (message: string, options?: object) => void,
  *   confirmImpl?: (message: string) => boolean}} dependencies - `onSaved` gets the
  *   written record's address (uri) and fingerprint (cid), the record itself and whether
- *   it is a new event, so the app can show it before it is indexed. `confirmImpl` asks
- *   before discarding unsaved changes (deleting asks in the page).
+ *   it is a new event, so the app can show it before it is indexed. `api` (the
+ *   AppView client) is asked for places to suggest for the location name. `confirmImpl` asks before discarding
+ *   unsaved changes (deleting asks in the page).
  * @returns {{open(event?: object|null): void, remove(event: object): Promise<void>,
  *   element: HTMLDialogElement}} - the compose view: opens the form, deletes an event
  */
@@ -332,6 +343,7 @@ export function createComposeView({
   getWriter,
   geo,
   listOwnGroups,
+  api,
   onSaved,
   onDeleted,
   toast = () => {},
@@ -346,6 +358,7 @@ export function createComposeView({
     getWriter,
     geo,
     listOwnGroups,
+    searchPlaces: createPlaceSearchRequest(api),
     onSaved,
     onDeleted,
     toast: toast ?? (() => {}),

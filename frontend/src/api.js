@@ -368,6 +368,15 @@ export function createApi({
      * @returns {Promise<GetResult>} - the GroupView (404 when it is not indexed)
      */
     getGroup: (uri) => get(client, "/api/group", { uri }),
+    /**
+     * GET any AppView path. For endpoints only a lazily loaded view uses (such as the
+     * compose form's place search, views/compose/placeSuggestions.js): the view keeps
+     * the path, so its code stays out of the app's first download.
+     * @param {string} path - the path, e.g. "/api/places"
+     * @param {Record<string, unknown>} [params] - the query string's values
+     * @returns {Promise<GetResult>} - the answer, as for the endpoints above
+     */
+    getJson: (path, params) => get(client, path, params),
     // Subscriptions (#19) are app.communitymap.subscription records on the user's PDS
     // (see records/accountWriter.js and subscriptions/subscriptionStore.js), so there
     // are no subscription endpoints here.

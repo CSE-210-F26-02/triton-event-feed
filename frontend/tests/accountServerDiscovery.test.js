@@ -8,6 +8,7 @@ import {
   PDS_SERVICE_TYPE,
   didDocumentUrl,
   findAccountPds,
+  accountFromProfileLink,
   normalizeLoginIdentifier,
   pdsUrlFromDidDocument,
   resolveHandle,
@@ -55,6 +56,30 @@ describe("normalizeLoginIdentifier", () => {
   it("drops surrounding spaces and a leading @", () => {
     expect(normalizeLoginIdentifier(" @alice.test ")).toBe("alice.test");
     expect(normalizeLoginIdentifier("did:plc:x")).toBe("did:plc:x");
+  });
+
+  it("takes the handle or DID out of a pasted profile link", () => {
+    expect(
+      normalizeLoginIdentifier(
+        " https://bsky.app/profile/tigerplayspc.bsky.social ",
+      ),
+    ).toBe("tigerplayspc.bsky.social");
+    expect(
+      normalizeLoginIdentifier("https://bsky.app/profile/did:plc:x/post/3k"),
+    ).toBe("did:plc:x");
+    expect(
+      normalizeLoginIdentifier("http://deer.social/profile/%40alice.test"),
+    ).toBe("alice.test");
+  });
+
+  it("leaves other URLs to the login, such as an account server's address", () => {
+    expect(normalizeLoginIdentifier("https://bsky.social")).toBe(
+      "https://bsky.social",
+    );
+    expect(accountFromProfileLink("https://bsky.app/search/alice")).toBeNull();
+    expect(accountFromProfileLink("https://bsky.app/profile/")).toBeNull();
+    expect(accountFromProfileLink("ftp://bsky.app/profile/alice")).toBeNull();
+    expect(accountFromProfileLink("alice.bsky.social")).toBeNull();
   });
 
   it("turns nothing into an empty name", () => {

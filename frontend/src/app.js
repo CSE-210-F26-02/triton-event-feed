@@ -232,6 +232,7 @@ function createComposePane({ api, geo, toast, signals, writers }, groupPage) {
             (await api.listGroupRecords(authorDid)).data,
             groupPage.createdGroupsBy(authorDid),
           ),
+        api,
         toast,
         onSaved: (savedEvent) =>
           runInBackground(

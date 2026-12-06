@@ -63,6 +63,11 @@ def success_schema(openapi_document: dict, path: str, method: str) -> dict:
         ),
         ("/api/group", "get", {"$ref": "#/components/schemas/GroupView"}),
         (
+            "/api/places",
+            "get",
+            {"items": {"$ref": "#/components/schemas/PlaceSuggestion"}},
+        ),
+        (
             "/api/notifications",
             "get",
             {"items": {"$ref": "#/components/schemas/Notification"}},

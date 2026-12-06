@@ -1,0 +1,79 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2361707, 32.8796593] },
+      "properties": {
+        "osm_type": "W",
+        "osm_id": 46301234,
+        "osm_key": "building",
+        "osm_value": "university",
+        "type": "house",
+        "name": "Price Center",
+        "street": "Lyman Lane",
+        "city": "San Diego",
+        "countrycode": "US"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2373033, 32.8795545] },
+      "properties": {
+        "osm_key": "natural",
+        "osm_value": "water",
+        "type": "other",
+        "name": "Price Center Fountain"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2371159, 32.8799093] },
+      "properties": {
+        "osm_key": "amenity",
+        "osm_value": "cinema",
+        "type": "house",
+        "name": "  Price Center Theater ",
+        "housenumber": "9500",
+        "street": "Gilman Drive"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2373033, 32.8795545] },
+      "properties": {
+        "osm_key": "amenity",
+        "osm_value": "fountain",
+        "type": "house",
+        "name": "price center fountain",
+        "street": "Price Center Plaza"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.16, 32.71] },
+      "properties": { "osm_value": "restaurant", "name": "Price Center Cafe Downtown" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2365, 32.8797] },
+      "properties": { "osm_value": "bench", "name": "   " }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "LineString", "coordinates": [[-117.236, 32.879], [-117.237, 32.88]] },
+      "properties": { "name": "Price Center Walkway" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": ["-117.236", 32.879] },
+      "properties": { "name": "Price Center Text Coordinates" }
+    },
+    "not a feature",
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-117.2357, 32.8802] },
+      "properties": "not properties"
+    }
+  ]
+}
