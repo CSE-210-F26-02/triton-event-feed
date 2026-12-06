@@ -12,9 +12,6 @@
  * Unlike the `?mock` demo PDS (frontend/src/stubs/mockPds.js), which takes any
  * password, this one refuses a wrong app password and can be switched off, so the
  * failure messages can be checked too.
- *
- * The login stories run against the real local PDS (localPds/) where it runs; this
- * fake stands in for it on Windows, where it does not (see passwordAccount.js).
  */
 
 /** The seeded test account. Its app password is test-only and unlocks nothing real. */

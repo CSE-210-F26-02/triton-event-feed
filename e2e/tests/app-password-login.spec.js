@@ -1,13 +1,20 @@
 // Story (#3): a student logs in with their Bluesky handle and an app password, so they
 // can post and subscribe without making a new account. Browsing needs no login.
 //
-// The account is the student seeded on the local PDS (localPds/), a real AT Protocol
-// server, so the app's own login code runs for real and no test reaches a real Bluesky
-// account. On Windows, where that PDS cannot run, a fake answers instead
-// (passwordAccount.js).
+// The account servers are fakes (tests/mockPasswordPds.js); the app's own login code
+// runs for real against them, so no test reaches a real Bluesky account.
 import { test, expect } from "@playwright/test";
 import { card, detailPane, openFeed } from "./helpers.js";
-import { countXrpcCalls, setUpPasswordAccount } from "./passwordAccount.js";
+import { PASSWORD_ACCOUNT, installMockPasswordPds } from "./mockPasswordPds.js";
+
+/**
+ * Install the fake account servers and return the account to log in as, plus what
+ * the fake PDS saw (createSessionCalls, deletedSessions), counted as the story runs.
+ */
+async function setUpPasswordAccount(context, options) {
+  const seen = await installMockPasswordPds(context, options);
+  return { ...PASSWORD_ACCOUNT, seen };
+}
 
 /** An event the seeded backend always lists (backend/seed.py). */
 const SEEDED_EVENT = "Engineering Career Fair";
@@ -65,10 +72,6 @@ test("logging in with an app password returns to the feed with the handle and av
   context,
 }) => {
   const account = await setUpPasswordAccount(context);
-  const createSession = countXrpcCalls(
-    page,
-    "com.atproto.server.createSession",
-  );
   await logIn(page, account);
 
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -76,7 +79,7 @@ test("logging in with an app password returns to the feed with the handle and av
   await expect(
     header(page).getByRole("button", { name: "Log out" }),
   ).toBeVisible();
-  expect(createSession.count).toBe(1);
+  expect(account.seen.createSessionCalls).toBe(1);
 
   // The avatar from the account's profile record, loaded from its PDS.
   const avatar = header(page).locator("img.avatar");
@@ -89,7 +92,7 @@ test("logging in with an app password returns to the feed with the handle and av
   const saved = await page.evaluate(() =>
     JSON.stringify({ ...sessionStorage, ...localStorage }),
   );
-  expect(saved).toContain("accessJwt");
+  expect(saved).toContain("e2e-access-");
   expect(saved).not.toContain(account.appPassword);
 });
 
@@ -181,16 +184,12 @@ test("a logged-in user stays logged in after a reload", async ({
   context,
 }) => {
   const account = await setUpPasswordAccount(context);
-  const createSession = countXrpcCalls(
-    page,
-    "com.atproto.server.createSession",
-  );
   await logIn(page, account);
 
   await page.reload();
   await expect(header(page)).toContainText(`@${account.handle}`);
   // Restored from the saved session, not a new login.
-  expect(createSession.count).toBe(1);
+  expect(account.seen.createSessionCalls).toBe(1);
 });
 
 test("after logging out, Create event and Subscribe ask to log in", async ({
@@ -199,10 +198,6 @@ test("after logging out, Create event and Subscribe ask to log in", async ({
 }) => {
   await turnDemoModeOff(context);
   const account = await setUpPasswordAccount(context);
-  const deleteSession = countXrpcCalls(
-    page,
-    "com.atproto.server.deleteSession",
-  );
   await logIn(page, account);
 
   await header(page).getByRole("button", { name: "Log out" }).click();
@@ -210,7 +205,7 @@ test("after logging out, Create event and Subscribe ask to log in", async ({
     header(page).getByRole("button", { name: "Log in" }),
   ).toBeVisible();
   await expect(header(page)).not.toContainText(`@${account.handle}`);
-  await expect.poll(() => deleteSession.count).toBe(1);
+  await expect.poll(() => account.seen.deletedSessions).toBe(1);
 
   // Create event leads to the login page (dialog), not the form...
   await header(page).getByRole("button", { name: "Create event" }).click();

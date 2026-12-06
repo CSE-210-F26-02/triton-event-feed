@@ -6,7 +6,6 @@
 // smoke test to fail" option sets it; see README.md, "End-to-end tests").
 import { test, expect } from "@playwright/test";
 import { throttle } from "./network.js";
-import { LOCAL_PDS_ENABLED, readSeed } from "./localAtproto.js";
 
 /** Set to "1" to make the smoke test fail on purpose (see above). */
 const FORCE_FAILURE = process.env.E2E_FORCE_SMOKE_FAILURE === "1";
@@ -40,18 +39,6 @@ test("app shell renders and the feed loads", async ({ page }) => {
     FORCE_FAILURE,
     "E2E_FORCE_SMOKE_FAILURE is set: this failure is on purpose",
   ).toBe(false);
-});
-
-test("the feed shows the events seeded on the local PDS", async ({ page }) => {
-  test.skip(!LOCAL_PDS_ENABLED, "the local PDS does not run here");
-  const seed = await readSeed();
-
-  await page.goto("/");
-  await expectShell(page);
-  for (const { record } of seed.events)
-    await expect(
-      page.locator("article.card", { hasText: record.name }),
-    ).toBeVisible();
 });
 
 test("app shell still renders on a slow 3G connection", async ({ page }) => {

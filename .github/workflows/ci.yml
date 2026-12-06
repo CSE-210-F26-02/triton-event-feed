@@ -92,10 +92,6 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts
-      # The local PDS (@atproto/dev-env, see localPds/) stores accounts in SQLite. Its
-      # driver's install script is the only one the stories need: it fetches the
-      # prebuilt binary for this Node version.
-      - run: npm rebuild better-sqlite3
       # The stories follow the app's lint rules (e2e/eslint.config.js reads them from
       # frontend/lintRules.js) and its Prettier formatting.
       - run: npm run lint
@@ -106,7 +102,6 @@ jobs:
       # npm scripts run the locally installed (package-lock pinned) Playwright,
       # unlike npx, which could fetch and run a package on demand.
       - run: npm run install-browsers
-      # Playwright also starts the local AT Protocol network (localPds/network.js).
       - run: npm test
         env:
           PYTHON: python
