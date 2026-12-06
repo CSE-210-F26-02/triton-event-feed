@@ -66,6 +66,22 @@ describe("accountHeader", () => {
     expect(avatar.getAttribute("alt")).toBe(""); // the handle beside it names the account
   });
 
+  it("shows the handle's first letter when the avatar file fails to load", () => {
+    const items = accountHeaderItems(
+      {
+        account: { did: "did:plc:host", handle: "host.test" },
+        avatarUrl: "https://pds.test/xrpc/com.atproto.sync.getBlob?cid=gone",
+        isDemoMode: false,
+      },
+      mockActions(),
+    );
+    items[0].querySelector("img.avatar").dispatchEvent(new Event("error"));
+    expect(items[0].querySelector("img.avatar")).toBeNull();
+    expect(items[0].querySelector(".avatar--initial").dataset.initial).toBe(
+      "H",
+    );
+  });
+
   it("shows the handle's first letter until the avatar is known", () => {
     const items = accountHeaderItems(
       {

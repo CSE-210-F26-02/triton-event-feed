@@ -59,15 +59,26 @@ const headerButton = (label, className, onClick, extraProps = {}) =>
  * @returns {HTMLElement} - an <img>, or the placeholder <span>
  */
 function accountPicture(account, avatarUrl) {
-  if (avatarUrl)
-    return createElementTree("img", {
-      class: "avatar",
-      src: avatarUrl,
-      alt: "",
-      width: "28",
-      height: "28",
-      referrerpolicy: "no-referrer",
-    });
+  if (!avatarUrl) return initialPicture(account);
+  return createElementTree("img", {
+    class: "avatar",
+    src: avatarUrl,
+    alt: "",
+    width: "28",
+    height: "28",
+    referrerpolicy: "no-referrer",
+    // The profile named an avatar but the file didn't load: show the letter instead.
+    onerror: (event) =>
+      event.currentTarget.replaceWith(initialPicture(account)),
+  });
+}
+
+/**
+ * The placeholder picture: a circle with the handle's first letter (from CSS).
+ * @param {{did: string, handle?: string|null}} account - the logged-in account
+ * @returns {HTMLSpanElement} - the placeholder
+ */
+function initialPicture(account) {
   const name = account.handle ?? account.did;
   return createElementTree("span", {
     class: "avatar avatar--initial",

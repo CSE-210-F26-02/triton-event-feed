@@ -31,6 +31,8 @@ export const LOGIN_FAILURE_MESSAGES = Object.freeze({
     "That app password didn't work. Check it, or create a new one in Bluesky's settings.",
   needsAppPassword:
     "This account asked for an email code, which means a main password was used. Log in with an app password instead.",
+  rateLimited:
+    "Bluesky is getting too many login attempts right now. Wait a minute and try again.",
 });
 
 /** From this HTTP status up, a refusal means "the server is down", not "you got it wrong". */
@@ -38,6 +40,9 @@ const SERVER_ERROR_STATUS = 500;
 
 /** HTTP status of a refused login (wrong identifier or password). */
 const UNAUTHORIZED_STATUS = 401;
+
+/** HTTP status of "too many requests": wait and retry, nothing was typed wrong. */
+const RATE_LIMITED_STATUS = 429;
 
 /**
  * Names of the session library's errors for a PDS that could not be reached, or that
@@ -71,13 +76,15 @@ export class LoginError extends Error {
 
 /**
  * Why finding the account's PDS failed: no such handle, the directory could not be
- * reached (fetch rejects with a TypeError, or the server answered 5xx), or the
- * account's DID document names no PDS.
+ * reached (fetch rejects with a TypeError, or the server answered 5xx), too many
+ * requests (429), or the account's DID document names no PDS.
  * @param {unknown} error - what findAccountPds threw
  * @returns {keyof typeof LOGIN_FAILURE_MESSAGES|null} - the cause, or null when the
  *   failure is not one of these
  */
 export function lookupFailureCode(error) {
+  if (error instanceof XrpcError && error.status === RATE_LIMITED_STATUS)
+    return "rateLimited";
   if (error instanceof XrpcError)
     return error.status >= SERVER_ERROR_STATUS
       ? "directoryUnreachable"
@@ -100,6 +107,7 @@ export function sessionFailureCode(error) {
   if (!(error instanceof XrpcError)) return null;
   if (error.status >= SERVER_ERROR_STATUS) return "pdsUnreachable";
   if (error.status === UNAUTHORIZED_STATUS) return "wrongPassword";
+  if (error.status === RATE_LIMITED_STATUS) return "rateLimited";
   return null;
 }
 

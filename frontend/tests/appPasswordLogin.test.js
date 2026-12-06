@@ -724,6 +724,19 @@ describe("AppPasswordLogin: login failures say what to do (#3)", () => {
       "directoryUnreachable",
     ],
     [
+      "rate-limited handle resolvers",
+      {
+        [RESOLVE_URL]: refusal(429, "RateLimitExceeded"),
+        [SECOND_RESOLVE_URL]: refusal(429, "RateLimitExceeded"),
+      },
+      "rateLimited",
+    ],
+    [
+      "a rate-limited PDS",
+      { [CREATE_SESSION_URL]: refusal(429, "RateLimitExceeded") },
+      "rateLimited",
+    ],
+    [
       "a DID document without a PDS",
       { [PLC_URL]: () => pdsResponse({ id: ALICE_DID, service: [] }) },
       "noPds",

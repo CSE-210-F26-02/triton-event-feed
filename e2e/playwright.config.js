@@ -17,7 +17,8 @@ export default defineConfig({
   fullyParallel: false, // stories share one seeded backend
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  // The HTML report is written on every run, so `npm run report` works locally too.
+  reporter: [["list"], ["html", { open: "never" }]],
   use: {
     baseURL: APP_ORIGIN,
     serviceWorkers: "block", // the offline story opts back in
