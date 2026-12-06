@@ -956,6 +956,31 @@ textarea {
   color: var(--muted);
 }
 
+/* The logged-in account in the header: its avatar (or first letter) and handle. */
+.account-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.avatar {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.avatar--initial {
+  display: inline-grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid currentColor;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.avatar--initial::before {
+  content: attr(data-initial);
+}
+
 .notice {
   padding: 0.75rem 1rem;
   border-radius: var(--control-radius);

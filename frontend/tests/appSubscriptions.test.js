@@ -22,6 +22,21 @@ const { start } = await import("../src/app.js");
 const html = readFileSync(resolve(__dirname, "../index.html"), "utf8");
 const flush = () => new Promise((resolveFlush) => setTimeout(resolveFlush, 0));
 
+/**
+ * How long a step may take before the test fails. Each test boots the whole app and
+ * lazily loads the login dialog; when the full suite runs in parallel that can take
+ * longer than vi.waitFor's default of 1 s, so these tests failed only under load.
+ */
+const STEP_TIMEOUT_MS = 5000;
+
+/**
+ * vi.waitFor with STEP_TIMEOUT_MS.
+ * @template T
+ * @param {() => T} check - retried until it stops throwing
+ * @returns {Promise<T>} - what the check returned
+ */
+const waitFor = (check) => vi.waitFor(check, { timeout: STEP_TIMEOUT_MS });
+
 const HANDLE = "larry.test";
 /** Mock events (stubs/mockApi.js): one upcoming, one already ended. */
 const UPCOMING_HASH = "#/event/did:plc:mockacm0000000/mock-hackathon";
@@ -91,7 +106,7 @@ async function bootMockApp(
  * first use (createDeferredView), so this waits for it to appear.
  */
 async function submitLogin(handle = HANDLE, password = "app-password") {
-  const passwordInput = await vi.waitFor(() => {
+  const passwordInput = await waitFor(() => {
     const input = findElement("dialog input[type=password]");
     if (!input) throw new Error("the login dialog is still loading");
     return input;
@@ -100,7 +115,7 @@ async function submitLogin(handle = HANDLE, password = "app-password") {
   form.elements.handle.value = handle;
   form.elements.password.value = password;
   form.dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(findElement("#account").textContent).toContain(handle),
   );
 }
@@ -121,7 +136,7 @@ async function navigateTo(hash) {
 }
 
 const waitForLabel = (label) =>
-  vi.waitFor(() => expect(subscribeButton()?.textContent).toBe(label));
+  waitFor(() => expect(subscribeButton()?.textContent).toBe(label));
 
 describe("subscriptions in the app (#19, ?mock)", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -136,7 +151,7 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     expect(subscribeButton().getAttribute("aria-pressed")).toBe("true");
 
     findElement("#account [data-action=my-subscriptions]").click();
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         subscriptionsCards().map((heading) => heading.textContent),
       ).toEqual([UPCOMING_TITLE]),
@@ -186,7 +201,7 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     await waitForLabel(SUBSCRIBE_LABEL);
 
     await navigateTo("#/subscriptions");
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(findElement("#panel-subscriptions .empty")).not.toBeNull(),
     );
     expect(subscriptionsCards()).toHaveLength(0);
@@ -200,9 +215,9 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     subscribeButton().click();
     await waitForLabel(SUBSCRIBED_LABEL);
     await navigateTo("#/subscriptions");
-    await vi.waitFor(() => expect(subscriptionsCards()).toHaveLength(1));
+    await waitFor(() => expect(subscriptionsCards()).toHaveLength(1));
     findElement("#panel-subscriptions [data-action=subscribe]").click();
-    await vi.waitFor(() => expect(subscriptionsCards()).toHaveLength(0));
+    await waitFor(() => expect(subscriptionsCards()).toHaveLength(0));
   });
 
   it("My subscriptions opens a listed event, and Back returns to the map", async () => {
@@ -213,15 +228,15 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     subscribeButton().click();
     await waitForLabel(SUBSCRIBED_LABEL);
     await navigateTo("#/subscriptions");
-    await vi.waitFor(() => expect(subscriptionsCards()).toHaveLength(1));
+    await waitFor(() => expect(subscriptionsCards()).toHaveLength(1));
     findElement("#panel-subscriptions .card__title button").click();
-    await vi.waitFor(() => expect(location.hash).toBe(UPCOMING_HASH));
+    await waitFor(() => expect(location.hash).toBe(UPCOMING_HASH));
 
     await navigateTo("#/subscriptions");
     [...findElement("#panel-subscriptions").querySelectorAll("button")]
       .find((button) => button.textContent.includes("Back"))
       .click();
-    await vi.waitFor(() => expect(location.hash).toBe(""));
+    await waitFor(() => expect(location.hash).toBe(""));
     expect(findElement("#panel-subscriptions").hidden).toBe(true);
     expect(findElement("#panel-map").hidden).toBe(false);
   });
@@ -247,7 +262,7 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     card.querySelector("[data-action=subscribe]").click();
     await flush();
     await submitLogin();
-    await vi.waitFor(() => expect(location.hash).toBe(UPCOMING_HASH));
+    await waitFor(() => expect(location.hash).toBe(UPCOMING_HASH));
     await waitForLabel(SUBSCRIBED_LABEL);
   });
 
@@ -267,7 +282,7 @@ describe("subscriptions in the app (#19, ?mock)", () => {
     await bootMockApp();
     await logInFromHeader();
     await navigateTo(ENDED_HASH);
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(findElement("#panel-detail .detail__ended")).not.toBeNull(),
     );
     expect(subscribeButton()).toBeNull();

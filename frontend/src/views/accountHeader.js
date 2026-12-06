@@ -1,7 +1,8 @@
 /**
- * The account area of the page header: who is logged in, and the buttons that go with
- * it (Log in / Log out, My subscriptions, New group, Create event, and a "Demo mode"
- * badge).
+ * The account area of the page header: who is logged in (their avatar and handle), and
+ * the buttons that go with it (Log in / Log out, My subscriptions, New group, Create
+ * event), plus a "Demo mode" badge and, for an app-password session, a "Dev login"
+ * badge (#3).
  *
  * It only draws; what each button does is passed in, so this view knows nothing about
  * login methods, the router or the compose form.
@@ -12,21 +13,29 @@ import { createElementTree } from "../dom.js";
 /** Tooltip of the badge shown while posting goes to the local dev index. */
 const DEMO_MODE_TITLE = "Posts go to the local dev index only";
 
+/** Badge and tooltip shown while logged in with an app password (#3). */
+export const DEV_LOGIN_LABEL = "Dev login";
+export const DEV_LOGIN_TITLE =
+  "Logged in with an app password: a temporary developer login until Bluesky login (OAuth) replaces it";
+
 /**
  * @typedef {object} AccountHeaderState
  * @property {{did: string, handle?: string|null}|null} account - the logged-in
  *   account, or null when logged out
+ * @property {string|null} [avatarUrl] - the account's profile picture, when known
+ * @property {boolean} [isDevLogin] - true when the session is an app-password login
  * @property {boolean} isDemoMode - true when logged-out users can post to the dev index
- * @property {boolean} canPost - true when "New group" and "Create event" should be
- *   offered
+ * @property {boolean} [canPost] - true when the visitor can post: "New group" is
+ *   offered only then ("Create event" is always offered, and asks to log in first)
  */
 
 /**
  * @typedef {object} AccountHeaderActions
  * @property {() => void} onLogin - opens the login dialog
  * @property {() => (void|Promise<void>)} onLogout - logs the account out
- * @property {() => void} onCompose - opens the "Create event" form
- * @property {() => void} onCreateGroup - opens the "New group" form (#17)
+ * @property {() => void} onCompose - opens the "Create event" form (or, while it
+ *   cannot post, asks to log in first)
+ * @property {() => void} [onCreateGroup] - opens the "New group" form (#17)
  * @property {() => void} onOpenSubscriptions - opens the My subscriptions page (#19)
  */
 
@@ -46,25 +55,75 @@ const headerButton = (label, className, onClick, extraProps = {}) =>
   );
 
 /**
- * Header items while logged in: the handle, My subscriptions and Log out.
+ * The account's picture: its avatar, or (while none is known) a circle with the
+ * handle's first letter. The letter comes from CSS (data-initial), so it is not part
+ * of the header's text; the handle next to it already names the account.
+ * @param {{did: string, handle?: string|null}} account - the logged-in account
+ * @param {string|null|undefined} avatarUrl - the avatar's URL, when known
+ * @returns {HTMLElement} - an <img>, or the placeholder <span>
+ */
+function accountPicture(account, avatarUrl) {
+  if (!avatarUrl) return initialPicture(account);
+  return createElementTree("img", {
+    class: "avatar",
+    src: avatarUrl,
+    alt: "",
+    width: "28",
+    height: "28",
+    referrerpolicy: "no-referrer",
+    // The profile named an avatar but the file didn't load: show the letter instead.
+    onerror: (event) =>
+      event.currentTarget.replaceWith(initialPicture(account)),
+  });
+}
+
+/**
+ * The placeholder picture: a circle with the handle's first letter (from CSS).
+ * @param {{did: string, handle?: string|null}} account - the logged-in account
+ * @returns {HTMLSpanElement} - the placeholder
+ */
+function initialPicture(account) {
+  const name = account.handle ?? account.did;
+  return createElementTree("span", {
+    class: "avatar avatar--initial",
+    "aria-hidden": "true",
+    dataset: { initial: name.charAt(0).toUpperCase() },
+  });
+}
+
+/**
+ * Header items while logged in: the avatar and handle, a "Dev login" badge for an
+ * app-password session, My subscriptions and Log out.
  * My subscriptions is a real <button> like every other header action, so it styles,
  * wraps and behaves like one; the page still has a shareable route.
- * @param {{did: string, handle?: string|null}} account - the logged-in account
+ * @param {AccountHeaderState} state - the logged-in state (account is set)
  * @param {AccountHeaderActions} actions - what the buttons do
  * @returns {HTMLElement[]} - the items, in display order
  */
-function loggedInItems(account, actions) {
-  return [
+function loggedInItems({ account, avatarUrl, isDevLogin }, actions) {
+  const items = [
     createElementTree(
       "span",
-      { class: "muted" },
+      { class: "account-identity muted" },
+      accountPicture(account, avatarUrl),
       `@${account.handle ?? account.did}`,
     ),
+  ];
+  if (isDevLogin)
+    items.push(
+      createElementTree(
+        "span",
+        { class: "badge", title: DEV_LOGIN_TITLE, dataset: { devLogin: "" } },
+        DEV_LOGIN_LABEL,
+      ),
+    );
+  items.push(
     headerButton("My subscriptions", "button", actions.onOpenSubscriptions, {
       dataset: { action: "my-subscriptions" },
     }),
     headerButton("Log out", "button", actions.onLogout),
-  ];
+  );
+  return items;
 }
 
 /**
@@ -88,22 +147,25 @@ function loggedOutItems(isDemoMode, actions) {
 }
 
 /**
- * Build every item of the account area for one state.
- * @param {AccountHeaderState} state - who is logged in and what they may do
+ * Build every item of the account area for one state. Create event is always offered:
+ * a visitor who cannot post yet is asked to log in when they press it (see app.js).
+ * @param {AccountHeaderState} state - who is logged in
  * @param {AccountHeaderActions} actions - what the buttons do
  * @returns {HTMLElement[]} - the items, in display order
  */
 export function accountHeaderItems(state, actions) {
   const items = state.account
-    ? loggedInItems(state.account, actions)
+    ? loggedInItems(state, actions)
     : loggedOutItems(state.isDemoMode, actions);
-  if (state.canPost)
+  if (state.canPost && actions.onCreateGroup)
     items.push(
       headerButton("New group", "button", actions.onCreateGroup, {
         dataset: { action: "new-group" },
       }),
-      headerButton("Create event", "button button--primary", actions.onCompose),
     );
+  items.push(
+    headerButton("Create event", "button button--primary", actions.onCompose),
+  );
   return items;
 }
 

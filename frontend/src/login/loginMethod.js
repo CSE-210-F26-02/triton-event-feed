@@ -1,5 +1,6 @@
 /**
- * LoginMethod: the interface every way of logging in implements.
+ * LoginMethod: the interface every way of logging in implements (the "AuthProvider"
+ * interface issue #3 asks for, so OAuth (#4) and app passwords are interchangeable).
  *
  * The app supports several login methods (today: Bluesky OAuth and app password). Each is
  * a subclass of LoginMethod, so the rest of the app (the login dialog, the account
@@ -35,12 +36,16 @@
  * @property {string} [autocomplete] browser autofill hint, e.g. "username"
  * @property {string} [placeholder] example value
  * @property {string} [hint] help text shown under the label
+ * @property {{href: string, text: string}} [hintLink] a link shown after the hint
+ *   (opens in a new tab), e.g. where to create an app password
  */
 
 /**
  * What a method's tab in the login dialog shows and says.
  * @typedef {object} LoginForm
  * @property {string} tabLabel name of the tab, e.g. "Bluesky"
+ * @property {string} [notice] a note shown above the fields, e.g. that the method is a
+ *   temporary developer login
  * @property {LoginField[]} fields the inputs, in order
  * @property {string} submitLabel text of the submit button
  * @property {string} submittingMessage status shown while login() runs

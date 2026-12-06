@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:e2e": "playwright test",
+    "test:smoke": "playwright test smoke",
     "install-browsers": "playwright install --with-deps chromium",
     "report": "playwright show-report",
     "lint": "eslint .",

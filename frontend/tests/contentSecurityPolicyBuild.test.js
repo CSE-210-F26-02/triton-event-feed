@@ -117,10 +117,11 @@ describe("buildContentSecurityPolicy", () => {
     ]);
   });
 
-  it("allows map images and the connections login needs, and nothing else", () => {
+  it("allows map images, avatars and the connections login needs, and nothing else", () => {
     expect(policy["img-src"]).toEqual([
       "'self'",
       "data:", // Leaflet's empty tile image
+      "https:", // the user's avatar, on their own PDS
       "https://unpkg.com/leaflet@1.9.4/dist/images/",
       "https://tile.openstreetmap.org",
     ]);
@@ -141,7 +142,7 @@ describe("buildContentSecurityPolicy", () => {
     );
     expect(withOtherApi["connect-src"]).toContain("http://127.0.0.1:8000");
     expect(withOtherApi["script-src"]).toEqual(["'self'"]);
-    expect(withOtherApi["img-src"]).toEqual(["'self'", "data:"]);
+    expect(withOtherApi["img-src"]).toEqual(["'self'", "data:", "https:"]);
   });
 });
 
