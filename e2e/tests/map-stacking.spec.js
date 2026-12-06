@@ -172,7 +172,7 @@ test.describe(`${LAPTOP_SCREEN_SIZE.width}px wide toast`, () => {
     const detail = await openEventWithMapDetail(page);
     // "Copy link" pops up a toast; going back to the map leaves it on screen.
     await detail.getByRole("button", { name: "Copy link" }).click();
-    await detail.getByRole("button", { name: "← Back to map" }).click();
+    await detail.getByRole("button", { name: "Back", exact: true }).click();
     const eventsMap = page.locator(".events-map .leaflet-container");
     await eventsMap.waitFor();
     const toast = page.locator(".toast").first();
