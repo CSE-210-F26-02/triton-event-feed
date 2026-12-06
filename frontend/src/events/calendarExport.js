@@ -26,6 +26,19 @@ const ICS_UID_DOMAIN = "triton-event-feed";
 /** Longest file-name stem taken from the event name, and the fallback stem. */
 const FILENAME_MAX_LENGTH = 60;
 const FALLBACK_FILENAME = "event";
+
+/** Characters a file name may not contain, in runs (each run becomes one dash). */
+const UNSAFE_FILENAME_CHARACTERS = /[^a-z0-9]+/g;
+/** The separator that replaces each run of unsafe characters in a file name. */
+const FILENAME_WORD_SEPARATOR = "-";
+/**
+ * Dashes at the start or end of a file name. The lookbehind starts the trailing match
+ * only at the first dash of a run, so the dashes are not rescanned from each one
+ * (linear, not quadratic, time).
+ */
+const EDGE_DASHES = /^-+|(?<!-)-+$/g;
+/** Dashes at the end of a file name (left when cutting it short splits a word gap). */
+const TRAILING_DASHES = /(?<!-)-+$/;
 /** Google Calendar's "create event" page. */
 const GOOGLE_CALENDAR_BASE_URL = "https://calendar.google.com/calendar/render";
 /** How long the download's object URL stays valid before it is released. */
@@ -180,10 +193,10 @@ export function buildIcs(event, { now = new Date(), pageUrl = null } = {}) {
 export function icsFilename(event) {
   const stem = String(event?.name ?? "")
     .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-+|-+$/g, "")
+    .replaceAll(UNSAFE_FILENAME_CHARACTERS, FILENAME_WORD_SEPARATOR)
+    .replaceAll(EDGE_DASHES, "")
     .slice(0, FILENAME_MAX_LENGTH)
-    .replace(/-+$/, "");
+    .replace(TRAILING_DASHES, "");
   return `${stem || FALLBACK_FILENAME}.ics`;
 }
 
