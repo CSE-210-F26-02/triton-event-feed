@@ -137,7 +137,8 @@ export async function fillPosition(form, position = CAMPUS_POSITION) {
  * PDS accepts any password, so no Bluesky account is needed.
  * @param {import('@playwright/test').Page} page - the app page
  * @param {string} handle - the handle to log in as, e.g. "host.test"
- * @returns {Promise<void>} - resolves once the "Create event" button is offered
+ * @returns {Promise<void>} - resolves once the header offers "Log out" (Create event is
+ *   offered either way: logged out, it asks to log in)
  */
 export async function logInWithAppPassword(page, handle) {
   await page.getByRole("button", { name: "Log in" }).click();
@@ -148,7 +149,8 @@ export async function logInWithAppPassword(page, handle) {
   await panel.locator("input[type=password]").fill("any-app-password");
   await panel.getByRole("button", { name: "Log in" }).click();
   await page
-    .getByRole("button", { name: "Create event", exact: true })
+    .locator("#account")
+    .getByRole("button", { name: "Log out" })
     .waitFor();
 }
 

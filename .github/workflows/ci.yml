@@ -7,6 +7,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run by hand from the Actions tab (any branch). The option checks that a failing
+  # story turns CI red and uploads its Playwright trace (#1).
+  workflow_dispatch:
+    inputs:
+      force_smoke_failure:
+        description: "Force the smoke test to fail (checks that CI goes red and uploads the trace)"
+        type: boolean
+        default: false
 
 jobs:
   # A STUB marks a feature that is not built yet; each must name the issue that
@@ -97,8 +105,12 @@ jobs:
       - run: npm test
         env:
           PYTHON: python
+          E2E_FORCE_SMOKE_FAILURE: ${{ inputs.force_smoke_failure && '1' || '' }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-report
-          path: e2e/playwright-report
+          # The HTML report embeds traces and screenshots; test-results keeps the raw files.
+          path: |
+            e2e/playwright-report
+            e2e/test-results

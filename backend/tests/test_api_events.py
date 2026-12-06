@@ -20,6 +20,7 @@ def test_health_and_config(client):
         "devMode": True,
         "jetstreamEnabled": False,
         "eventNsid": "app.communitymap.event",
+        "groupNsid": "app.communitymap.group",
         "listenerNsid": "app.communitymap.listener",
         "notificationsAudience": "did:web:localhost#triton_notifications",
         "notificationsMethod": "app.communitymap.getNotifications",

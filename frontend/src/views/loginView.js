@@ -11,7 +11,12 @@
  * Terms: docs/projects/triton-event-feed/AT_PROTOCOL_GLOSSARY.md
  * @module views/loginView
  */
-import { closeDialog, createElementTree, openDialog } from "../dom.js";
+import {
+  closeDialog,
+  createElementTree,
+  openDialog,
+  safeHttpUrl,
+} from "../dom.js";
 
 /** Title of the dialog. */
 export const LOGIN_DIALOG_TITLE = "Log in with Bluesky";
@@ -45,6 +50,25 @@ function renderLoginReason(reason) {
 }
 
 /**
+ * The link after a field's hint, when the field has one and its address is http(s).
+ * @param {import('../login/loginMethod.js').LoginField} field - the field to draw
+ * @returns {(string|HTMLElement)[]|null} - a space and the link, or null when there is
+ *   no link (or its address is not http(s))
+ */
+function renderHintLink(field) {
+  const href = field.hintLink && safeHttpUrl(field.hintLink.href);
+  if (!href) return null;
+  return [
+    " ",
+    createElementTree(
+      "a",
+      { href, target: "_blank", rel: "noopener noreferrer" },
+      field.hintLink.text,
+    ),
+  ];
+}
+
+/**
  * One labelled input of a login form.
  * @param {string} methodId - the login method's id (keeps element ids unique)
  * @param {import('../login/loginMethod.js').LoginField} field - the field to draw
@@ -57,7 +81,13 @@ function renderField(methodId, field) {
     "div",
     { class: "field" },
     createElementTree("label", { for: id }, field.label),
-    hintId && createElementTree("p", { class: "hint", id: hintId }, field.hint),
+    hintId &&
+      createElementTree(
+        "p",
+        { class: "hint", id: hintId },
+        field.hint,
+        renderHintLink(field),
+      ),
     createElementTree("input", {
       id,
       name: field.name,
@@ -72,7 +102,8 @@ function renderField(methodId, field) {
 }
 
 /**
- * A login method's form: its fields, a status line, and submit + Cancel buttons.
+ * A login method's form: its notice (if any), its fields, a status line, and submit +
+ * Cancel buttons.
  * @param {import('../login/loginMethod.js').LoginMethod} method - the login method
  * @param {() => void} onCancel - closes the dialog
  * @returns {{form: HTMLFormElement, status: HTMLElement, submit: HTMLButtonElement}} -
@@ -88,9 +119,17 @@ function renderMethodForm(method, onCancel) {
     { type: "submit", class: "button button--gold" },
     method.form.submitLabel,
   );
+  const notice = method.form.notice
+    ? createElementTree(
+        "p",
+        { class: "notice", role: "note", dataset: { loginNotice: "" } },
+        method.form.notice,
+      )
+    : null;
   const form = createElementTree(
     "form",
     { class: "compose", dataset: { loginMethod: method.id } },
+    notice,
     method.form.fields.map((field) => renderField(method.id, field)),
     status,
     createElementTree(

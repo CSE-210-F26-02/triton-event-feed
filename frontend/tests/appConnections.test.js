@@ -9,6 +9,8 @@ import {
   EVENT_SAVED_MESSAGE,
   INDEXER_RECONCILE_DELAY_MS,
   connectSignals,
+  groupCreatedMessage,
+  showCreatedGroup,
   showSavedEvent,
 } from "../src/appConnections.js";
 import { createAppSignals } from "../src/appServices.js";
@@ -17,6 +19,7 @@ import { createStore } from "../src/store.js";
 
 const OPEN_EVENT_URI = "at://did:plc:host/app.communitymap.event/3open";
 const OTHER_EVENT_URI = "at://did:plc:host/app.communitymap.event/3other";
+const GROUP_URI = "at://did:plc:host/app.communitymap.group/3group";
 
 /**
  * A fake app as buildApp returns it, with real signals and a real store.
@@ -29,7 +32,7 @@ function fakeApp({ currentUri = OPEN_EVENT_URI } = {}) {
       signals: createAppSignals(),
       store: createStore(createInitialAppState()),
       toast: vi.fn(),
-      router: { home: vi.fn(), openEvent: vi.fn() },
+      router: { home: vi.fn(), openEvent: vi.fn(), openGroup: vi.fn() },
       writers: { current: () => ({ did: "did:plc:host" }) },
       events: {
         applyNotification: vi.fn(async () => {}),
@@ -45,6 +48,11 @@ function fakeApp({ currentUri = OPEN_EVENT_URI } = {}) {
       notifications: { reconnectNow: vi.fn() },
     },
     detail: { currentUri, open: vi.fn(async () => {}) },
+    groupPage: {
+      currentUri: GROUP_URI,
+      open: vi.fn(async () => {}),
+      rememberCreatedGroup: vi.fn(),
+    },
     header: { render: vi.fn() },
     render: vi.fn(),
   };
@@ -154,6 +162,46 @@ describe("the eventSaved signal (showSavedEvent)", () => {
     await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_DELAY_MS);
     expect(app.services.events.loadEvents).toHaveBeenCalledOnce();
     expect(app.detail.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("the groupCreated signal (showCreatedGroup, #17)", () => {
+  const createdGroup = Object.freeze({
+    uri: GROUP_URI,
+    cid: "bafyrei-group",
+    record: { name: "UCSD Hiking Club", createdAt: "2026-12-01T00:00:00.000Z" },
+  });
+
+  it("opens the new group at once, then reloads it and the filters once indexed", async () => {
+    vi.useFakeTimers();
+    const { app } = fakeApp();
+    await app.services.signals.groupCreated.emit(createdGroup);
+    expect(app.groupPage.rememberCreatedGroup).toHaveBeenCalledWith(
+      expect.objectContaining({ uri: GROUP_URI, name: "UCSD Hiking Club" }),
+    );
+    expect(app.services.toast).toHaveBeenCalledWith(
+      "Created group “UCSD Hiking Club”.",
+    );
+    expect(app.services.router.openGroup).toHaveBeenCalledWith(GROUP_URI);
+    expect(app.services.events.loadFacets).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_DELAY_MS);
+    expect(app.services.events.loadFacets).toHaveBeenCalledOnce();
+    expect(app.groupPage.open).toHaveBeenCalledWith(GROUP_URI);
+  });
+
+  it("skips the page refresh once the user left, and the copy without a writer", async () => {
+    vi.useFakeTimers();
+    const { app } = fakeApp();
+    app.groupPage.currentUri = null;
+    app.services.writers.current = () => null;
+    showCreatedGroup(createdGroup, app);
+    await vi.advanceTimersByTimeAsync(INDEXER_RECONCILE_DELAY_MS);
+    expect(app.groupPage.rememberCreatedGroup).not.toHaveBeenCalled();
+    expect(app.groupPage.open).not.toHaveBeenCalled();
+  });
+
+  it("names the group in its toast", () => {
+    expect(groupCreatedMessage("Hikers")).toBe("Created group “Hikers”.");
   });
 });
 

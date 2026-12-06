@@ -15,7 +15,7 @@ import { PENDING_EVENT_NOTICE } from "../src/views/detail/detailArticle.js";
 import { DELETE_CONFIRMATION_ACTIONS } from "../src/views/deleteConfirmation.js";
 import { closeDialog } from "../src/dom.js";
 
-const { start } = await import("../src/app.js");
+const { start, LOGIN_TO_POST_REASON } = await import("../src/app.js");
 const { INDEXER_RECONCILE_DELAY_MS } = await import("../src/appConnections.js");
 const { pendingEventView, upsertEvent, keepPending } =
   await import("../src/events/eventList.js");
@@ -827,6 +827,30 @@ function fakeAuthProvider({
 
 /** Text of the header's account area. */
 const accountText = () => document.querySelector("#account").textContent;
+
+describe("Create event needs a login (#3)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("outside demo mode, a logged-out Create event asks to log in instead of opening the form", async () => {
+    await bootApp((url) =>
+      url.split("?")[0] === "/api/config"
+        ? jsonResponse({ ...routes(url), devMode: false })
+        : null,
+    );
+    expect(accountText()).not.toContain("Demo mode");
+    [...document.querySelectorAll("#account button")]
+      .find((button) => button.textContent === "Create event")
+      .click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("#login-reason")?.textContent).toBe(
+        LOGIN_TO_POST_REASON,
+      ),
+    );
+    expect(
+      document.querySelector("form.compose:not([data-login-method])"),
+    ).toBeNull();
+  });
+});
 
 describe("Log in with Bluesky (OAuth, #4) in the app", () => {
   afterEach(() => {

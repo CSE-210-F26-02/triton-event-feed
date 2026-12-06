@@ -1,0 +1,10 @@
+{
+  "description": "A name of only spaces is blank once trimmed, so the group could not be shown by name.",
+  "expectedErrorContains": "name",
+  "record": {
+    "$type": "app.communitymap.group",
+    "name": "   ",
+    "description": "Weekly hikes and outdoor trips around San Diego.",
+    "createdAt": "2026-11-26T18:00:00.000Z"
+  }
+}

@@ -12,9 +12,15 @@ import {
 import {
   APP_PASSWORD_CREDENTIALS_REQUIRED_MESSAGE,
   AppPasswordLogin,
+  DEV_LOGIN_NOTICE,
   PASSWORD_SESSION_EXPIRED_MESSAGE,
 } from "../src/login/appPasswordLogin.js";
 import { XrpcError } from "../src/xrpc/xrpcRequests.js";
+import {
+  APP_PASSWORDS_SETTINGS_URL,
+  LOGIN_FAILURE_MESSAGES,
+  LoginError,
+} from "../src/login/loginFailures.js";
 import { NOT_LOGGED_IN_MESSAGE } from "../src/accountErrors.js";
 import { SESSION_EXPIRED_ERROR } from "../src/login/loginMethod.js";
 import { APP_PASSWORD_SESSION_KEY } from "../src/login/savedLoginHints.js";
@@ -223,7 +229,7 @@ describe("AppPasswordLogin: login and logout", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("surfaces a refused login as an XrpcError with the server's message", async () => {
+  it("explains a refused login, keeping the PDS's XrpcError as the cause", async () => {
     const fetchMock = fakeNetwork({
       [CREATE_SESSION_URL]: () =>
         pdsResponse(
@@ -235,10 +241,16 @@ describe("AppPasswordLogin: login and logout", () => {
         ),
     });
     const login = createLogin({ fetchImpl: fetchMock });
-    const refusal = login.login({ handle: "alice.test", password: "bad" });
-    await expect(refusal).rejects.toThrow("Invalid identifier or password");
-    await expect(refusal).rejects.toBeInstanceOf(XrpcError);
-    await expect(refusal).rejects.toMatchObject({ status: 401 });
+    const refusal = await login
+      .login({ handle: "alice.test", password: "bad" })
+      .catch((error) => error);
+    expect(refusal).toBeInstanceOf(LoginError);
+    expect(refusal.message).toBe(LOGIN_FAILURE_MESSAGES.wrongPassword);
+    expect(refusal.cause).toBeInstanceOf(XrpcError);
+    expect(refusal.cause).toMatchObject({
+      status: 401,
+      message: "Invalid identifier or password",
+    });
     expect(login.loggedIn).toBe(false);
   });
 
@@ -651,5 +663,148 @@ describe("AppPasswordLogin: subscriptions (#19)", () => {
     await expect(
       recordWriterFor(login).deleteSubscription("x"),
     ).rejects.toThrow("Not logged in");
+  });
+});
+
+describe("AppPasswordLogin: login failures say what to do (#3)", () => {
+  const PLC_URL = `https://plc.directory/${ALICE_DID}`;
+  const SECOND_RESOLVE_URL =
+    "https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=alice.test";
+
+  /**
+   * A route that fails the way an unreachable server does (fetch rejects).
+   * @returns {never} - always throws
+   */
+  const unreachable = () => {
+    throw new TypeError("Failed to fetch");
+  };
+
+  /**
+   * A route that answers an XRPC error.
+   * @param {number} status - HTTP status
+   * @param {string} error - XRPC error name
+   * @returns {() => Response} - the route
+   */
+  const refusal = (status, error) => () =>
+    pdsResponse({ error, message: `${error} from the server` }, status);
+
+  /**
+   * Log in over a fake network with some routes replaced.
+   * @param {Record<string, () => Response>} overrides - replaced routes
+   * @returns {Promise<{error: unknown, login: AppPasswordLogin}>} - the failure
+   */
+  async function failedLogin(overrides) {
+    const login = createLogin({ fetchImpl: fakeNetwork(overrides) });
+    const error = await login
+      .login({ handle: "alice.test", password: "pw" })
+      .then(
+        () => null,
+        (thrown) => thrown,
+      );
+    return { error, login };
+  }
+
+  it.each([
+    [
+      "an unknown handle",
+      {
+        [RESOLVE_URL]: refusal(400, "InvalidRequest"),
+        [SECOND_RESOLVE_URL]: refusal(400, "InvalidRequest"),
+      },
+      "handleNotFound",
+    ],
+    [
+      "unreachable handle resolvers",
+      { [RESOLVE_URL]: unreachable, [SECOND_RESOLVE_URL]: unreachable },
+      "directoryUnreachable",
+    ],
+    [
+      "a PLC directory that is down",
+      { [PLC_URL]: refusal(503, "ServiceUnavailable") },
+      "directoryUnreachable",
+    ],
+    [
+      "rate-limited handle resolvers",
+      {
+        [RESOLVE_URL]: refusal(429, "RateLimitExceeded"),
+        [SECOND_RESOLVE_URL]: refusal(429, "RateLimitExceeded"),
+      },
+      "rateLimited",
+    ],
+    [
+      "a rate-limited PDS",
+      { [CREATE_SESSION_URL]: refusal(429, "RateLimitExceeded") },
+      "rateLimited",
+    ],
+    [
+      "a DID document without a PDS",
+      { [PLC_URL]: () => pdsResponse({ id: ALICE_DID, service: [] }) },
+      "noPds",
+    ],
+    [
+      "an unreachable PDS",
+      { [CREATE_SESSION_URL]: unreachable },
+      "pdsUnreachable",
+    ],
+    [
+      "a PDS that is down",
+      { [CREATE_SESSION_URL]: refusal(502, "UpstreamFailure") },
+      "pdsUnreachable",
+    ],
+    [
+      "a wrong app password",
+      { [CREATE_SESSION_URL]: refusal(401, "AuthenticationRequired") },
+      "wrongPassword",
+    ],
+    [
+      "a main password (the PDS asks for an email code)",
+      { [CREATE_SESSION_URL]: refusal(401, "AuthFactorTokenRequired") },
+      "needsAppPassword",
+    ],
+  ])("%s", async (_case, overrides, code) => {
+    const { error, login } = await failedLogin(overrides);
+    expect(error).toBeInstanceOf(LoginError);
+    expect(error.code).toBe(code);
+    expect(error.message).toBe(LOGIN_FAILURE_MESSAGES[code]);
+    expect(login.loggedIn).toBe(false);
+  });
+
+  it("passes any other refusal through unchanged", async () => {
+    const { error } = await failedLogin({
+      [CREATE_SESSION_URL]: refusal(400, "AccountTakedown"),
+    });
+    expect(error).not.toBeInstanceOf(LoginError);
+    expect(error).toMatchObject({ status: 400, error: "AccountTakedown" });
+  });
+
+  it("never saves the password, even when the login fails", async () => {
+    const storage = memoryStorage();
+    const login = createLogin({
+      fetchImpl: fakeNetwork({
+        [CREATE_SESSION_URL]: refusal(401, "AuthenticationRequired"),
+      }),
+      storage,
+    });
+    await login
+      .login({ handle: "alice.test", password: "secret-pw" })
+      .catch(() => {});
+    const storedValues = Array.from(
+      { length: storage.length },
+      (_unused, index) => storage.getItem(storage.key(index)),
+    );
+    expect(storedValues.join(" ")).not.toContain("secret-pw");
+    expect(storage.getItem(APP_PASSWORD_SESSION_KEY)).toBeNull();
+  });
+
+  it("links the password hint to Bluesky's app password settings", () => {
+    const passwordField = createLogin().form.fields.find(
+      (field) => field.name === "password",
+    );
+    expect(passwordField.hintLink.href).toBe(APP_PASSWORDS_SETTINGS_URL);
+  });
+
+  it("says app passwords are a temporary dev login until OAuth", () => {
+    expect(createLogin().form.notice).toBe(DEV_LOGIN_NOTICE);
+    expect(DEV_LOGIN_NOTICE).toMatch(/^Dev login: .*temporary.*OAuth/);
   });
 });

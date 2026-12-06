@@ -72,6 +72,27 @@ describe("dev writer", () => {
     });
   });
 
+  it("creates a group as a create commit in the group collection", async () => {
+    const api = { postDevRecord: vi.fn(async () => ({ ok: true })) };
+    const writer = createDevWriter({ api, storage: memoryStorage() });
+    const response = await writer.createGroup({
+      name: "UCSD Hiking Club",
+      createdAt: "2026-11-26T18:00:00.000Z",
+    });
+    const { commit } = api.postDevRecord.mock.calls[0][0];
+    expect(commit).toMatchObject({
+      operation: "create",
+      collection: "app.communitymap.group",
+      rkey: expect.stringMatching(/^[234567a-z]{13}$/),
+      cid: expect.stringMatching(/^bafy/),
+      record: { $type: "app.communitymap.group", name: "UCSD Hiking Club" },
+    });
+    expect(response).toEqual({
+      uri: `at://${writer.did}/app.communitymap.group/${commit.rkey}`,
+      cid: commit.cid,
+    });
+  });
+
   it("buildCommit uses microsecond time", () => {
     expect(
       buildCommit({

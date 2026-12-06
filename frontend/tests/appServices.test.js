@@ -47,6 +47,7 @@ describe("createAppSignals", () => {
       "notificationReceived",
       "eventSaved",
       "eventDeleted",
+      "groupCreated",
     ]);
     const onSession = vi.fn();
     signals.session.subscribe(onSession);
@@ -65,6 +66,7 @@ describe("createServices", () => {
     expect(Object.keys(services).sort()).toEqual([
       "api",
       "appConfig",
+      "atproto",
       "events",
       "geo",
       "loginMethods",
@@ -76,6 +78,12 @@ describe("createServices", () => {
     ]);
     expect(services.store.get()).toEqual(createInitialAppState());
     expect(services.loginMethods.active).toBeNull();
+    // Public account lookups (the header's avatar) use the configured services.
+    expect(services.atproto.resolverBases).toEqual(
+      services.appConfig.atproto.resolverBases,
+    );
+    expect(services.atproto.plcBase).toBe(services.appConfig.atproto.plcBase);
+    expect(services.atproto.fetchImpl).toBeTypeOf("function");
   });
 
   it("refuses to build without the config or the ?mock setup", async () => {

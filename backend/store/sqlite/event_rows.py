@@ -112,11 +112,14 @@ def row_to_update(row: sqlite3.Row) -> EventUpdate:
     Build an EventUpdate from an ``updates`` table row.
 
     :param row: one row of the updates table.
+        Copied into a dict to read columns by name, as in
+        event_rows.row_to_event.
     :returns: the announcement.
     """
+    columns = dict(row)
     return EventUpdate(
-        event_uri=row["event_uri"],
-        text=row["text"],
-        source_uri=row["source_uri"],
-        created_at=from_iso(row["created_at"]),
+        event_uri=columns["event_uri"],
+        text=columns["text"],
+        source_uri=columns["source_uri"],
+        created_at=from_iso(columns["created_at"]),
     )

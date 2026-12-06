@@ -3,9 +3,11 @@ import { INDEXER_RECONCILE_DELAY_MS } from "../src/appConnections.js";
 import { buildCommit } from "../src/records/devWriter.js";
 import {
   applyIndexedChanges,
+  applyIndexedGroupChanges,
   createJetstreamRelay,
   createMockIndex,
   indexChange,
+  indexedGroupView,
   MOCK_INDEX_STORAGE_KEY,
   MOCK_JETSTREAM_DELIVERY_DELAY_MS,
 } from "../src/stubs/mockIndexer.js";
@@ -19,6 +21,33 @@ const EVENT_URI = `at://${HOST_DID}/${EVENT_NSID}/${RECORD_KEY}`;
 const FIRST_SAVE = Date.parse("2026-12-01T10:00:00.000Z");
 const SECOND_SAVE = Date.parse("2026-12-01T11:00:00.000Z");
 const { record: VALID_RECORD } = fullFixture;
+/** The fixture's record without its group (its group belongs to another account). */
+const { group: _foreignGroup, ...RECORD_WITHOUT_GROUP } = VALID_RECORD;
+const GROUP_NSID = "app.communitymap.group";
+const GROUP_RECORD_KEY = "3kgroup";
+const GROUP_URI = `at://${HOST_DID}/${GROUP_NSID}/${GROUP_RECORD_KEY}`;
+const GROUP_RECORD = Object.freeze({
+  $type: GROUP_NSID,
+  name: " UCSD Hiking Club ",
+  description: " Weekly hikes. ",
+  createdAt: "2026-11-26T18:00:00.000Z",
+});
+
+/**
+ * A Jetstream-shaped commit about the test group.
+ * @param {"create"|"update"|"delete"} operation - the change
+ * @param {object} [record] - the record (creates and updates)
+ * @returns {object} - the message
+ */
+const groupCommit = (operation, record = GROUP_RECORD) =>
+  buildCommit({
+    did: HOST_DID,
+    operation,
+    collection: GROUP_NSID,
+    rkey: GROUP_RECORD_KEY,
+    record,
+    cid: "bafy-group",
+  });
 
 /**
  * A Jetstream-shaped commit about the test event.
@@ -71,10 +100,12 @@ describe("indexChange (what one commit changes)", () => {
   };
 
   it("indexes a created event with the commit's record, CID and author", () => {
+    // The fixture's group belongs to another account, so (like the backend) the index
+    // drops it: only a group's creator may add events to it.
     expect(indexChange(eventCommit("create"), context)).toEqual({
       uri: EVENT_URI,
       entry: {
-        record: VALID_RECORD,
+        record: RECORD_WITHOUT_GROUP,
         cid: "bafy-test",
         authorDid: HOST_DID,
         authorHandle: null,
@@ -82,6 +113,36 @@ describe("indexChange (what one commit changes)", () => {
         updatedAt: context.nowIso,
       },
     });
+  });
+
+  it("keeps a group link to the author's own group record only", () => {
+    const ownGroup = { uri: GROUP_URI, cid: VALID_RECORD.group.cid };
+    const notAGroup = { uri: EVENT_URI, cid: VALID_RECORD.group.cid };
+    const indexedRecord = (group) =>
+      indexChange(eventCommit("create", { ...VALID_RECORD, group }), context)
+        .entry.record;
+    expect(indexedRecord(ownGroup).group).toEqual(ownGroup);
+    expect(indexedRecord(notAGroup)).not.toHaveProperty("group");
+    expect(
+      indexChange(eventCommit("create", RECORD_WITHOUT_GROUP), context).entry
+        .record,
+    ).toEqual(RECORD_WITHOUT_GROUP);
+  });
+
+  it("indexes a group record, and skips one the group lexicon rejects", () => {
+    expect(indexChange(groupCommit("create"), context)).toEqual({
+      uri: GROUP_URI,
+      entry: {
+        record: GROUP_RECORD,
+        cid: "bafy-group",
+        authorDid: HOST_DID,
+        authorHandle: null,
+        indexedAt: context.nowIso,
+        updatedAt: context.nowIso,
+      },
+    });
+    const blankName = groupCommit("create", { ...GROUP_RECORD, name: "  " });
+    expect(indexChange(blankName, context)).toBeNull();
   });
 
   it("records a delete with no record", () => {
@@ -163,6 +224,62 @@ describe("applyIndexedChanges (the events the fake AppView lists)", () => {
   });
 });
 
+describe("group views (the groups the fake AppView lists)", () => {
+  const entry = {
+    record: GROUP_RECORD,
+    cid: "bafy-group",
+    authorDid: HOST_DID,
+    authorHandle: "host.test",
+    indexedAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T11:00:00.000Z",
+  };
+
+  it("indexedGroupView trims the name and description like the backend", () => {
+    expect(indexedGroupView(GROUP_URI, entry, undefined)).toEqual({
+      uri: GROUP_URI,
+      cid: "bafy-group",
+      authorDid: HOST_DID,
+      authorHandle: "host.test",
+      name: "UCSD Hiking Club",
+      description: "Weekly hikes.",
+      createdAt: GROUP_RECORD.createdAt,
+      indexedAt: entry.indexedAt,
+      updatedAt: entry.updatedAt,
+    });
+    const { description: _description, ...recordWithoutDescription } =
+      GROUP_RECORD;
+    const replaced = {
+      indexedAt: "2026-01-01T00:00:00.000Z",
+      authorHandle: "x",
+    };
+    const view = indexedGroupView(
+      GROUP_URI,
+      { ...entry, authorHandle: null, record: recordWithoutDescription },
+      replaced,
+    );
+    expect(view).toMatchObject({
+      description: "",
+      authorHandle: "x",
+      indexedAt: replaced.indexedAt,
+    });
+  });
+
+  it("applyIndexedGroupChanges adds new groups and ignores event entries", () => {
+    const sampleGroup = { uri: "at://did:plc:s/app.communitymap.group/s" };
+    const entries = {
+      [GROUP_URI]: entry,
+      [EVENT_URI]: { ...entry, record: VALID_RECORD },
+      [sampleGroup.uri]: { ...entry, record: null },
+    };
+    const groups = applyIndexedGroupChanges([sampleGroup], entries);
+    expect(groups.map((group) => group.uri)).toEqual([GROUP_URI]);
+  });
+
+  it("applyIndexedChanges ignores group entries", () => {
+    expect(applyIndexedChanges([], { [GROUP_URI]: entry })).toEqual([]);
+  });
+});
+
 describe("createMockIndex", () => {
   it("lists a saved edit, and keeps the time the event was first indexed", () => {
     const { index } = indexWithClock([FIRST_SAVE, SECOND_SAVE]);
@@ -182,6 +299,15 @@ describe("createMockIndex", () => {
     index.applyCommit(eventCommit("create"), { authorHandle: "host.test" });
     index.applyCommit(eventCommit("update"));
     expect(index.eventsWith([])[0].authorHandle).toBe("host.test");
+  });
+
+  it("lists a created group beside the sample groups, apart from the events", () => {
+    const { index } = indexWithClock([FIRST_SAVE]);
+    expect(index.applyCommit(groupCommit("create"))).toBe(true);
+    expect(index.groupsWith([]).map((group) => group.name)).toEqual([
+      "UCSD Hiking Club",
+    ]);
+    expect(index.eventsWith([])).toEqual([]);
   });
 
   it("keeps the changes in storage, so a new page load lists them too", () => {

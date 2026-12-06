@@ -99,9 +99,29 @@ describe("renderCardLocation", () => {
 
 describe("renderCardGroup", () => {
   it("keeps a strongRef group's URI on the line and is null without a group", () => {
-    const { group } = sampleEvent();
-    expect(renderCardGroup(group).dataset.groupUri).toBe(group.uri);
+    const event = sampleEvent();
+    expect(renderCardGroup(event).dataset.groupUri).toBe(event.group.uri);
+    expect(renderCardGroup(sampleEvent({ group: undefined }))).toBeNull();
     expect(renderCardGroup(undefined)).toBeNull();
+  });
+
+  it("shows the group's name, else its record key, as plain text without a handler", () => {
+    const named = renderCardGroup(sampleEvent({ groupName: "Triton Eats" }));
+    expect(named.textContent).toBe("Triton Eats");
+    expect(named.querySelector("button")).toBeNull();
+    expect(renderCardGroup(sampleEvent()).textContent).toBe("triton-eats");
+  });
+
+  it("opens the group's page from a link-like button", () => {
+    const onOpenGroup = vi.fn();
+    const event = sampleEvent({ groupName: "Triton Eats" });
+    const button = renderCardGroup(event, { onOpenGroup }).querySelector(
+      "button.group-link",
+    );
+    expect(button.textContent).toBe("Triton Eats");
+    expect(button.dataset.focusKey).toBe(`group:${event.uri}`);
+    button.click();
+    expect(onOpenGroup).toHaveBeenCalledWith(event.group.uri);
   });
 });
 

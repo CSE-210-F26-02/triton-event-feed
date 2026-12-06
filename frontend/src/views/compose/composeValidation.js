@@ -95,10 +95,11 @@ function addFormFieldErrors(values, errors) {
  * Turn form values into a record and validate it.
  * Error keys are form field names (coordinate errors are reported on "lat").
  * @param {Record<string, string>} values - the form's values (readForm)
- * @param {{createdAt?: string, group?: {uri: string, cid: string}, startsAt?: string,
- *   endsAt?: string}} [base] - fields an edited event keeps: its creation time, its
- *   group (the form cannot pick a group until group records exist, #17), and its saved
- *   times (kept exactly when unchanged)
+ * @param {{createdAt?: string, group?: {uri: string, cid: string}|null,
+ *   startsAt?: string, endsAt?: string}} [base] - fields the record takes from outside
+ *   the typed values: an edited event's creation time and saved times (kept exactly
+ *   when unchanged), and the chosen group's strongRef (readGroupReference in
+ *   composeForm.js; the form's `group` value is only the group's address)
  * @param {number} [now] - the current time in milliseconds (tests pass a fixed one)
  * @returns {{record: object, errors: Record<string, string>}} - the record, and one
  *   message per field that needs fixing
@@ -127,14 +128,14 @@ export function validateForm(values, base = {}, now = Date.now()) {
 
 /**
  * The fields an edited event keeps through validateForm (see its `base` parameter).
+ * Its group is not one of them: the form's group choice starts on it.
  * @param {object|null} event - the event being edited, or null for a new one
- * @returns {object} - the event's creation time, group and saved times ({} when new)
+ * @returns {object} - the event's creation time and saved times ({} when new)
  */
 export function editBaseFor(event) {
   if (!event) return {};
   return {
     createdAt: event.createdAt ?? event.indexedAt,
-    group: event.group,
     startsAt: event.startsAt,
     endsAt: event.endsAt,
   };

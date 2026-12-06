@@ -2,15 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LAYOUT_VIEW, createRouteLayout } from "../src/routeLayout.js";
 
 const EVENT_URI = "at://did:plc:abc/app.communitymap.event/3kabc";
+const GROUP_URI = "at://did:plc:abc/app.communitymap.group/3kgroup";
 
 /**
  * Fake panes and callbacks.
- * @returns {{detail: object, subscriptionsPage: object, onListShown: Function,
- *   onEventShown: Function}} - mocks
+ * @returns {{detail: object, groupPage: object, subscriptionsPage: object,
+ *   onListShown: Function, onEventShown: Function}} - mocks
  */
 function fakePanes() {
   return {
     detail: { open: vi.fn().mockResolvedValue(), close: vi.fn() },
+    groupPage: { open: vi.fn().mockResolvedValue(), close: vi.fn() },
     subscriptionsPage: { open: vi.fn().mockResolvedValue(), close: vi.fn() },
     onListShown: vi.fn(),
     onEventShown: vi.fn(),
@@ -18,7 +20,13 @@ function fakePanes() {
 }
 
 /** The panes this module shows and hides, in page order. */
-const PANES = ["#list", "#panel-detail", "#panel-map", "#panel-subscriptions"];
+const PANES = [
+  "#list",
+  "#panel-detail",
+  "#panel-map",
+  "#panel-group",
+  "#panel-subscriptions",
+];
 
 const hiddenPanes = () =>
   PANES.map((selector) => document.querySelector(selector).hidden);
@@ -31,18 +39,33 @@ describe("routeLayout", () => {
         <div id="list"><article class="card" data-uri="${EVENT_URI}">
           <h3 class="card__title"><button type="button">Taco</button></h3>
         </article></div></section>
-      <div id="panel-map"></div><div id="panel-subscriptions"></div></div>`;
+      <div id="panel-map"></div><div id="panel-group"></div>
+      <div id="panel-subscriptions"></div></div>`;
   });
 
   it("shows the event's details in the list's place, beside the map", () => {
     const panes = fakePanes();
     createRouteLayout(panes).apply({ view: "event", uri: EVENT_URI });
-    expect(hiddenPanes()).toEqual([true, false, false, true]);
+    expect(hiddenPanes()).toEqual([true, false, false, true, true]);
     expect(document.querySelector(".events-layout").dataset.view).toBe(
       LAYOUT_VIEW.event,
     );
     expect(panes.detail.open).toHaveBeenCalledWith(EVENT_URI);
     expect(panes.onEventShown).toHaveBeenCalledWith(EVENT_URI);
+    expect(panes.subscriptionsPage.close).toHaveBeenCalled();
+    expect(panes.groupPage.close).toHaveBeenCalled();
+    expect(panes.onListShown).not.toHaveBeenCalled();
+  });
+
+  it("shows a group's page and opens the group for a group route", () => {
+    const panes = fakePanes();
+    createRouteLayout(panes).apply({ view: "group", uri: GROUP_URI });
+    expect(hiddenPanes()).toEqual([false, true, true, false, true]);
+    expect(document.querySelector(".events-layout").dataset.view).toBe(
+      LAYOUT_VIEW.group,
+    );
+    expect(panes.groupPage.open).toHaveBeenCalledWith(GROUP_URI);
+    expect(panes.detail.close).toHaveBeenCalled();
     expect(panes.subscriptionsPage.close).toHaveBeenCalled();
     expect(panes.onListShown).not.toHaveBeenCalled();
   });
@@ -50,7 +73,7 @@ describe("routeLayout", () => {
   it("shows My subscriptions in the map's place and closes the detail pane", () => {
     const panes = fakePanes();
     createRouteLayout(panes).apply({ view: "subscriptions" });
-    expect(hiddenPanes()).toEqual([false, true, true, false]);
+    expect(hiddenPanes()).toEqual([false, true, true, true, false]);
     expect(panes.subscriptionsPage.open).toHaveBeenCalled();
     expect(panes.detail.close).toHaveBeenCalled();
   });
@@ -59,7 +82,7 @@ describe("routeLayout", () => {
     for (const route of [{ view: "list" }, { view: "nonsense" }, null]) {
       const panes = fakePanes();
       createRouteLayout(panes).apply(route);
-      expect(hiddenPanes()).toEqual([false, true, false, true]);
+      expect(hiddenPanes()).toEqual([false, true, false, true, true]);
       expect(panes.onListShown).toHaveBeenCalledExactlyOnceWith(null);
     }
   });

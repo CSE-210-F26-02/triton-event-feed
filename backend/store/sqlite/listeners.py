@@ -16,12 +16,15 @@ def row_to_listener(row: sqlite3.Row) -> Listener:
     Build a Listener from a ``listeners`` table row.
 
     :param row: one row of the listeners table.
+        Copied into a dict to read columns by name, as in
+        event_rows.row_to_event.
     :returns: the listener.
     """
+    columns = dict(row)
     return Listener(
-        uri=row["uri"],
-        author_did=row["author_did"],
-        record=ListenerRecord.model_validate_json(row["record"]),
+        uri=columns["uri"],
+        author_did=columns["author_did"],
+        record=ListenerRecord.model_validate_json(columns["record"]),
     )
 
 

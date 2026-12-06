@@ -40,8 +40,9 @@ export const UNTITLED_EVENT_NAME = "Untitled event";
 
 /**
  * @typedef {object} DisplayGroup
- * @property {string} label Human-readable text for the group.
- * @property {string|null} uri at:// URI of the group record, or null for legacy string groups.
+ * @property {string} label Human-readable text for the group: its name, or its record
+ *   key while the group record is not indexed.
+ * @property {string} uri at:// URI of the group record.
  */
 
 /**
@@ -142,16 +143,19 @@ export function extractEventRecord(eventView) {
  * Describe an event's group for display.
  *
  * The lexicon stores `group` as a com.atproto.repo.strongRef ({uri, cid}) pointing at an
- * app.communitymap.group record. STUB(#17): that lexicon is not defined yet, so there is
- * no group name to look up; the group's record key stands in as its label until #17 can
- * resolve the latest group record by `uri` (see the Event Lexicon ADR).
+ * app.communitymap.group record (#17). The AppView adds the latest name of that record
+ * as the EventView's `groupName`; while the group record is not indexed (groupName is
+ * null), the group's record key stands in as its label.
  * @param {unknown} group - the event's group value (untrusted)
+ * @param {unknown} [groupName] - the EventView's groupName (untrusted)
  * @returns {DisplayGroup|null} - null when there is no usable group
  */
-export function describeGroup(group) {
+export function describeGroup(group, groupName) {
   if (!isPlainObject(group) || typeof group.uri !== "string") return null;
   const parsed = parseAtUri(group.uri);
-  return parsed ? { label: parsed.recordKey, uri: group.uri } : null;
+  if (!parsed) return null;
+  const indexedName = stringOrEmpty(groupName).trim();
+  return { label: indexedName || parsed.recordKey, uri: group.uri };
 }
 
 /**
@@ -210,7 +214,7 @@ export function toDisplayEvent(eventView) {
     endsAt: parseableDateOrNull(safeEventView.endsAt),
     location: sanitizeLocation(safeEventView.location),
     tags: sanitizeTags(safeEventView.tags),
-    group: describeGroup(safeEventView.group),
+    group: describeGroup(safeEventView.group, safeEventView.groupName),
     authorDid: stringOrNull(safeEventView.authorDid),
     authorHandle: stringOrNull(safeEventView.authorHandle),
     status: stringOrNull(safeEventView.status),

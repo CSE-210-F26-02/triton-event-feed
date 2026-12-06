@@ -1,7 +1,7 @@
 /**
  * Shows the right panes for the current route. The list route shows the event list and
  * the map; an event's route shows its details in the list's place, beside the map
- * (#13); My subscriptions takes the map's place.
+ * (#13); a group's page (#17) and My subscriptions take the map's place.
  * Leaving the list keeps its scroll position, and coming back restores it, with focus
  * on the card of the event that was open.
  * @module routeLayout
@@ -12,6 +12,7 @@ import { runInBackground } from "./util.js";
 export const LAYOUT_VIEW = Object.freeze({
   list: "map",
   event: "detail",
+  group: "group",
   subscriptions: "subscriptions",
 });
 
@@ -22,16 +23,17 @@ const EVENTS_HEADING_SELECTOR = "#events-heading";
 
 /** The panes, and the views each one shows in. */
 const PANE_VIEWS = Object.freeze({
-  [LIST_SELECTOR]: ["list", "subscriptions"],
+  [LIST_SELECTOR]: ["list", "group", "subscriptions"],
   "#panel-detail": ["event"],
   "#panel-map": ["list", "event"],
+  "#panel-group": ["group"],
   "#panel-subscriptions": ["subscriptions"],
 });
 
 /**
  * Show the panes of one view and hide the others.
  * @param {Document} pageDocument - the page
- * @param {"list"|"event"|"subscriptions"} view - the view to show
+ * @param {"list"|"event"|"group"|"subscriptions"} view - the view to show
  * @returns {void}
  */
 function showPanes(pageDocument, view) {
@@ -66,16 +68,18 @@ function restoreList(pageDocument, scrollTop, closedUri) {
 /**
  * Create the route layout.
  * @param {{detail: {open(uri: string|null): Promise<void>, close(): void},
+ *   groupPage: {open(uri: string|null): Promise<void>, close(): void},
  *   subscriptionsPage: {open(): Promise<void>, close(): void},
  *   onListShown: (closedUri: string|null) => void,
  *   onEventShown?: (uri: string) => void, pageDocument?: Document}} dependencies - the
- *   two panes that load content when shown; what to do when the list comes back
+ *   three panes that load content when shown; what to do when the list comes back
  *   (redraw, and fly the map back to all the pins when an event was open); and what to
  *   do when an event opens (fly the map to its pin)
  * @returns {{apply(route: import('./router.js').Route): void}} - apply shows a route
  */
 export function createRouteLayout({
   detail,
+  groupPage,
   subscriptionsPage,
   onListShown,
   onEventShown = () => {},
@@ -95,6 +99,9 @@ export function createRouteLayout({
         runInBackground(detail.open(route.uri), "Opening the event");
         onEventShown(route.uri);
       } else detail.close();
+      if (view === "group")
+        runInBackground(groupPage.open(route.uri), "Opening the group");
+      else groupPage.close();
       if (view === "subscriptions")
         runInBackground(subscriptionsPage.open(), "Opening My subscriptions");
       else subscriptionsPage.close();

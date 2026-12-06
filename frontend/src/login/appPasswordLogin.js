@@ -37,6 +37,12 @@ import {
 import { NOT_LOGGED_IN_MESSAGE } from "../accountErrors.js";
 import { LoginMethod, sessionExpiredError } from "./loginMethod.js";
 import { APP_PASSWORD_SESSION_KEY } from "./savedLoginHints.js";
+import {
+  APP_PASSWORDS_SETTINGS_URL,
+  explainLoginFailure,
+  lookupFailureCode,
+  sessionFailureCode,
+} from "./loginFailures.js";
 
 /** Stable id of this login method (also used in the login dialog's element ids). */
 const APP_PASSWORD_METHOD_ID = "app-password";
@@ -76,9 +82,17 @@ const SAVED_SESSION_FIELDS = Object.freeze([
   "pds",
 ]);
 
+/**
+ * The notice above the app-password form (#3): app passwords are a stopgap for
+ * development, kept until Bluesky login (OAuth) is the only way in.
+ */
+export const DEV_LOGIN_NOTICE =
+  "Dev login: app passwords are a temporary way to log in while we build Bluesky login (OAuth). Use the Bluesky tab when you can.";
+
 /** The login form: handle + app password. */
 const APP_PASSWORD_FORM = Object.freeze({
   tabLabel: "App password",
+  notice: DEV_LOGIN_NOTICE,
   fields: Object.freeze([
     Object.freeze({
       name: "handle",
@@ -92,6 +106,10 @@ const APP_PASSWORD_FORM = Object.freeze({
       type: "password",
       autocomplete: "current-password",
       hint: "Create one in Bluesky → Settings → Privacy and security → App passwords. Never use your main password.",
+      hintLink: Object.freeze({
+        href: APP_PASSWORDS_SETTINGS_URL,
+        text: "Open app password settings",
+      }),
     }),
   ]),
   submitLabel: "Log in",
@@ -277,16 +295,20 @@ export class AppPasswordLogin extends LoginMethod {
    * @param {import('./loginMethod.js').Credentials} credentials - {handle, password}
    * @returns {Promise<{did: string, handle: string}>} - the logged-in account
    * @throws {TypeError} when the handle or password is empty
-   * @throws {Error|import('../xrpc/xrpcRequests.js').XrpcError} when the account cannot be found
-   *   or the login is refused
+   * @throws {import('./loginFailures.js').LoginError} when the account cannot be found,
+   *   its servers cannot be reached or the login is refused (the message says which,
+   *   and what to do)
+   * @throws {Error} any other failure, unchanged
    */
   async login(credentials) {
     const { loginName, password } = readCredentials(credentials);
-    const pdsUrl = await findAccountPds(this.#services, loginName);
-    const passwordSession = await this.#openSession(
-      pdsUrl,
-      loginName,
-      password,
+    const pdsUrl = await explainLoginFailure(
+      () => findAccountPds(this.#services, loginName),
+      lookupFailureCode,
+    );
+    const passwordSession = await explainLoginFailure(
+      () => this.#openSession(pdsUrl, loginName, password),
+      sessionFailureCode,
     );
     this.#passwordSession = passwordSession;
     this.#saveSession(passwordSession);

@@ -36,6 +36,8 @@ const TOAST_REGION_SELECTOR = "#toasts";
  *   an event: {uri, cid, record, isNew}
  * @property {import('./signal.js').Signal<string>} eventDeleted - the compose form
  *   deleted the event with this AT URI
+ * @property {import('./signal.js').Signal<object>} groupCreated - the group form saved
+ *   a new group (#17): {uri, cid, record}
  */
 
 /**
@@ -53,6 +55,9 @@ const TOAST_REGION_SELECTOR = "#toasts";
  *   logged-in account, or the dev-mode demo writer)
  * @property {ReturnType<typeof createEventsController>} events - loads, filters and
  *   updates the listed events
+ * @property {import('./login/accountServerDiscovery.js').DiscoveryServices} atproto -
+ *   the identity services and fetch for public account lookups (the header's avatar);
+ *   in ?mock mode the fetch is the fake PDS
  */
 
 /**
@@ -73,6 +78,7 @@ export const createAppSignals = () => ({
   notificationReceived: createSignal(),
   eventSaved: createSignal(),
   eventDeleted: createSignal(),
+  groupCreated: createSignal(),
 });
 
 /**
@@ -137,5 +143,10 @@ export function createServices(setup) {
     loginMethods,
     writers,
     events,
+    atproto: {
+      fetchImpl: (...fetchArguments) => fetch(...fetchArguments),
+      ...appConfig.atproto,
+      ...mockSetup.atproto,
+    },
   };
 }

@@ -78,7 +78,12 @@ export function createLoginDialogOpener({
         onLoadFailed(error);
         return;
       }
-      if (loginMethods.active) return onLoggedIn();
+      if (loginMethods.active) {
+        // A saved login was found: skip the dialog, but still do what it was opened
+        // for (e.g. open the Create event form).
+        await onLoggedIn();
+        return request?.onLoggedIn?.();
+      }
       loginView.open(request);
     },
   };
