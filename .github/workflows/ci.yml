@@ -71,7 +71,7 @@ jobs:
       # The backend serves this build (frontend/dist), so it must keep building.
       - run: cp .env.example .env && npm run build
       # Fails when the first download (the main chunk or sw.js) grows past its gzip
-      # budget in build/bundleBudget.js (see README.md, "Bundle-size budget").
+      # budget in build/bundleBudget.js (see CONTRIBUTING.md, "Offline support and performance").
       - run: npm run check-bundle-budget
 
   e2e:

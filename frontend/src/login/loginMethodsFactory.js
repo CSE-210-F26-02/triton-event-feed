@@ -1,6 +1,6 @@
 /**
  * Builds the app's login methods. To add a login method, create it in
- * createLoginMethods (see README "Adding a login method").
+ * createLoginMethods (see CONTRIBUTING.md, "Frontend architecture").
  *
  * This module brings the Bluesky login libraries (the OAuth client, JOSE, the XRPC
  * client: about 45 KB compressed), which the first screen does not need. The app

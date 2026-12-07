@@ -14,7 +14,7 @@
  * compare against this script's output, not Vite's.
  *
  * To raise a budget, change it here in its own commit that says why the first
- * download has to grow (see README.md, "Bundle-size budget").
+ * download has to grow (see CONTRIBUTING.md, "Offline support and performance").
  * @module bundleBudget
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -167,7 +167,7 @@ export function runBundleBudgetCheck(buildOutputPath, logger) {
   logger.error(
     "Bundle budget exceeded: keep the first download small (lazy-load what the " +
       "first paint does not need), or raise the budget deliberately in " +
-      "build/bundleBudget.js (see README.md).",
+      "build/bundleBudget.js (see CONTRIBUTING.md).",
   );
   return EXIT_CODE_OVER_BUDGET;
 }

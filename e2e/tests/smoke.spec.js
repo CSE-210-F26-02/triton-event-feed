@@ -3,7 +3,7 @@
 //
 // E2E_FORCE_SMOKE_FAILURE=1 makes the first story fail on purpose, to check that CI
 // marks the run red and uploads the Playwright trace (the CI workflow's "Force the
-// smoke test to fail" option sets it; see README.md, "End-to-end tests").
+// smoke test to fail" option sets it; see CONTRIBUTING.md, "End-to-end user stories").
 import { test, expect } from "@playwright/test";
 import { throttle } from "./network.js";
 

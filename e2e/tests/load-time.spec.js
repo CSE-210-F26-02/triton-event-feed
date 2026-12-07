@@ -7,7 +7,7 @@
 // It is a measurement, not a pass/fail check, so it only runs when asked:
 //   cd e2e && npm run measure:load-time
 // and prints a table (also attached to the HTML report as load-times.json) to copy into
-// README.md ("Load times").
+// CONTRIBUTING.md ("Offline support and performance").
 import { test, expect } from "@playwright/test";
 import { APP_ORIGIN } from "../appOrigin.js";
 import { throttle } from "./network.js";
@@ -130,7 +130,7 @@ async function measureProfile(visit) {
 }
 
 /**
- * The results as a Markdown table, ready for README.md.
+ * The results as a Markdown table, ready for CONTRIBUTING.md.
  * @param {Record<string, {feedReady: object, domContentLoaded: object}>} resultsByProfile -
  *   the summaries, by profile name
  * @returns {string} - the table
