@@ -28,6 +28,7 @@ describe("createInitialAppState", () => {
       locating: false,
       dateFilter: null,
       online: true,
+      mainMapEnabled: true,
     });
   });
 

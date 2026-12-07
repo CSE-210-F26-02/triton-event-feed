@@ -18,6 +18,7 @@ const fakeViews = () => ({
   quickPicks: { render: vi.fn() },
   listView: { render: vi.fn() },
   map: { show: vi.fn(async () => {}) },
+  mainMapToggle: { render: vi.fn() },
   detail: { refreshActions: vi.fn() },
   groupPage: { refresh: vi.fn() },
   subscriptionsPage: { refresh: vi.fn(async () => {}) },
@@ -81,5 +82,22 @@ describe("createAppRenderer: the other views", () => {
     expect(views.detail.refreshActions).toHaveBeenCalledOnce();
     expect(views.groupPage.refresh).toHaveBeenCalledOnce();
     expect(views.subscriptionsPage.refresh).toHaveBeenCalledOnce();
+    expect(views.mainMapToggle.render).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("createAppRenderer: the main map toggle", () => {
+  it("skips updating the main map while disabled, and updates it once re-enabled", () => {
+    const { render, store, views } = rendererFor();
+    store.set({ mainMapEnabled: false });
+    render();
+    expect(views.mainMapToggle.render).toHaveBeenCalledWith(false);
+    expect(views.map.show).not.toHaveBeenCalled();
+    expect(views.detail.refreshActions).toHaveBeenCalledOnce();
+
+    store.set({ mainMapEnabled: true });
+    render();
+    expect(views.mainMapToggle.render).toHaveBeenLastCalledWith(true);
+    expect(views.map.show).toHaveBeenCalledWith([]);
   });
 });
