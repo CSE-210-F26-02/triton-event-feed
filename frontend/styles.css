@@ -1561,3 +1561,19 @@ textarea {
 .menu__item:focus-visible {
   background: var(--surface);
 }
+.events-sidebar__controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.events-map[data-map-disabled="true"] {
+  display: none;
+}
+
+/* Expand the event sidebar to full width only when no right-hand pane is visible. */
+.events-layout:has(> .events-map[data-map-disabled="true"]):has(
+    > #panel-group[hidden]
+  ):has(> #panel-subscriptions[hidden]) {
+  grid-template-columns: 1fr;
+}

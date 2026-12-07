@@ -44,6 +44,8 @@ import { EMPTY_FILTERS } from "./events/eventQuery.js";
  * @property {boolean} online - false while the browser reports being offline (#30: the
  *   offline banner, and the actions that need a connection are held back); written by
  *   appServices.js (at start) and appConnections.js (when it changes)
+ * @property {boolean} mainMapEnabled - false when the user hid/disabled the main map
+ *   pane (does not affect the map inside the event detail pane); written by app.js
  */
 
 /**
@@ -68,4 +70,5 @@ export const createInitialAppState = ({ online = true } = {}) => ({
   locating: false,
   dateFilter: null,
   online: online !== false,
+  mainMapEnabled: true,
 });

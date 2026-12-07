@@ -19,6 +19,8 @@ import { markPageConnection } from "./views/connectionRequired.js";
  * @property {{refresh(): void}} groupPage - the open group's page (#17)
  * @property {{refresh(): Promise<void>}} subscriptionsPage - My subscriptions
  * @property {{render(online: boolean): void}} offlineBanner - the offline banner (#30)
+ * @property {{render(enabled: boolean): void}} [mainMapToggle] - shows or disables
+ * the main map pane
  */
 
 /**
@@ -32,6 +34,21 @@ import { markPageConnection } from "./views/connectionRequired.js";
 function renderConnection(offlineBanner, pageRoot, online) {
   offlineBanner.render(online);
   markPageConnection(pageRoot, online);
+}
+
+/**
+ * Show or disable the main map pane and update its toggle button. The map inside
+ * the event detail pane is unaffected.
+ * @param {RenderedViews} views - the views to update
+ * @param {{mainMapEnabled?: boolean}} state - the current app state
+ * @param {object[]} shownEvents - the events to plot when the map is enabled
+ * @returns {void} - nothing
+ */
+function renderMainMap(views, state, shownEvents) {
+  const enabled = state.mainMapEnabled !== false;
+  views.mainMapToggle?.render(enabled);
+  if (enabled)
+    runInBackground(views.map.show(shownEvents), "Showing events on the map");
 }
 
 /**
@@ -86,7 +103,7 @@ export function createAppRenderer({
       onToggleSubscribe: toggleSubscribe,
       sort: state.filters.sort,
     });
-    runInBackground(views.map.show(shownEvents), "Showing events on the map");
+    renderMainMap(views, state, shownEvents);
     views.detail.refreshActions();
     views.groupPage.refresh();
     runInBackground(

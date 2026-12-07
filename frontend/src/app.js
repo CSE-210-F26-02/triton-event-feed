@@ -72,6 +72,7 @@ import {
 import { createListView } from "./views/list/listView.js";
 import { createMapView } from "./views/map/mapView.js";
 import { createOfflineBanner } from "./views/offlineBanner.js";
+import { createMainMapToggle } from "./views/mainMapToggle.js";
 
 /** Login reason shown when opening My subscriptions while logged out. */
 const LOGIN_FOR_SUBSCRIPTIONS_REASON = "Log in to see your subscriptions.";
@@ -98,6 +99,8 @@ const VIEW_ROOT_SELECTORS = Object.freeze({
   account: "#account",
   themeToggle: "#theme-toggle",
   offlineBanner: "#offline-banner",
+  mapPanel: "#panel-map",
+  mapToggle: "#map-toggle",
 });
 
 /**
@@ -652,13 +655,21 @@ function buildApp(services) {
   const panes = createPanes(services, subscriptionServices, login);
   const listViews = createListViews(services);
   const header = createHeader(services, login, panes);
+  const mainMapToggle = createMainMapToggle({
+    toggleButton: findElement(VIEW_ROOT_SELECTORS.mapToggle),
+    mapPanel: findElement(VIEW_ROOT_SELECTORS.mapPanel),
+    onToggle: () => {
+      const { mainMapEnabled } = services.store.get();
+      services.store.set({ mainMapEnabled: !mainMapEnabled });
+    },
+  });
   const offlineBanner = createOfflineBanner(
     findElement(VIEW_ROOT_SELECTORS.offlineBanner),
   );
   const render = createAppRenderer({
     store: services.store,
     events: services.events,
-    views: { ...listViews, ...panes, offlineBanner },
+    views: { ...listViews, ...panes, mainMapToggle, offlineBanner },
     openEvent: (uri) => services.router.openEvent(uri),
     openGroup: (groupUri) => services.router.openGroup(groupUri),
     toggleSubscribe: (event) => subscriptionServices.subscribing.toggle(event),
@@ -670,9 +681,13 @@ function buildApp(services) {
     onListShown: (closedUri) => {
       render();
       // Back from an event: the map flies from its pin back to all of them (#13).
-      if (closedUri) listViews.map.restoreOverview();
+      if (closedUri && services.store.get().mainMapEnabled !== false)
+        listViews.map.restoreOverview();
     },
-    onEventShown: (uri) => listViews.map.focusEvent(uri),
+    onEventShown: (uri) => {
+      if (services.store.get().mainMapEnabled !== false)
+        listViews.map.focusEvent(uri);
+    },
   });
   const app = { services, subscriptionServices, ...panes, header, render };
   connectSignals({ ...app, routeLayout });

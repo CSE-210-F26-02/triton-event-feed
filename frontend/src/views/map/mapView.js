@@ -128,6 +128,8 @@ function showMapContainer(root) {
  * @property {string|null} selectedUri - the open event, whose pin is red
  * @property {boolean} showingOverview - whether the map frames all the pins (no event
  *   is open), so it frames them again when they or the map's size change
+ * @property {boolean} cameraNeedsSync - true when the camera changed while the map
+ *   was hidden and should re-frame once visible again
  */
 
 /**
@@ -146,26 +148,51 @@ function selectPin(mainMap, uri) {
 }
 
 /**
+ * Whether the map pane is hidden by the main-map toggle or another pane. Checks
+ * attributes rather than layout dimensions so jsdom unit tests stay unaffected.
+ * @param {HTMLElement} root - the map's container element
+ * @returns {boolean} - true when the map is not visible
+ */
+const isMapHidden = (root) =>
+  Boolean(root.closest('[hidden], [data-map-disabled="true"]'));
+
+/**
+ * Frame all pins, or zoom to the selected event's pin when one is open.
+ * @param {MainMap} mainMap - the map view (its map is loaded)
+ * @param {{animate?: boolean}} [options] - animate: smoothly fly back to overview
+ * @returns {void} - nothing
+ */
+function syncCamera(mainMap, { animate = false } = {}) {
+  if (mainMap.showingOverview || !mainMap.pins.has(mainMap.selectedUri))
+    mainMap.camera.fitPins(mainMap, animate ? { animate: true } : undefined);
+  else mainMap.camera.zoomToSelected(mainMap);
+}
+
+/**
  * An event opened: mark its pin and fly to it (once the map has loaded, if not yet).
  * @param {MainMap} mainMap - the map view
  * @param {string} uri - the open event
- * @returns {void}
+ * @returns {void} - nothing
  */
 function focusEvent(mainMap, uri) {
   selectPin(mainMap, uri);
   mainMap.showingOverview = false;
-  if (mainMap.map) mainMap.camera.zoomToSelected(mainMap);
+  if (!mainMap.map) return;
+  if (isMapHidden(mainMap.root)) mainMap.cameraNeedsSync = true;
+  else mainMap.camera.zoomToSelected(mainMap);
 }
 
 /**
  * The event closed: fly back to all the pins. Its pin stays red, so the user can still
  * see which event they just looked at.
  * @param {MainMap} mainMap - the map view
- * @returns {void}
+ * @returns {void} - nothing
  */
 function restoreOverview(mainMap) {
   mainMap.showingOverview = true;
-  if (mainMap.map) mainMap.camera.fitPins(mainMap, { animate: true });
+  if (!mainMap.map) return;
+  if (isMapHidden(mainMap.root)) mainMap.cameraNeedsSync = true;
+  else mainMap.camera.fitPins(mainMap, { animate: true });
 }
 
 /**
@@ -250,13 +277,24 @@ const showMapError = (root) =>
  * @returns {void}
  */
 function drawEvents(mainMap, events) {
+  if (isMapHidden(mainMap.root)) {
+    mainMap.cameraNeedsSync = true;
+    return;
+  }
   // Always re-measure: the map may have been hidden while another pane was open.
   mainMap.map.invalidateSize();
   const { pinCode } = mainMap;
   const markers = pinCode.buildMarkers(events);
   const fingerprint = pinCode.markersFingerprint(markers);
-  if (fingerprint === mainMap.shownFingerprint) return;
+  if (fingerprint === mainMap.shownFingerprint) {
+    if (mainMap.cameraNeedsSync) {
+      mainMap.cameraNeedsSync = false;
+      syncCamera(mainMap);
+    }
+    return;
+  }
   mainMap.shownFingerprint = fingerprint;
+  mainMap.cameraNeedsSync = false;
   const { leaflet, layer, selectedUri } = mainMap;
   mainMap.pins = pinCode.drawPins({
     leaflet,
@@ -265,10 +303,7 @@ function drawEvents(mainMap, events) {
     onOpen: mainMap.services.onOpen,
     selectedUri,
   });
-  // Frame all the pins, unless an event is open and its pin is on the map.
-  if (mainMap.showingOverview || !mainMap.pins.has(selectedUri))
-    mainMap.camera.fitPins(mainMap);
-  else mainMap.camera.zoomToSelected(mainMap);
+  syncCamera(mainMap);
 }
 
 /**
@@ -313,6 +348,8 @@ export function createMapView(
     load = loadLeaflet,
     loadClustering = loadMarkerClustering,
     waitUntilOnScreen = whenOnScreen,
+    showingOverview: True,
+    cameraNeedsSync: False,
   },
 ) {
   /** @type {MainMap} */
