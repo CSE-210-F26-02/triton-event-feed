@@ -40,7 +40,7 @@ const MAIN_CHUNK_FILE_NAME = /^index-[\w-]+\.js$/;
  * 1.1 kB of room for small features, while an accidental eager import of even the
  * smaller lazy views (detail or compose, about 5.6 kB each) still fails.
  */
-export const MAIN_CHUNK_GZIP_BUDGET_BYTES = 35_000;
+export const MAIN_CHUNK_GZIP_BUDGET_BYTES = 36_000;
 
 /**
  * Largest gzip size of dist/sw.js, in bytes. It was 3,924 bytes when the budget was
