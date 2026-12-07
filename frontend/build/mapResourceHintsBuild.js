@@ -21,6 +21,7 @@ import {
   isSubresourceIntegrity,
 } from "../src/subresourceIntegrity.js";
 import { ENV_KEYS } from "../src/config.js";
+import { TILE_CROSS_ORIGIN_MODE } from "../src/views/map/leafletLoader.js";
 
 /** The .env keys this plugin reads: taken from src/config.js, never retyped. */
 export const MAP_ENV_KEYS = Object.freeze({
@@ -137,13 +138,15 @@ export function mapResourceHintTags(env) {
   const { tags, skippedKeys } = leafletPreloadTags(env);
   const tileOrigin = tileServerOrigin(env?.[MAP_ENV_KEYS.tileUrl]);
   if (tileOrigin)
-    // No crossorigin attribute: Leaflet requests tiles as plain images (no CORS),
-    // and a preconnect is only reused by requests of the same kind.
+    // crossorigin like the tiles themselves: Leaflet requests them as anonymous CORS
+    // images (TILE_CROSS_ORIGIN_MODE), and a preconnect is only reused by requests of
+    // the same kind.
     tags.push({
       tag: "link",
       attrs: {
         rel: "preconnect",
         href: tileOrigin,
+        crossorigin: TILE_CROSS_ORIGIN_MODE,
         media: WIDE_LAYOUT_MEDIA_QUERY,
       },
       injectTo: INJECT_INTO,

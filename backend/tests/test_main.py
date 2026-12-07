@@ -14,7 +14,7 @@ import seed
 from api import views
 from config import ConfigError
 from main import create_app
-from models import EventQuery
+from models import BoundingBox, EventQuery
 from store.sqlite import SqliteStore
 from tests.service_auth_fakes import make_test_account
 from tests.settings_factory import make_test_settings
@@ -191,6 +191,29 @@ def test_end_to_end(tmp_path):
         page = client.get("/")  # the built frontend is served
         assert page.status_code == 200
         assert BUILT_PAGE_MARKER in page.text
+
+
+def test_startup_loads_the_campus_building_lists(tmp_path):
+    # Every list in CAMPUS_BUILDINGS_DIR is loaded, so GET /api/places
+    # understands "WLH 2005" without asking the map search.
+    buildings_folder = tmp_path / "campus_buildings"
+    buildings_folder.mkdir()
+    (buildings_folder / "ucsd.csv").write_text(
+        "code,name,lat,lng\nWLH,Warren Lecture Hall,32.880526,-117.234390\n",
+        encoding="utf-8",
+    )
+    settings = make_test_settings(
+        database_path=str(tmp_path / "t.db"),
+        campus_buildings_dir=str(buildings_folder),
+        place_search_bounds=BoundingBox(
+            west=-117.25, south=32.86, east=-117.215, north=32.895
+        ),
+    )
+    with TestClient(create_app(settings, background=False)) as client:
+        response = client.get("/api/places", params={"q": "WLH 2005"})
+    assert [place["name"] for place in response.json()] == [
+        "Warren Lecture Hall 2005"
+    ]
 
 
 def test_dev_route_disabled_by_default(tmp_path):

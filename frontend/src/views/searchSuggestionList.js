@@ -6,30 +6,25 @@
  */
 import { createElementTree } from "../dom.js";
 import { searchSuggestions } from "../events/searchSuggestions.js";
+import {
+  NO_ACTIVE_OPTION,
+  isHighlightKey,
+  nextActiveOption,
+  showActiveOption,
+} from "./listboxHighlight.js";
 
 /** @typedef {import("./searchField.js").SearchFieldState} SearchFieldState */
 
 /** Id prefix of each suggestion (the combobox's aria-activedescendant). */
 const SUGGESTION_ID_PREFIX = "search-suggestion-";
 
-/** No suggestion is highlighted. */
-const NO_ACTIVE_SUGGESTION = -1;
-
 /**
  * Mark the highlighted suggestion and point the combobox at it.
  * @param {SearchFieldState} field - the search field
  * @returns {void}
  */
-function showActiveSuggestion(field) {
-  const options = [...field.list.children];
-  for (const [index, option] of options.entries())
-    option.setAttribute("aria-selected", String(index === field.active));
-  const activeOption = options[field.active];
-  if (activeOption) {
-    field.input.setAttribute("aria-activedescendant", activeOption.id);
-    activeOption.scrollIntoView?.({ block: "nearest" });
-  } else field.input.removeAttribute("aria-activedescendant");
-}
+const showActiveSuggestion = (field) =>
+  showActiveOption(field.input, field.list, field.active);
 
 /**
  * Pick a suggestion: put its label in the box and report it.
@@ -93,7 +88,7 @@ export function renderSuggestions(field) {
     : [];
   if (sameSuggestions(field.suggestions, next)) return;
   field.suggestions = next;
-  field.active = NO_ACTIVE_SUGGESTION;
+  field.active = NO_ACTIVE_OPTION;
   field.list.replaceChildren(
     ...next.map((suggestion, index) =>
       renderSuggestion(field, suggestion, index),
@@ -126,11 +121,7 @@ function moveHighlight(field, keyEvent) {
   const count = field.suggestions.length;
   if (!count) return;
   keyEvent.preventDefault();
-  const step = keyEvent.key === "ArrowDown" ? 1 : -1;
-  field.active =
-    field.active === NO_ACTIVE_SUGGESTION && step === -1
-      ? count - 1
-      : (field.active + step + count) % count;
+  field.active = nextActiveOption(field.active, count, keyEvent.key);
   showActiveSuggestion(field);
 }
 
@@ -148,6 +139,5 @@ export function handleKey(field, keyEvent) {
   } else if (keyEvent.key === "Enter" && field.active >= 0) {
     keyEvent.preventDefault();
     pickSuggestion(field, field.suggestions[field.active]);
-  } else if (keyEvent.key === "ArrowDown" || keyEvent.key === "ArrowUp")
-    moveHighlight(field, keyEvent);
+  } else if (isHighlightKey(keyEvent.key)) moveHighlight(field, keyEvent);
 }

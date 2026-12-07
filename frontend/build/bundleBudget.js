@@ -44,10 +44,14 @@ export const MAIN_CHUNK_GZIP_BUDGET_BYTES = 35_000;
 
 /**
  * Largest gzip size of dist/sw.js, in bytes. It was 3,924 bytes when the budget was
- * added. Its precache list grows by a few dozen bytes with each new chunk, so this
- * leaves room for about a dozen more chunks before someone has to look again.
+ * added (4,500). Raised to 6,500 when offline map tiles (#30) brought it to 5,830
+ * bytes: dist/sw.js is left unminified on purpose (readable in the browser's devtools),
+ * so most of that growth is its comments, and the worker downloads in the background
+ * after the first paint. Its precache list grows by a few dozen bytes with each new
+ * chunk, so this leaves room for about a dozen more chunks before someone has to look
+ * again.
  */
-export const SERVICE_WORKER_GZIP_BUDGET_BYTES = 4_500;
+export const SERVICE_WORKER_GZIP_BUDGET_BYTES = 6_500;
 
 /** Process exit codes for the command-line check. */
 const EXIT_CODE_WITHIN_BUDGET = 0;

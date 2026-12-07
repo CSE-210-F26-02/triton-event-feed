@@ -273,6 +273,16 @@ describe("detailView.renderActions", () => {
     expect(onEdit).toHaveBeenCalledWith(sampleEvent());
   });
 
+  it("marks Edit and Delete as needing a connection (#30)", () => {
+    const root = document.createElement("div");
+    root.append(...renderActions(sampleEvent(), { canEdit: true }));
+    for (const action of ["edit", "delete"])
+      expect(
+        root.querySelector(`[data-action=${action}]`).dataset
+          .requiresConnection,
+      ).toBe("true");
+  });
+
   it("asks in the page before deleting, and Cancel deletes nothing", () => {
     const onDelete = vi.fn();
     const root = document.createElement("div");

@@ -72,8 +72,14 @@ const PLAIN_TILE =
 
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: NOW });
+  // Tiles are anonymous CORS images (so the service worker can keep them offline,
+  // #30), so a fake tile needs the CORS header the real tile server sends.
   await page.route("https://tile.openstreetmap.org/**", (route) =>
-    route.fulfill({ contentType: "image/svg+xml", body: PLAIN_TILE }),
+    route.fulfill({
+      contentType: "image/svg+xml",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: PLAIN_TILE,
+    }),
   );
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());

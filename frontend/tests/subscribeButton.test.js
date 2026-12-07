@@ -8,6 +8,7 @@ import {
   renderPrivacyNote,
   renderSubscribeButton,
 } from "../src/views/subscribeButton.js";
+import { REQUIRES_CONNECTION_DATASET } from "../src/views/connectionRequired.js";
 import { sampleEvent } from "./helpers.js";
 
 describe("renderSubscribeButton", () => {
@@ -18,6 +19,14 @@ describe("renderSubscribeButton", () => {
     expect(button.title).toBe(SUBSCRIPTION_PRIVACY_NOTE);
     expect(button.dataset.action).toBe("subscribe");
     expect(button.className).toBe("button button--primary");
+  });
+
+  it("is marked as needing a connection, subscribed or not (#30)", () => {
+    for (const subscribed of [false, true])
+      expect(
+        renderSubscribeButton(sampleEvent(), { subscribed }).dataset
+          .requiresConnection,
+      ).toBe(REQUIRES_CONNECTION_DATASET.requiresConnection);
   });
 
   it("shows Subscribed ✓ with an unsubscribe hint when subscribed", () => {

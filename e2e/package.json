@@ -6,6 +6,7 @@
     "test": "playwright test",
     "test:e2e": "playwright test",
     "test:smoke": "playwright test smoke",
+    "measure:load-time": "MEASURE_LOAD_TIME=1 playwright test load-time --project=desktop",
     "install-browsers": "playwright install --with-deps chromium",
     "report": "playwright show-report",
     "lint": "eslint .",

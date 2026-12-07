@@ -7,6 +7,8 @@
  */
 import { createApi } from "./api.js";
 import { createInitialAppState } from "./appState.js";
+import { createConnectionGuard } from "./connectionGuard.js";
+import { isBrowserOnline } from "./connectivity.js";
 import { createEventsController } from "./events/eventsController.js";
 import { createGeo } from "./geo.js";
 import { DeferredLoginMethods } from "./login/deferredLoginMethods.js";
@@ -55,6 +57,8 @@ const TOAST_REGION_SELECTOR = "#toasts";
  *   logged-in account, or the dev-mode demo writer)
  * @property {ReturnType<typeof createEventsController>} events - loads, filters and
  *   updates the listed events
+ * @property {import('./connectionGuard.js').ConnectionGuard} connectionGuard - holds
+ *   back posting, editing and subscribing while offline, saying why (#30)
  * @property {import('./login/accountServerDiscovery.js').DiscoveryServices} atproto -
  *   the identity services and fetch for public account lookups (the header's avatar);
  *   in ?mock mode the fetch is the fake PDS
@@ -67,6 +71,8 @@ const TOAST_REGION_SELECTOR = "#toasts";
  * @property {((appConfig: object) => (object|null))} [createOAuthProvider] - builds the
  *   OAuth provider (returning null turns OAuth off); left out, the real one is used
  * @property {Document} [pageDocument] - the page (tests pass their own)
+ * @property {{onLine?: boolean}} [pageNavigator] - the browser's navigator, read for
+ *   whether it starts offline (tests pass their own)
  */
 
 /**
@@ -118,7 +124,12 @@ export function createDeferredLoginMethods(
  * @throws {TypeError} when the config or the ?mock setup is missing
  */
 export function createServices(setup) {
-  const { appConfig, mockSetup, pageDocument = globalThis.document } = setup;
+  const {
+    appConfig,
+    mockSetup,
+    pageDocument = globalThis.document,
+    pageNavigator = globalThis.navigator,
+  } = setup;
   if (!appConfig || !mockSetup)
     throw new TypeError("createServices needs appConfig and mockSetup");
   const api = createApi({ baseUrl: appConfig.apiBaseUrl, ...mockSetup.api });
@@ -126,12 +137,18 @@ export function createServices(setup) {
     pageDocument.querySelector(TOAST_REGION_SELECTOR),
   );
   const geo = createGeo();
-  const store = createStore(createInitialAppState());
+  const store = createStore(
+    createInitialAppState({ online: isBrowserOnline(pageNavigator) }),
+  );
   const signals = createAppSignals();
   const loginMethods = createDeferredLoginMethods(setup, { toast, signals });
   const writers = createWriters({ getAccount: () => loginMethods.active });
   const events = createEventsController({ api, store, geo, toast });
   const router = createRouter();
+  const connectionGuard = createConnectionGuard({
+    isOnline: () => store.get().online,
+    explain: (message) => toast(message),
+  });
   return {
     appConfig,
     api,
@@ -143,6 +160,7 @@ export function createServices(setup) {
     loginMethods,
     writers,
     events,
+    connectionGuard,
     atproto: {
       fetchImpl: (...fetchArguments) => fetch(...fetchArguments),
       ...appConfig.atproto,

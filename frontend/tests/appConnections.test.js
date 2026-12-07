@@ -10,6 +10,7 @@ import {
   INDEXER_RECONCILE_DELAY_MS,
   connectSignals,
   groupCreatedMessage,
+  handleConnectivityChange,
   showCreatedGroup,
   showSavedEvent,
 } from "../src/appConnections.js";
@@ -225,11 +226,40 @@ describe("state changes and the browser coming back online", () => {
   });
 
   it("only reconnects notifications when the events shown are fresh", () => {
-    const { app, eventTarget } = fakeApp();
+    const { app, eventTarget } = fakeApp({ currentUri: null });
     eventTarget.dispatchEvent(new Event("online"));
     expect(app.services.events.loadEvents).not.toHaveBeenCalled();
+    expect(app.detail.open).not.toHaveBeenCalled();
     expect(
       app.subscriptionServices.notifications.reconnectNow,
     ).toHaveBeenCalledOnce();
+  });
+});
+
+describe("going offline and back online (#30)", () => {
+  it("records going offline in the state, which redraws the page", () => {
+    const { app, eventTarget } = fakeApp();
+    eventTarget.dispatchEvent(new Event("offline"));
+    expect(app.services.store.get().online).toBe(false);
+    expect(app.render).toHaveBeenCalledOnce();
+    expect(
+      app.subscriptionServices.notifications.reconnectNow,
+    ).not.toHaveBeenCalled();
+  });
+
+  it("records coming back online, and fetches the open event afresh", () => {
+    const { app, eventTarget } = fakeApp();
+    eventTarget.dispatchEvent(new Event("offline"));
+    eventTarget.dispatchEvent(new Event("online"));
+    expect(app.services.store.get().online).toBe(true);
+    expect(app.detail.open).toHaveBeenCalledWith(OPEN_EVENT_URI);
+  });
+
+  it("handleConnectivityChange catches up only when back online", () => {
+    const { app } = fakeApp();
+    handleConnectivityChange(app, false);
+    expect(app.detail.open).not.toHaveBeenCalled();
+    handleConnectivityChange(app, true);
+    expect(app.detail.open).toHaveBeenCalledOnce();
   });
 });

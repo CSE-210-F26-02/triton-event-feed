@@ -411,6 +411,48 @@ class BoundingBox(_Camel):
         return self
 
 
+# A campus building code: capital letters and digits, as UCSD writes them in
+# room names ("WLH" in "WLH 2005"); the longest in use has 5 characters.
+CAMPUS_BUILDING_CODE_PATTERN = r"^[A-Z0-9]+$"
+MAX_CAMPUS_BUILDING_CODE_LENGTH = 8
+# A campus id, e.g. "ucsd": the name of the campus's building list file
+# (places/campus_buildings/ucsd.csv), so lower-case letters, digits, "-"
+# and "_".
+CAMPUS_ID_PATTERN = r"^[a-z0-9_-]+$"
+MAX_CAMPUS_ID_LENGTH = 64
+
+
+class CampusBuilding(BaseModel):
+    """
+    A campus building where classes meet, with the short code the campus
+    writes before a room number (each campus's list is a file in
+    places/campus_buildings/, read by places/campus_building_lists.py).
+
+    :ivar campus: the campus it belongs to, e.g. "ucsd"; a code is unique
+        within its campus only.
+    :ivar code: the building's code, e.g. "WLH".
+    :ivar name: its full name, e.g. "Warren Lecture Hall".
+    :ivar lat: latitude of the building, in degrees.
+    :ivar lng: longitude of the building, in degrees.
+    """
+
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+
+    campus: str = Field(
+        min_length=1,
+        max_length=MAX_CAMPUS_ID_LENGTH,
+        pattern=CAMPUS_ID_PATTERN,
+    )
+    code: str = Field(
+        min_length=1,
+        max_length=MAX_CAMPUS_BUILDING_CODE_LENGTH,
+        pattern=CAMPUS_BUILDING_CODE_PATTERN,
+    )
+    name: str = Field(min_length=1)
+    lat: float = Field(ge=MIN_LATITUDE, le=MAX_LATITUDE, allow_inf_nan=False)
+    lng: float = Field(ge=MIN_LONGITUDE, le=MAX_LONGITUDE, allow_inf_nan=False)
+
+
 class EventQuery(_Camel):
     """
     Filters, sort order and paging for EventStore.query_events.

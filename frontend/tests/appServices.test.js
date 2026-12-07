@@ -27,7 +27,14 @@ describe("createInitialAppState", () => {
       subscribed: new Set(),
       locating: false,
       dateFilter: null,
+      online: true,
     });
+  });
+
+  it("starts offline when the browser reports no connection (#30)", () => {
+    expect(createInitialAppState({ online: false }).online).toBe(false);
+    expect(createInitialAppState({ online: true }).online).toBe(true);
+    expect(createInitialAppState({}).online).toBe(true);
   });
 
   it("returns fresh objects each time, so no two stores share them", () => {
@@ -67,6 +74,7 @@ describe("createServices", () => {
       "api",
       "appConfig",
       "atproto",
+      "connectionGuard",
       "events",
       "geo",
       "loginMethods",
@@ -78,6 +86,20 @@ describe("createServices", () => {
     ]);
     expect(services.store.get()).toEqual(createInitialAppState());
     expect(services.loginMethods.active).toBeNull();
+  });
+
+  it("starts the store offline when the browser has no connection (#30)", async () => {
+    document.body.innerHTML = '<div id="toasts"></div>';
+    const services = createServices({
+      appConfig: await testConfig(),
+      mockSetup: REAL_SERVICES,
+      pageNavigator: { onLine: false },
+    });
+    expect(services.store.get().online).toBe(false);
+    expect(services.connectionGuard.allows("postEvent")).toBe(false);
+    expect(document.querySelector("#toasts").textContent).toMatch(
+      /needs a connection/,
+    );
     // Public account lookups (the header's avatar) use the configured services.
     expect(services.atproto.resolverBases).toEqual(
       services.appConfig.atproto.resolverBases,

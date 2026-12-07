@@ -5,6 +5,7 @@ import {
   createAccountHeader,
   withThemeToggle,
 } from "../src/views/accountHeader.js";
+import { REQUIRES_CONNECTION_DATASET } from "../src/views/connectionRequired.js";
 
 /**
  * Actions whose calls the tests can inspect.
@@ -132,6 +133,21 @@ describe("accountHeader", () => {
     ]);
     items[1].click();
     expect(actions.onLogin).toHaveBeenCalledOnce();
+  });
+
+  it("marks only New group and Create event as needing a connection (#30)", () => {
+    const items = accountHeaderItems(
+      { account: null, isDemoMode: true, canPost: true },
+      mockActions(),
+    );
+    const markedLabels = items
+      .filter(
+        (item) =>
+          item.dataset?.requiresConnection ===
+          REQUIRES_CONNECTION_DATASET.requiresConnection,
+      )
+      .map((item) => item.textContent);
+    expect(markedLabels).toEqual(["New group", "Create event"]);
   });
 
   it("offers Log in and Create event (which asks to log in) to a logged-out visitor", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  INLINE_STYLESHEET_BUILD_CONFIG,
   MAX_INLINE_STYLESHEET_BYTES,
   canInlineStylesheet,
   inlineStylesheetPlugin,
@@ -133,6 +134,15 @@ describe("inlineStylesheetPlugin", () => {
     expect(plugin.transformIndexHtml.order).toBe("post");
     return plugin.transformIndexHtml.handler(PAGE, { bundle });
   }
+
+  it("turns CSS code splitting off, so no lazy chunk asks for the deleted file", () => {
+    // With code splitting on, Vite lists the entry's stylesheet among a lazy chunk's
+    // dependencies (e.g. the event details), and loading the chunk requested the
+    // inlined, deleted file: the server's JSON 404 was refused as a stylesheet.
+    const plugin = inlineStylesheetPlugin();
+    expect(plugin.config()).toBe(INLINE_STYLESHEET_BUILD_CONFIG);
+    expect(INLINE_STYLESHEET_BUILD_CONFIG.build.cssCodeSplit).toBe(false);
+  });
 
   it("inlines the CSS and drops the separate file from the build", () => {
     const bundle = bundleWith(CSS);

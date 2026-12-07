@@ -5,6 +5,7 @@
  */
 import { toggleTag } from "./events/eventQuery.js";
 import { runInBackground } from "./util.js";
+import { markPageConnection } from "./views/connectionRequired.js";
 
 /**
  * @typedef {object} RenderedViews
@@ -17,7 +18,21 @@ import { runInBackground } from "./util.js";
  * @property {{refreshActions(): void}} detail - the open event's buttons
  * @property {{refresh(): void}} groupPage - the open group's page (#17)
  * @property {{refresh(): Promise<void>}} subscriptionsPage - My subscriptions
+ * @property {{render(online: boolean): void}} offlineBanner - the offline banner (#30)
  */
+
+/**
+ * Show whether the browser is offline (#30): the banner, and the page root's
+ * data-connection attribute, which dims the buttons that need a connection.
+ * @param {RenderedViews["offlineBanner"]} offlineBanner - the offline banner
+ * @param {HTMLElement|null|undefined} pageRoot - the <html> element
+ * @param {boolean} online - whether the browser has a connection
+ * @returns {void}
+ */
+function renderConnection(offlineBanner, pageRoot, online) {
+  offlineBanner.render(online);
+  markPageConnection(pageRoot, online);
+}
 
 /**
  * Create the renderer.
@@ -25,9 +40,10 @@ import { runInBackground } from "./util.js";
  *   events: ReturnType<typeof import('./events/eventsController.js').createEventsController>,
  *   views: RenderedViews, openEvent: (uri: string) => void,
  *   openGroup: (groupUri: string) => void,
- *   toggleSubscribe: (event: object) => void}} dependencies - the state, the events
- *   controller, the views to draw, and what clicking an event, a group or Subscribe
- *   does
+ *   toggleSubscribe: (event: object) => void,
+ *   pageRoot?: HTMLElement|null}} dependencies - the state, the events controller, the
+ *   views to draw, what clicking an event, a group or Subscribe does, and the <html>
+ *   element (marked online or offline; default: the page's)
  * @returns {() => void} - redraws everything for the current state
  */
 export function createAppRenderer({
@@ -37,12 +53,14 @@ export function createAppRenderer({
   openEvent,
   openGroup,
   toggleSubscribe,
+  pageRoot = globalThis.document?.documentElement,
 }) {
   const changeTag = (tag) =>
     events.changeFilters({ tags: toggleTag(store.get().filters.tags, tag) });
   const render = () => {
     const state = store.get();
     const shownEvents = events.visibleEvents();
+    renderConnection(views.offlineBanner, pageRoot, state.online);
     views.filterBar.render(state.filters, {
       tags: state.tags,
       groups: state.groups,
@@ -58,6 +76,7 @@ export function createAppRenderer({
       stale: state.stale,
       savedAt: state.savedAt,
       savedListIncomplete: state.savedListIncomplete,
+      offline: !state.online,
       error: state.error,
       activeTags: state.filters.tags,
       subscribed: state.subscribed,

@@ -9,6 +9,7 @@
  * @module views/accountHeader
  */
 import { createElementTree } from "../dom.js";
+import { REQUIRES_CONNECTION_DATASET } from "./connectionRequired.js";
 
 /** Tooltip of the badge shown while posting goes to the local dev index. */
 const DEMO_MODE_TITLE = "Posts go to the local dev index only";
@@ -160,11 +161,13 @@ export function accountHeaderItems(state, actions) {
   if (state.canPost && actions.onCreateGroup)
     items.push(
       headerButton("New group", "button", actions.onCreateGroup, {
-        dataset: { action: "new-group" },
+        dataset: { action: "new-group", ...REQUIRES_CONNECTION_DATASET },
       }),
     );
   items.push(
-    headerButton("Create event", "button button--primary", actions.onCompose),
+    headerButton("Create event", "button button--primary", actions.onCompose, {
+      dataset: REQUIRES_CONNECTION_DATASET,
+    }),
   );
   return items;
 }

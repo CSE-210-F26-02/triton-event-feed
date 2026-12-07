@@ -16,9 +16,15 @@ import { describeGroup } from "../../lexicon/eventView.js";
 import { LISTENER_LIMITS } from "../../lexicon/listenerSchema.js";
 import { buildDeleteConfirmation } from "../deleteConfirmation.js";
 import {
+  ADDRESS_SUGGESTIONS_LABEL,
+  ADDRESS_SUGGESTIONS_LIST_ID,
+} from "./addressSuggestions.js";
+import {
+  PLACE_SUGGESTIONS_LABEL,
   PLACE_SUGGESTIONS_LIST_ID,
-  buildPlaceSuggestionList,
 } from "./placeSuggestions.js";
+import { MIN_SUGGESTION_QUERY_LENGTH } from "./suggestionBox.js";
+import { buildSuggestionField, comboboxAttributes } from "./suggestionList.js";
 
 /** The form's field names, in display order (also the order errors are focused in). */
 export const COMPOSE_FIELDS = Object.freeze([
@@ -66,11 +72,17 @@ const DESCRIPTION_ROWS = 4;
 
 /** Help shown under the latitude / longitude pair, and the id linking it to both. */
 const COORDINATES_HINT =
-  "Needed for the map. Picking a suggested place or “Use my location” fills it in.";
+  "Needed for the map. Picking a suggested place or address, or “Use my location”, fills it in.";
+
+/** A classroom as the campus writes it: a building code and a room (the backend's
+ * campus building lists, backend/places/campus_building_lists.py). */
+const CLASSROOM_EXAMPLE = "WLH 2005";
 
 /** Help shown under the location name: it suggests places (placeSuggestions.js). */
-const LOCATION_NAME_HINT =
-  "Start typing a campus place to pick it from the suggestions.";
+const LOCATION_NAME_HINT = `Type ${MIN_SUGGESTION_QUERY_LENGTH} or more characters of a campus place or a classroom (like ${CLASSROOM_EXAMPLE}), then pick it from the suggestions.`;
+
+/** Help shown under the address: it suggests addresses anywhere (addressSuggestions.js). */
+const ADDRESS_HINT = `Type ${MIN_SUGGESTION_QUERY_LENGTH} or more characters of a street address, on or off campus, then pick it to fill in the map position.`;
 export const COORDINATES_HINT_ID = `${COMPOSE_ID_PREFIX}coordinates-hint`;
 
 /** Id of the delete confirmation's question (labels its alertdialog). */
@@ -136,9 +148,11 @@ export function describeDescriptionLength(description) {
  * @param {HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement} input - the input to
  *   wrap; its id, name, autocomplete and aria-describedby are set here
  * @param {string} [hint] - help text shown under the label, if any
+ * @param {HTMLElement} [control] - what is placed in the field, when it is more than
+ *   the input (the Location name box with its suggestion list); the input by default
  * @returns {HTMLDivElement} - the field's wrapper element
  */
-function field(name, label, input, hint) {
+function field(name, label, input, hint, control = input) {
   input.id = composeFieldId(name);
   input.name = name;
   input.setAttribute("autocomplete", COMPOSE_FIELD_AUTOCOMPLETE);
@@ -154,7 +168,7 @@ function field(name, label, input, hint) {
     createElementTree("label", { for: input.id }, label),
     hint &&
       createElementTree("p", { class: "hint", id: composeHintId(name) }, hint),
-    input,
+    control,
     createElementTree("p", { class: "field__error", id: composeErrorId(name) }),
   );
 }
@@ -239,35 +253,16 @@ const buildTimeFieldsRow = (event) =>
   );
 
 /**
- * The place name (with its place suggestions), address and map position fields, and
- * "Use my location".
+ * The place name and address (each with its suggestions), the map position fields,
+ * and "Use my location".
  * @param {object|null} event - the event being edited, or null
  * @returns {HTMLElement[]} - the fields, in order
  */
 function buildLocationFields(event) {
   const eventLocation = event?.location || {};
   return [
-    field(
-      "locationName",
-      "Location name",
-      createElementTree("input", {
-        required: true,
-        maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
-        value: eventLocation.name ?? "",
-        placeholder: "Price Center East",
-        list: PLACE_SUGGESTIONS_LIST_ID,
-      }),
-      LOCATION_NAME_HINT,
-    ),
-    buildPlaceSuggestionList(),
-    field(
-      "address",
-      "Address (optional)",
-      createElementTree("input", {
-        maxlength: EVENT_LIMITS.addressMaxGraphemes,
-        value: eventLocation.address ?? "",
-      }),
-    ),
+    buildLocationNameField(eventLocation),
+    buildAddressField(eventLocation),
     ...buildCoordinateFields(eventLocation),
     createElementTree(
       "button",
@@ -275,6 +270,56 @@ function buildLocationFields(event) {
       "Use my location",
     ),
   ];
+}
+
+/**
+ * The place name field, with its place suggestions under the box
+ * (placeSuggestions.js).
+ * @param {{name?: string}} eventLocation - the edited event's location, or {}
+ * @returns {HTMLDivElement} - the field
+ */
+function buildLocationNameField(eventLocation) {
+  const locationNameInput = createElementTree("input", {
+    required: true,
+    maxlength: EVENT_LIMITS.locationNameMaxGraphemes,
+    value: eventLocation.name ?? "",
+    placeholder: "Price Center East",
+    ...comboboxAttributes(PLACE_SUGGESTIONS_LIST_ID),
+  });
+  return field(
+    "locationName",
+    "Location name",
+    locationNameInput,
+    LOCATION_NAME_HINT,
+    buildSuggestionField(locationNameInput, {
+      listId: PLACE_SUGGESTIONS_LIST_ID,
+      label: PLACE_SUGGESTIONS_LABEL,
+    }),
+  );
+}
+
+/**
+ * The address field, with its address suggestions under the box
+ * (addressSuggestions.js).
+ * @param {{address?: string}} eventLocation - the edited event's location, or {}
+ * @returns {HTMLDivElement} - the field
+ */
+function buildAddressField(eventLocation) {
+  const addressInput = createElementTree("input", {
+    maxlength: EVENT_LIMITS.addressMaxGraphemes,
+    value: eventLocation.address ?? "",
+    ...comboboxAttributes(ADDRESS_SUGGESTIONS_LIST_ID),
+  });
+  return field(
+    "address",
+    "Address (optional)",
+    addressInput,
+    ADDRESS_HINT,
+    buildSuggestionField(addressInput, {
+      listId: ADDRESS_SUGGESTIONS_LIST_ID,
+      label: ADDRESS_SUGGESTIONS_LABEL,
+    }),
+  );
 }
 
 /**

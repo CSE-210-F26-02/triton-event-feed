@@ -3,6 +3,7 @@ import {
   addTileLayer,
   assertMapConfig,
   loadLeaflet,
+  TILE_CROSS_ORIGIN_MODE,
   tileLayerOptions,
 } from "../src/views/map/leafletLoader.js";
 import { testConfig } from "./helpers.js";
@@ -35,6 +36,7 @@ describe("tileLayerOptions and addTileLayer", () => {
       maxZoom: TEST_MAP_CONFIG.maxZoom,
       attribution: TEST_MAP_CONFIG.attribution,
       detectRetina: true,
+      crossOrigin: TILE_CROSS_ORIGIN_MODE,
     });
     const tileLayer = { addTo: vi.fn() };
     const leaflet = { tileLayer: vi.fn(() => tileLayer) };
@@ -45,6 +47,12 @@ describe("tileLayerOptions and addTileLayer", () => {
       tileLayerOptions(TEST_MAP_CONFIG),
     );
     expect(tileLayer.addTo).toHaveBeenCalledWith(leafletMap);
+  });
+
+  it("requests tiles as anonymous CORS images, so the service worker can keep them", () => {
+    // A plain image request gets an unreadable (opaque) answer the worker never stores.
+    expect(TILE_CROSS_ORIGIN_MODE).toBe("anonymous");
+    expect(tileLayerOptions(TEST_MAP_CONFIG).crossOrigin).toBe("anonymous");
   });
 });
 

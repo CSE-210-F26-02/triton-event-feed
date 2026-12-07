@@ -45,8 +45,12 @@ export const MOCK_ENV_KEYS = Object.freeze({
 /** Characters allowed in a mock token prefix (safe in an Authorization header). */
 const TOKEN_PREFIX_PATTERN = /^[A-Za-z0-9._~-]+$/;
 
-/** Placeholders a tile URL must contain (Leaflet fills them in per tile). */
-const TILE_PLACEHOLDERS = Object.freeze(["{z}", "{x}", "{y}"]);
+/**
+ * Placeholders a tile URL must contain (Leaflet fills them in per tile). Exported for the
+ * service worker build (build/serviceWorkerMapSettings.js), which turns the tile URL into
+ * the pattern of the tiles it may cache.
+ */
+export const TILE_PLACEHOLDERS = Object.freeze(["{z}", "{x}", "{y}"]);
 /** Leaflet zoom levels accepted for the zoom variables. */
 const ZOOM_RANGE = Object.freeze({ min: 0, max: 22 });
 /**

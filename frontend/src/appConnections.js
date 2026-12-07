@@ -12,10 +12,13 @@
  *   - eventDeleted: the event is removed, and the detail pane closed when it showed it;
  *   - groupCreated: the new group's page opens at once (showCreatedGroup), before it is
  *     indexed;
- *   - the browser coming back online: the events reload when they were a saved copy or
- *     failed, and the live notifications reconnect.
+ *   - the browser going offline or coming back online (#30): the state's `online` field
+ *     follows it (the offline banner, the actions held back); back online, the events
+ *     and the open event reload when they were a saved copy or failed, and the live
+ *     notifications reconnect.
  * @module appConnections
  */
+import { watchConnectivity } from "./connectivity.js";
 import { pendingEventView, upsertEvent } from "./events/eventList.js";
 import { runInBackground } from "./util.js";
 import { createdGroupView } from "./views/group/deferredGroupPageView.js";
@@ -38,9 +41,6 @@ export const EVENT_DELETED_MESSAGE = "Event deleted.";
  */
 export const groupCreatedMessage = (groupName) =>
   `Created group “${groupName}”.`;
-
-/** The window event fired when the browser regains its network connection. */
-const ONLINE_EVENT_NAME = "online";
 
 /**
  * Reload the listed events and facets, and the event open in the detail pane, once
@@ -147,23 +147,37 @@ export function handleEventDeleted({ services, detail }, deletedUri) {
 }
 
 /**
- * The browser is back online: reload events that were a saved copy or failed, and
- * reconnect the live notifications.
+ * The browser is back online: reload events that were a saved copy or failed, fetch the
+ * open event afresh (it may be a saved copy too), and reconnect the live notifications.
  * @param {import('./app.js').BuiltApp} app - the app
  * @returns {void}
  */
-export function handleBackOnline({ services, subscriptionServices }) {
+export function handleBackOnline({ services, subscriptionServices, detail }) {
   const { stale, error } = services.store.get();
   if (stale || error)
     runInBackground(services.events.loadEvents(), "Reloading events");
+  if (detail?.currentUri)
+    runInBackground(detail.open(detail.currentUri), "Refreshing the event");
   subscriptionServices.notifications.reconnectNow();
+}
+
+/**
+ * The browser went offline or came back online (#30): record it in the state (which
+ * shows or hides the offline banner), and catch up once back online.
+ * @param {import('./app.js').BuiltApp} app - the app
+ * @param {boolean} online - whether the browser has a connection now
+ * @returns {void}
+ */
+export function handleConnectivityChange(app, online) {
+  app.services.store.set({ online });
+  if (online) handleBackOnline(app);
 }
 
 /**
  * Subscribe each module to the signals it reacts to, and redraw on every state change.
  * @param {import('./app.js').BuiltApp} app - everything built so far
- * @param {{eventTarget?: EventTarget}} [options] - where "online" is fired (the window;
- *   tests pass their own)
+ * @param {{eventTarget?: EventTarget}} [options] - where "online" and "offline" are
+ *   fired (the window; tests pass their own)
  * @returns {void}
  */
 export function connectSignals(app, { eventTarget = globalThis.window } = {}) {
@@ -182,5 +196,7 @@ export function connectSignals(app, { eventTarget = globalThis.window } = {}) {
     showCreatedGroup(createdGroup, app),
   );
   store.subscribe(() => app.render());
-  eventTarget.addEventListener(ONLINE_EVENT_NAME, () => handleBackOnline(app));
+  watchConnectivity((online) => handleConnectivityChange(app, online), {
+    eventTarget,
+  });
 }

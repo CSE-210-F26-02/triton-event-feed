@@ -11,18 +11,20 @@ import httpx
 import pytest
 
 from models import BoundingBox
-from places.place_search import (
-    MAX_PLACE_SUGGESTIONS,
-    PHOTON_REQUESTED_RESULTS,
+from places.photon import (
     PLACE_SEARCH_APP_NAME,
     USER_AGENT_HEADER,
     PlaceSearchError,
+    place_search_headers,
+    place_search_user_agent,
+)
+from places.place_search import (
+    MAX_PLACE_SUGGESTIONS,
+    PHOTON_REQUESTED_RESULTS,
     PlaceSuggestion,
     is_inside,
     photon_query_parameters,
     place_from_feature,
-    place_search_headers,
-    place_search_user_agent,
     search_places,
     suggestions_from_answer,
 )

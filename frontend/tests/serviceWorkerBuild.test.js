@@ -19,6 +19,10 @@ import {
   serviceWorkerPlugin,
 } from "../build/serviceWorkerBuild.js";
 import {
+  mapCachingSettings,
+  tileUrlPatternSource,
+} from "../build/serviceWorkerMapSettings.js";
+import {
   STALE_RESPONSE_HEADER_NAME,
   STALE_RESPONSE_HEADER_VALUE,
 } from "../src/serviceWorkerContract.js";
@@ -31,8 +35,17 @@ const SAMPLE_SW = [
   'const SHELL = [\n  "./",\n  "./src/app.js",\n];',
   'const STALE_RESPONSE_HEADER_NAME = "x-old-name";',
   'const STALE_RESPONSE_HEADER_VALUE = "0";',
+  'const MAP_TILE_URL_PATTERN = "old-pattern";',
+  'const MAP_LIBRARY_URLS = [\n  "https://old.example/leaflet.js",\n];',
   "self.addEventListener('install', () => {});",
 ].join("\n");
+
+/** The .env values the map caching settings are read from (see frontend/.env.example). */
+const MAP_ENV = Object.freeze({
+  VITE_MAP_TILE_URL: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  VITE_LEAFLET_JS_URL: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+  VITE_LEAFLET_CSS_URL: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+});
 
 /** A fresh, empty temporary folder. */
 const makeTempDir = () => mkdtempSync(path.join(tmpdir(), "sw-build-"));
@@ -183,6 +196,39 @@ describe("injectIntoServiceWorker", () => {
     ).toThrow(/STALE_RESPONSE_HEADER_NAME/);
   });
 
+  it("writes no map caching when no settings are given", () => {
+    const output = injectIntoServiceWorker(SAMPLE_SW, {
+      version: "v",
+      shell: [],
+    });
+    expect(output).toContain('const MAP_TILE_URL_PATTERN = "";');
+    expect(output).toContain("const MAP_LIBRARY_URLS = [];");
+    expect(output).not.toContain("old.example");
+  });
+
+  it("writes the map caching settings (#30)", () => {
+    const output = injectIntoServiceWorker(SAMPLE_SW, {
+      version: "v",
+      shell: [],
+      mapCaching: mapCachingSettings(MAP_ENV),
+    });
+    expect(output).toContain(
+      `const MAP_TILE_URL_PATTERN = ${JSON.stringify(tileUrlPatternSource(MAP_ENV.VITE_MAP_TILE_URL))};`,
+    );
+    expect(output).toContain(`"${MAP_ENV.VITE_LEAFLET_JS_URL}"`);
+    expect(output).toContain(`"${MAP_ENV.VITE_LEAFLET_CSS_URL}"`);
+  });
+
+  it("fails loudly when sw.js no longer declares the map caching constants", () => {
+    const withoutMapPattern = SAMPLE_SW.replace(
+      /^const MAP_TILE_URL_PATTERN.*$/m,
+      "",
+    );
+    expect(() =>
+      injectIntoServiceWorker(withoutMapPattern, { version: "v", shell: [] }),
+    ).toThrow(/MAP_TILE_URL_PATTERN/);
+  });
+
   it("works on the real frontend/sw.js", () => {
     const source = readFileSync(SOURCE_SW_PATH, "utf8");
     const output = injectIntoServiceWorker(source, {
@@ -218,7 +264,7 @@ describe("serviceWorkerPlugin", () => {
     writeFileSync(sourcePath, SAMPLE_SW);
 
     const plugin = serviceWorkerPlugin({ sourcePath });
-    plugin.configResolved({ publicDir });
+    plugin.configResolved({ publicDir, env: MAP_ENV });
     const emitted = [];
     plugin.generateBundle.call(
       { emitFile: (file) => emitted.push(file) },
@@ -238,6 +284,7 @@ describe("serviceWorkerPlugin", () => {
     expect(emitted[0].source).toContain(
       `const STALE_RESPONSE_HEADER_NAME = "${STALE_RESPONSE_HEADER_NAME}";`,
     );
+    expect(emitted[0].source).toContain(`"${MAP_ENV.VITE_LEAFLET_JS_URL}"`);
   });
 });
 
@@ -369,6 +416,7 @@ describe("devServiceWorkerMiddleware", () => {
       sourcePath,
       workerPath: "/sw.js",
       ...folders,
+      mapCaching: mapCachingSettings(MAP_ENV),
     });
   }
 
@@ -382,6 +430,7 @@ describe("devServiceWorkerMiddleware", () => {
     expect(response.body).toContain('"./src/events/eventDays.js"');
     expect(response.body).not.toContain("eventDays.test.js");
     expect(response.body).toContain(`"${STALE_RESPONSE_HEADER_NAME}"`);
+    expect(response.body).toContain(`"${MAP_ENV.VITE_LEAFLET_CSS_URL}"`);
   });
 
   it.each([["/src/main.js"], ["/sw.js.map"], [undefined]])(
@@ -416,6 +465,7 @@ describe("serviceWorkerDevServerPlugin", () => {
       base: "/app/",
       root: folders.rootDir,
       publicDir: folders.publicDir,
+      env: MAP_ENV,
     });
     const middlewares = [];
     plugin.configureServer({
@@ -426,5 +476,6 @@ describe("serviceWorkerDevServerPlugin", () => {
 
     expect(plugin.apply).toBe("serve");
     expect(response.body).toContain('"./icon.svg"');
+    expect(response.body).toContain(`"${MAP_ENV.VITE_LEAFLET_JS_URL}"`);
   });
 });

@@ -14,9 +14,11 @@ The interface is split by role, so a consumer can ask for only what it uses
   * NotificationLog: saved notifications.
   * CursorStore: how far through a live feed we have read.
   * PropagationMetrics: how long events took to reach the index.
+  * CampusBuildingDirectory: campus building codes, for place suggestions.
 
-EventStore combines them all; SqliteStore implements it, and main.py hands
-that one object to every consumer.
+EventStore combines the index's roles (all but CampusBuildingDirectory,
+which is reference data, not an index); SqliteStore implements them all, and
+main.py hands that one object to every consumer.
 
 SqliteStore is synchronous (sqlite3 behind a lock) and is called from async
 handlers, so each query briefly blocks the event loop. That is acceptable for
@@ -27,10 +29,13 @@ Single-Backend-Instance.md); an async database would change this.
 from __future__ import annotations
 
 from abc import abstractmethod
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Literal, Protocol
 
 from models import (
+    BoundingBox,
+    CampusBuilding,
     Count,
     EventQuery,
     EventUpdate,
@@ -440,6 +445,45 @@ class PropagationMetrics(Protocol):
         :param propagation_milliseconds: time from the record's createdAt to
             indexing, never negative.
         :param indexed_at: when the event was indexed.
+        """
+        pass
+
+
+class CampusBuildingDirectory(Protocol):
+    """
+    The campus buildings where classes meet, by the code written before a
+    room number ("WLH" in "WLH 2005"), so the compose form can suggest a
+    classroom with its building's map position. Not part of EventStore: it
+    is reference data loaded from the building lists in
+    CAMPUS_BUILDINGS_DIR (places/campus_building_lists.py), not an index of
+    records.
+    """
+
+    @abstractmethod
+    def replace_campus_buildings(
+        self, buildings: Sequence[CampusBuilding]
+    ) -> None:
+        """
+        Replace every stored building with these, in one step.
+
+        :param buildings: the buildings, each (campus, code) once.
+        """
+        pass
+
+    @abstractmethod
+    def find_campus_buildings(
+        self, typed_text: str, bounds: BoundingBox, limit: int
+    ) -> list[CampusBuilding]:
+        """
+        Find the buildings inside an area that a host may mean by what they
+        typed: the building whose code it is, then those whose code starts
+        with it, then those whose name contains it (letter case ignored).
+
+        :param typed_text: what was typed, e.g. "wlh", "cent" or "center".
+        :param bounds: the area the buildings must lie in, e.g. the campus.
+        :param limit: the most buildings to return.
+        :returns: the buildings, best match first; empty when nothing was
+            typed.
         """
         pass
 

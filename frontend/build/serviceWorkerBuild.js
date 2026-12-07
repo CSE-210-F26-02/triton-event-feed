@@ -9,7 +9,9 @@
  *   - VERSION: a hash of the build, so each deploy gets fresh caches and the
  *     old ones (an old frontend) are deleted when the new worker activates;
  *   - STALE_RESPONSE_HEADER_NAME / _VALUE: the header that marks a cached API answer,
- *     from src/serviceWorkerContract.js (which api.js reads too).
+ *     from src/serviceWorkerContract.js (which api.js reads too);
+ *   - MAP_TILE_URL_PATTERN / MAP_LIBRARY_URLS: which map tiles and Leaflet files it may
+ *     keep for offline use, from frontend/.env (build/serviceWorkerMapSettings.js).
  * serviceWorkerPlugin emits dist/sw.js for a build. serviceWorkerDevServerPlugin serves
  * /sw.js on the dev server with VERSION "dev" and a SHELL of the source files read from
  * disk, so moving a source file never needs an edit to sw.js.
@@ -22,6 +24,10 @@ import {
   STALE_RESPONSE_HEADER_NAME,
   STALE_RESPONSE_HEADER_VALUE,
 } from "../src/serviceWorkerContract.js";
+import {
+  NO_MAP_CACHING,
+  mapCachingSettings,
+} from "./serviceWorkerMapSettings.js";
 
 /** Name of the service worker, in the source folder and in dist/. */
 export const SERVICE_WORKER_FILE_NAME = "sw.js";
@@ -151,19 +157,26 @@ export function replaceConstantDeclaration(source, constantName, value) {
 }
 
 /**
- * Write VERSION, SHELL and the stale-header constants (from
- * src/serviceWorkerContract.js) into the sw.js source.
+ * Write VERSION, SHELL, the stale-header constants (from src/serviceWorkerContract.js)
+ * and the map caching settings into the sw.js source.
  * @param {string} source - the contents of frontend/sw.js
- * @param {{version: string, shell: string[]}} build - the version and precache list
+ * @param {{version: string, shell: string[],
+ *   mapCaching?: import("./serviceWorkerMapSettings.js").MapCachingSettings}} build -
+ *   the version, the precache list, and which map files may be kept (default: none)
  * @returns {string} - the service worker to serve
  * @throws {Error} when sw.js no longer declares one of the constants
  */
-export function injectIntoServiceWorker(source, { version, shell }) {
+export function injectIntoServiceWorker(
+  source,
+  { version, shell, mapCaching = NO_MAP_CACHING },
+) {
   const valuesByConstantName = {
     VERSION: version,
     SHELL: shell,
     STALE_RESPONSE_HEADER_NAME,
     STALE_RESPONSE_HEADER_VALUE,
+    MAP_TILE_URL_PATTERN: mapCaching.tileUrlPattern,
+    MAP_LIBRARY_URLS: [...mapCaching.libraryUrls],
   };
   return Object.entries(valuesByConstantName).reduce(
     (injectedSource, [constantName, value]) =>
@@ -208,14 +221,15 @@ function bundleContents(bundle) {
 }
 
 /**
- * Vite plugin that emits dist/sw.js with the build's VERSION, SHELL and the shared
- * stale header. Only runs for `vite build` (the dev server uses
- * serviceWorkerDevServerPlugin).
+ * Vite plugin that emits dist/sw.js with the build's VERSION, SHELL, the shared
+ * stale header and the map caching settings from frontend/.env. Only runs for
+ * `vite build` (the dev server uses serviceWorkerDevServerPlugin).
  * @param {{sourcePath: string}} options - sourcePath: the hand-written sw.js
  * @returns {import("vite").Plugin} - the plugin to list in vite.config.mjs
  */
 export function serviceWorkerPlugin({ sourcePath }) {
   let publicDir = "";
+  let mapCaching = NO_MAP_CACHING;
   return {
     name: "triton-service-worker",
     apply: "build",
@@ -223,6 +237,7 @@ export function serviceWorkerPlugin({ sourcePath }) {
     enforce: "post",
     configResolved(config) {
       publicDir = config.publicDir;
+      mapCaching = mapCachingSettings(config.env);
     },
     generateBundle(_options, bundle) {
       const contents = bundleContents(bundle);
@@ -235,6 +250,7 @@ export function serviceWorkerPlugin({ sourcePath }) {
         source: injectIntoServiceWorker(source, {
           version: buildVersion(contents),
           shell: precacheUrls(Object.keys(contents)),
+          mapCaching,
         }),
       });
     },
@@ -316,8 +332,10 @@ function requestPathOf(requestUrl) {
  * Connect middleware that answers the worker's URL with the dev version of sw.js, read
  * from disk on every request, so edits and moved files show up without a restart.
  * @param {{sourcePath: string, workerPath: string, rootDir: string,
- *   publicDir?: string}} options - the hand-written sw.js, the URL path to answer, and
- *   the Vite root and public folder
+ *   publicDir?: string,
+ *   mapCaching?: import("./serviceWorkerMapSettings.js").MapCachingSettings}} options -
+ *   the hand-written sw.js, the URL path to answer, the Vite root and public folder, and
+ *   which map files the worker may keep (default: none)
  * @returns {(request: {url?: string}, response: object, next: Function) => void} - the
  *   middleware (other requests go on to `next`; a failure is passed to it)
  */
@@ -326,6 +344,7 @@ export function devServiceWorkerMiddleware({
   workerPath,
   rootDir,
   publicDir,
+  mapCaching = NO_MAP_CACHING,
 }) {
   return (request, response, next) => {
     if (requestPathOf(request?.url) !== workerPath) return next();
@@ -334,6 +353,7 @@ export function devServiceWorkerMiddleware({
       workerSource = injectIntoServiceWorker(readFileSync(sourcePath, "utf8"), {
         version: DEV_SERVER_VERSION,
         shell: devShellUrls({ rootDir, publicDir }),
+        mapCaching,
       });
     } catch (error) {
       return next(error);
@@ -368,6 +388,7 @@ export function serviceWorkerDevServerPlugin({ sourcePath }) {
           workerPath: devServiceWorkerPath(resolvedConfig?.base),
           rootDir: resolvedConfig?.root ?? path.dirname(sourcePath),
           publicDir: resolvedConfig?.publicDir,
+          mapCaching: mapCachingSettings(resolvedConfig?.env),
         }),
       );
     },

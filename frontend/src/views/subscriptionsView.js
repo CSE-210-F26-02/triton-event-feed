@@ -15,6 +15,7 @@ import { isEnded } from "../events/eventStatus.js";
 import { isPlainObject } from "../lexicon/eventView.js";
 import { renderCard } from "./list/eventCard.js";
 import { renderPrivacyNote } from "./subscribeButton.js";
+import { REQUIRES_CONNECTION_DATASET } from "./connectionRequired.js";
 
 /** Prefix for card ids on this page (the feed uses the default prefix). */
 const CARD_ID_PREFIX = "subscription";
@@ -117,7 +118,7 @@ const renderUnavailable = (uri, dependencies) =>
       {
         type: "button",
         class: "button",
-        dataset: { action: "unsubscribe" },
+        dataset: { action: "unsubscribe", ...REQUIRES_CONNECTION_DATASET },
         onclick: () => dependencies.onUnsubscribe(uri),
       },
       "Unsubscribe",

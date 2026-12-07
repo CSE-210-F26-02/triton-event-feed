@@ -225,6 +225,11 @@ describe("createSubscriptionsView", () => {
     } = setup({ subscribed: [eventUriFor("deleted")] });
     await view.open();
     expect(root.textContent).toContain(UNAVAILABLE_TITLE);
+    // Unsubscribing writes to the account, so it is dimmed while offline (#30).
+    expect(
+      root.querySelector("[data-action=unsubscribe]").dataset
+        .requiresConnection,
+    ).toBe("true");
     root.querySelector("[data-action=unsubscribe]").click();
     expect(dependencies.onUnsubscribe).toHaveBeenCalledWith(
       eventUriFor("deleted"),

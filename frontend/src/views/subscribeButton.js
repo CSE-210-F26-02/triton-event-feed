@@ -9,6 +9,7 @@
  * @module views/subscribeButton
  */
 import { createElementTree } from "../dom.js";
+import { REQUIRES_CONNECTION_DATASET } from "./connectionRequired.js";
 
 export const SUBSCRIBE_LABEL = "Subscribe";
 export const SUBSCRIBED_LABEL = "Subscribed ✓";
@@ -59,7 +60,11 @@ export function renderSubscribeButton(event, options = {}) {
         ? `${UNSUBSCRIBE_HINT} ${SUBSCRIPTION_PRIVACY_NOTE}`
         : SUBSCRIPTION_PRIVACY_NOTE,
       "aria-describedby": options.describedBy,
-      dataset: { action: "subscribe", ...options.dataset },
+      dataset: {
+        action: "subscribe",
+        ...REQUIRES_CONNECTION_DATASET,
+        ...options.dataset,
+      },
       onclick: () => options.onToggle?.(event),
     },
     subscribed ? SUBSCRIBED_LABEL : SUBSCRIBE_LABEL,
