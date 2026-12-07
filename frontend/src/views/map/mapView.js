@@ -348,8 +348,6 @@ export function createMapView(
     load = loadLeaflet,
     loadClustering = loadMarkerClustering,
     waitUntilOnScreen = whenOnScreen,
-    showingOverview: True,
-    cameraNeedsSync: False,
   },
 ) {
   /** @type {MainMap} */
@@ -369,6 +367,7 @@ export function createMapView(
     pins: new Map(),
     selectedUri: null,
     showingOverview: true,
+    cameraNeedsSync: false,
   };
   return {
     show: (events) => showEvents(mainMap, events),
