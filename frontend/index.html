@@ -118,28 +118,18 @@
             <h2 id="events-heading" class="events-sidebar__title" tabindex="-1">
               Events
             </h2>
-            <div class="events-sidebar__header">
-              <h2
-                id="events-heading"
-                class="events-sidebar__title"
-                tabindex="-1"
+            <div class="events-sidebar__controls">
+              <button
+                id="map-toggle"
+                class="button"
+                type="button"
+                aria-controls="panel-map"
+                aria-expanded="true"
               >
-                Events
-              </h2>
-              <div class="events-sidebar__controls">
-                <button
-                  id="map-toggle"
-                  class="button"
-                  type="button"
-                  aria-controls="panel-map"
-                  aria-expanded="true"
-                >
-                  Hide map
-                </button>
-                <div id="event-date-filter"></div>
-              </div>
+                Hide map
+              </button>
+              <div id="event-date-filter"></div>
             </div>
-            <div id="event-date-filter"></div>
           </div>
           <!-- Quick date filters (#13), drawn by src/views/dateQuickPicks.js. -->
           <div
