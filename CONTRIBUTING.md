@@ -37,6 +37,10 @@ from a user's point of view, see [README.md](README.md).
   - [7.3 Measuring load times](#73-measuring-load-times)
 - [8. Workflow: issues, branches and pull requests](#8-workflow-issues-branches-and-pull-requests)
 - [9. Deployment](#9-deployment)
+  - [9.1 How production runs](#91-how-production-runs)
+  - [9.2 Setting up a new machine](#92-setting-up-a-new-machine)
+  - [9.3 Looking after the machine](#93-looking-after-the-machine)
+  - [9.4 Moving to a custom domain](#94-moving-to-a-custom-domain)
 - [10. Configuration reference](#10-configuration-reference)
 - [11. Further reading](#11-further-reading)
 
@@ -723,6 +727,8 @@ Markdown table to paste into [3.7](#37-offline-support-and-performance), and att
 
 ## 9. Deployment
 
+### 9.1 How production runs
+
 - **Hosting:** one Fly.io machine (`fly.toml`, app `triton-event-feed`, region `lax`)
   with a 1 GB volume at `/data` for the SQLite index. The machine never stops when
   idle, because it holds the Jetstream connection and the live notification streams.
@@ -730,12 +736,139 @@ Markdown table to paste into [3.7](#37-offline-support-and-performance), and att
   and sets the production settings (`IS_PROD`, `DATABASE_PATH=/data/...`,
   `JETSTREAM_ENABLED`).
 - **Pipeline:** every push to `main` runs `fly-deploy.yml` (`flyctl deploy
-  --remote-only`, with the `FLY_API_TOKEN` repository secret).
+  --remote-only`, with the `FLY_API_TOKEN` repository secret). Fly builds the image
+  on its own builders, so the GitHub runner needs no Docker.
 - **Settings:** non-secret settings (`PRODUCTION_SITE_URL`, `PLACE_SEARCH_BOUNDS`)
-  live in `fly.toml`'s `[env]`; secrets go in `fly secrets`.
-- **Health check:** `GET /api/health`.
-- **Moving to a custom domain:** change `PRODUCTION_SITE_URL`, then check that
-  `<site>/oauth-client-metadata.json` loads before testing a login.
+  live in `fly.toml`'s `[env]`; everything else comes from the `Dockerfile`'s `ENV`.
+  The app needs **no secrets** today. If one is ever added, put it in `fly secrets`,
+  never in `fly.toml`.
+- **Health check:** `GET /api/health` answers `{"ok": true}`. When it stops answering,
+  Fly stops sending traffic to the machine but does not restart it.
+- **Downtime on deploy:** with one machine, each deploy stops the old machine before
+  the new one starts, so the site is down for a few seconds. Open pages reconnect
+  their notification streams on their own.
+
+### 9.2 Setting up a new machine
+
+Follow these steps to deploy to a Fly app that does not exist yet: a fork, a staging
+copy, or a replacement for the live site. The live app needs none of this; it deploys
+on every merge to `main`.
+
+**1. Install `flyctl` and log in.**
+
+```bash
+brew install flyctl          # macOS; other systems: https://fly.io/docs/flyctl/install/
+fly auth login
+```
+
+To work on the existing `triton-event-feed` app instead of a new one, ask whoever
+owns it to add you to its Fly organization.
+
+**2. Create the app.** App names are global across Fly, so pick an unused one. This
+creates only the app; it does not touch `fly.toml` or deploy anything.
+
+```bash
+fly apps create <app-name>
+```
+
+**3. Point `fly.toml` at it.** Change two lines:
+
+```toml
+app = '<app-name>'
+...
+PRODUCTION_SITE_URL = 'https://<app-name>.fly.dev'
+```
+
+`PRODUCTION_SITE_URL` must be the exact https address people open. The OAuth client
+id and the backend's own `did:web` identity are built from it, so with a wrong value
+"Log in with Bluesky" and notifications fail. Change `primary_region` too if you want
+a region other than `lax`; the volume in the next step must be in the same region.
+
+**4. Create the volume** for the SQLite index. Its name must be `data`, to match
+`[[mounts]] source` in `fly.toml`.
+
+```bash
+fly volumes create data --region lax --size 1
+```
+
+Fly warns that a single volume has no replica and asks you to confirm. Answer yes:
+the app must run as exactly one machine ([section 5](#5-design-quirks-and-gotchas),
+quirk 2), so one volume is intended.
+
+**5. Deploy.**
+
+```bash
+fly deploy --ha=false
+```
+
+`--ha=false` makes Fly create one machine rather than a standby pair. The first
+build takes a few minutes.
+
+**6. Check it.**
+
+```bash
+fly status                   # exactly one machine, state "started"
+fly volumes list             # the "data" volume, attached to that machine
+curl https://<app-name>.fly.dev/api/health
+```
+
+If `fly status` shows more than one machine, run `fly scale count 1`. Then open these
+in a browser:
+
+- `https://<app-name>.fly.dev/oauth-client-metadata.json`: a JSON document whose
+  `client_id` is that same address. A 404 means `PRODUCTION_SITE_URL` is missing.
+- `https://<app-name>.fly.dev/.well-known/did.json`: a DID document for
+  `did:web:<app-name>.fly.dev`.
+
+Then log in with Bluesky and post a test event. It should appear in the feed within a
+few seconds, once Jetstream has delivered it.
+
+**7. Turn on automatic deploys.** Create a deploy token that can manage only this app,
+and save it as the repository's `FLY_API_TOKEN` secret:
+
+```bash
+fly tokens create deploy --name github-actions --expiry 8760h
+gh secret set FLY_API_TOKEN --repo <owner>/<repo>    # paste the whole token
+```
+
+Paste the whole token, including the `FlyV1 ` at its start. Otherwise use the
+repository's Settings → Secrets and variables → Actions page. `8760h` is one year:
+when the token expires, deploys fail at the `flyctl deploy` step until you create a
+new token and replace the secret. From then on, every push to `main` deploys.
+
+> **A new machine starts with an empty index.** The backend reads Jetstream from the
+> moment it first starts. It does not go back for records written before then, so
+> events posted earlier will not appear on a new machine. To move the live site
+> without losing its events, copy the old volume's `/data/communitymap.db` to the new
+> one before you switch over. Do not run `seed.py` in production: it adds sample
+> events.
+
+### 9.3 Looking after the machine
+
+| Task | Command |
+|---|---|
+| Is it running? How many machines? | `fly status` |
+| Follow the server's logs | `fly logs` |
+| Machines and their volumes | `fly machine list`, `fly volumes list` |
+| Open a shell on the machine | `fly ssh console` |
+| Restart it (e.g. the health check is failing) | `fly machine restart <machine id>` |
+| Daily volume snapshots | `fly volumes snapshots list <volume id>` |
+| Restore the index from a snapshot | `fly volumes create data --region lax --snapshot-id <snapshot id>`; Fly's [volume guide](https://fly.io/docs/volumes/volume-manage/) covers moving the machine onto it |
+| Back to one machine after a scale-up | `fly scale count 1` |
+
+If the logs show the process being killed for running out of memory, raise `memory`
+under `[[vm]]` in `fly.toml` and merge that change; the deploy applies it.
+
+### 9.4 Moving to a custom domain
+
+1. Add the domain to the app with `fly certs add <domain>` and create the DNS records
+   it prints. `fly certs show <domain>` reports when the certificate is ready.
+2. Change `PRODUCTION_SITE_URL` in `fly.toml` to `https://<domain>` and merge it.
+3. Check that `https://<domain>/oauth-client-metadata.json` loads, and that its
+   `client_id` uses the new domain, before testing a login.
+
+The backend's `did:web` identity moves to the new domain with it. Logins are stored
+per site, so everyone logs in again on the new domain.
 
 ## 10. Configuration reference
 
